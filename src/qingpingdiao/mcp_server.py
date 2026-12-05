@@ -359,8 +359,27 @@ def apply_eco_and_verify(
         stimuli=stimuli,
         probe_nodes=probe_nodes or None,
     )
-    sim_res = NgspiceRunner().run_schematic(reloaded, resolved, req)
+    sim_runner = NgspiceRunner()
+    sim_res = sim_runner.run_schematic(reloaded, resolved, req)
     metrics = evaluate_targets(sim_res, parsed_targets) if parsed_targets else []
+
+    if parsed_targets and sim_res.ok:
+        after_corners = hunt_worst_corners(
+            reloaded,
+            resolved,
+            req.model_copy(update={"temperatures": [-40.0, 25.0, 85.0]}),
+            parsed_targets,
+            sim_runner,
+        )
+        _SESSION_CACHE["corners"] = [c.model_dump(mode="json") for c in after_corners]
+        soa_sim = sim_res
+        if not sim_res.branch_stresses:
+            op_req = _build_simulation_request(reloaded, sim_type="op", stimuli=stimuli, probe_nodes=probe_nodes or None)
+            op_res = sim_runner.run_schematic(reloaded, resolved, op_req)
+            if op_res.ok and op_res.branch_stresses:
+                soa_sim = op_res
+        if soa_sim.ok:
+            _SESSION_CACHE["soa_checks"] = [s.model_dump(mode="json") for s in check_soa_derating(reloaded, soa_sim)]
 
     format_validation: dict[str, Any] | None = None
     eda_install = detect_eda_cli()

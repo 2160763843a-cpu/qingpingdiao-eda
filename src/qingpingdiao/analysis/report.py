@@ -357,8 +357,8 @@ def _render_eco_table(eco_changes: list[dict[str, Any]]) -> str:
     for ch in eco_changes:
         designator = str(ch.get("designator") or ch.get("component") or ch.get("ref") or "—")
         param = str(ch.get("field") or ch.get("param") or ch.get("property") or "Value")
-        before = str(ch.get("before") or ch.get("old") or ch.get("from") or "—")
-        after = str(ch.get("after") or ch.get("new") or ch.get("to") or "—")
+        before = str(ch.get("old_value") or ch.get("before") or ch.get("old") or ch.get("from") or "—")
+        after = str(ch.get("new_value") or ch.get("after") or ch.get("new") or ch.get("to") or "—")
         reason = str(ch.get("reason") or ch.get("note") or ch.get("detail") or "E24/E96 标准件自动调优")
         rows.append(
             "<tr>"
@@ -1218,8 +1218,8 @@ def _render_plain_summary(data: DiagnosticReportData) -> str:
         parts = []
         for ch in data.eco_changes:
             des = ch.get("designator") or ch.get("component") or "器件"
-            old_v = ch.get("before") or ch.get("old") or "?"
-            new_v = ch.get("after") or ch.get("new") or "?"
+            old_v = ch.get("old_value") or ch.get("before") or ch.get("old") or "?"
+            new_v = ch.get("new_value") or ch.get("after") or ch.get("new") or "?"
             parts.append(f"将 {des} 从 {old_v} 调整为 {new_v}")
         bullets.append("参数修改：" + "；".join(parts) + "。")
 
