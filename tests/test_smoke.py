@@ -177,3 +177,33 @@ def test_phase4_mcp_tools_and_tune_cli(tmp_path: Path) -> None:
     assert cli_res.exit_code == 0, cli_res.stdout
     assert "1.6k" in cli_res.stdout
     assert cli_report.is_file()
+
+
+def test_phase5_bench_dry_run_cli(tmp_path: Path) -> None:
+    cases_yaml = tmp_path / "cases.yaml"
+    cases_yaml.write_text(
+        f"cases:\n"
+        f"  - case_id: rc_filter_demo\n"
+        f"    name: RC Filter Demo\n"
+        f"    project_path: {(REPO_ROOT / 'samples' / 'rc_filter_demo').as_posix()}\n"
+        f"    goal: Tune cutoff frequency to 1kHz\n",
+        encoding="utf-8",
+    )
+    out_dir = tmp_path / "bench_results"
+    res = runner.invoke(
+        app,
+        [
+            "bench",
+            "--models",
+            str(REPO_ROOT / "benchmarks" / "models.example.yaml"),
+            "--cases",
+            str(cases_yaml),
+            "--out",
+            str(out_dir),
+            "--dry-run",
+        ],
+    )
+    assert res.exit_code == 0, res.stdout
+    assert "12/12" in res.stdout
+    assert (out_dir / "SUMMARY.md").is_file()
+    assert (out_dir / "summary.json").is_file()

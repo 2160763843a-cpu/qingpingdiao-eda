@@ -10,6 +10,13 @@ from rich.console import Console
 from rich.table import Table
 
 from qingpingdiao import __version__
+from qingpingdiao.agent import (
+    AgentOrchestrator,
+    ProviderConfig,
+    load_benchmark_cases,
+    load_provider_configs,
+    run_multi_model_benchmark,
+)
 from qingpingdiao.analysis import (
     DiagnosticReportData,
     MetricTarget,
@@ -496,6 +503,192 @@ def tune(
 
     if not opt_res.ok:
         raise typer.Exit(code=1)
+
+
+@app.command()
+def run(
+    project_path: Annotated[Path, typer.Argument(help="工程目录、.eprj3 或 .esch2 文件路径")],
+    goal: Annotated[
+        str,
+        typer.Option("--goal", "-g", help="电路仿真、诊断或参数/拓扑调优目标描述"),
+    ],
+    provider: Annotated[
+        str,
+        typer.Option("--provider", "-p", help="厂商名称（与 models YAML 中的 name 对应）"),
+    ] = "openai",
+    models: Annotated[
+        Path | None,
+        typer.Option("--models", "-m", help="多模型 YAML 配置文件路径（如 benchmarks/models.yaml）"),
+    ] = None,
+    model: Annotated[
+        str | None,
+        typer.Option("--model", help="可选覆盖模型名称"),
+    ] = None,
+    base_url: Annotated[
+        str | None,
+        typer.Option("--base-url", help="可选覆盖 API Base URL"),
+    ] = None,
+    api_key_env: Annotated[
+        str | None,
+        typer.Option("--api-key-env", help="可选覆盖 API Key 环境变量名"),
+    ] = None,
+    protocol: Annotated[
+        str | None,
+        typer.Option("--protocol", help="可选覆盖协议: openai / anthropic"),
+    ] = None,
+    report: Annotated[
+        Path | None,
+        typer.Option("--report", help="可选输出 HTML 诊断报告路径"),
+    ] = None,
+) -> None:
+    """运行模型无关 AI Agent 编排器完成电路诊断、优化与 ECO 验证闭环。"""
+    if not project_path.exists():
+        console.print(f"[red]路径不存在:[/red] {project_path.as_posix()}")
+        raise typer.Exit(code=1)
+
+    cfg: ProviderConfig | None = None
+    if models is not None:
+        try:
+            all_cfgs = load_provider_configs(models, only_enabled=False)
+        except (OSError, TypeError, ValueError) as exc:
+            console.print(f"[red]加载模型配置失败:[/red] {exc}")
+            raise typer.Exit(code=1) from exc
+        for item in all_cfgs:
+            if item.name == provider:
+                cfg = item
+                break
+        if cfg is None:
+            console.print(f"[red]未在配置文件中找到厂商:[/red] {provider}")
+            raise typer.Exit(code=1)
+    elif model and base_url and api_key_env:
+        proto = (protocol or "openai").strip().lower()
+        if proto not in ("openai", "anthropic"):
+            console.print(f"[red]不支持的协议:[/red] {protocol}")
+            raise typer.Exit(code=1)
+        typed_proto: Literal["openai", "anthropic"] = proto  # type: ignore[assignment]
+        cfg = ProviderConfig(
+            name=provider,
+            model=model,
+            base_url=base_url,
+            api_key_env=api_key_env,
+            protocol=typed_proto,
+        )
+    else:
+        console.print("[red]请通过 --models 指定 YAML 配置文件，或同时指定 --model / --base-url / --api-key-env。[/red]")
+        raise typer.Exit(code=1)
+
+    overrides: dict[str, object] = {}
+    if model:
+        overrides["model"] = model
+    if base_url:
+        overrides["base_url"] = base_url
+    if api_key_env:
+        overrides["api_key_env"] = api_key_env
+    if protocol:
+        proto = protocol.strip().lower()
+        if proto not in ("openai", "anthropic"):
+            console.print(f"[red]不支持的协议:[/red] {protocol}")
+            raise typer.Exit(code=1)
+        overrides["protocol"] = proto
+    if overrides:
+        cfg = cfg.model_copy(update=overrides)
+
+    orchestrator = AgentOrchestrator(cfg)
+    result = orchestrator.run(
+        project_path=project_path.as_posix(),
+        goal=goal,
+        report_output_path=report.as_posix() if report is not None else None,
+    )
+
+    tc_table = Table(title=f"Agent 工具调用轨迹 ({len(result.tool_calls)} calls, {result.turns} turns)")
+    tc_table.add_column("步骤", style="cyan", no_wrap=True)
+    tc_table.add_column("工具", style="green", no_wrap=True)
+    tc_table.add_column("状态", style="bold", no_wrap=True)
+    tc_table.add_column("耗时 (ms)", no_wrap=True)
+    tc_table.add_column("摘要")
+    for tc in result.tool_calls:
+        status_str = "[green]OK[/green]" if tc.ok else "[red]FAIL[/red]"
+        tc_table.add_row(str(tc.step), tc.tool_name, status_str, f"{tc.duration_ms:.1f}", tc.result_summary)
+    console.print(tc_table)
+
+    summary_table = Table(title=f"Agent 执行汇总 — {result.provider} / {result.model}")
+    summary_table.add_column("项目", style="cyan", no_wrap=True)
+    summary_table.add_column("结果")
+    summary_table.add_row("状态", "[green]PASS[/green]" if result.passed else "[red]FAIL[/red]")
+    summary_table.add_row("ECO 已回写", "是" if result.eco_applied else "否")
+    summary_table.add_row("HTML 报告", result.report_path or "-")
+    summary_table.add_row("耗时", f"{result.duration_s:.2f}s")
+    if result.error:
+        summary_table.add_row("[red]错误[/red]", result.error)
+    elif result.final_answer:
+        summary_table.add_row("最终结论", result.final_answer[:300])
+    console.print(summary_table)
+
+    if not result.passed:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def bench(
+    models: Annotated[
+        Path,
+        typer.Option("--models", "-m", help="多模型 YAML 配置文件路径"),
+    ],
+    cases: Annotated[
+        Path,
+        typer.Option("--cases", "-c", help="测试样例清单 (cases.yaml) 或样例目录"),
+    ],
+    out: Annotated[
+        Path,
+        typer.Option("--out", "-o", help="实测证据与 SUMMARY.md 输出目录"),
+    ] = Path("benchmarks/results"),
+    dry_run: Annotated[
+        bool,
+        typer.Option("--dry-run", help="跳过 LLM HTTP 请求，仅校验配置、沙箱与归档管线"),
+    ] = False,
+) -> None:
+    """运行多厂商模型兼容性批测，生成可复现证据归档与 SUMMARY.md 矩阵。"""
+    try:
+        providers = load_provider_configs(models, only_enabled=not dry_run)
+        if not providers and dry_run:
+            providers = load_provider_configs(models, only_enabled=False)
+        bench_cases = load_benchmark_cases(cases)
+    except (OSError, TypeError, ValueError) as exc:
+        console.print(f"[red]加载批测配置失败:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    if not providers:
+        console.print("[yellow]未发现已启用的模型厂商（请在 YAML 中设置 enabled: true 或使用 --dry-run）。[/yellow]")
+        raise typer.Exit(code=1)
+
+    summary = run_multi_model_benchmark(
+        providers=providers,
+        cases=bench_cases,
+        output_dir=out,
+        dry_run=dry_run,
+    )
+
+    matrix_table = Table(
+        title=f"多厂商模型兼容性矩阵 — Passed Providers: {summary.passed_providers}/{summary.total_providers}"
+    )
+    matrix_table.add_column("Provider", style="cyan", no_wrap=True)
+    matrix_table.add_column("Model", style="green")
+    matrix_table.add_column("Case", no_wrap=True)
+    matrix_table.add_column("Result", style="bold", no_wrap=True)
+    matrix_table.add_column("Turns", no_wrap=True)
+    matrix_table.add_column("Duration", no_wrap=True)
+    for row in summary.rows:
+        badge = "[green]PASS[/green]" if row.passed else "[red]FAIL[/red]"
+        matrix_table.add_row(
+            row.provider,
+            row.model,
+            row.case_id,
+            badge,
+            str(row.turns),
+            f"{row.duration_s:.2f}s",
+        )
+    console.print(matrix_table)
+    console.print(f"[green]汇总报告已生成:[/green] {(out / 'SUMMARY.md').as_posix()}")
 
 
 def main() -> None:

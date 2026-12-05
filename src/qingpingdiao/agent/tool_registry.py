@@ -1,0 +1,572 @@
+"""Model-agnostic tool registry bridging QingPingDiao MCP tools to OpenAI & Anthropic schemas."""
+from __future__ import annotations
+
+import json
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from qingpingdiao import mcp_server
+
+ToolFunc = Callable[..., dict[str, Any]]
+
+_WAVEFORM_LIST_KEYS = frozenset(
+    {
+        "x_values",
+        "waveforms",
+        "before_waveform",
+        "after_waveform",
+        "corners",
+    }
+)
+
+_LONG_TEXT_LIMITS: dict[str, int] = {
+    "raw_stdout": 400,
+    "netlist": 1000,
+    "subckt_or_model_card": 400,
+    "firmware_snippet_c": 800,
+}
+
+_PRIORITY_KEYS = frozenset(
+    {
+        "ok",
+        "verified",
+        "error",
+        "simulation_ok",
+        "simulation_error",
+        "metrics",
+        "before_metrics",
+        "after_metrics",
+        "tuned_values",
+        "ideal_values",
+        "standard_series",
+        "eco_report",
+        "topology_findings",
+        "sensitivity",
+        "soa_checks",
+        "model_confidences",
+        "output_path",
+        "bytes",
+        "notes",
+        "embedded",
+        "format_validation",
+        "missing_designators",
+        "warnings",
+        "version",
+        "ngspice_ready",
+        "offline_eprj3_ready",
+    }
+)
+
+_METRIC_TARGET_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "name": {
+            "type": "string",
+            "description": (
+                "Metric name, e.g. 'cutoff_hz', 'phase_margin_deg', 'gain_db', "
+                "'dc_voltage', 'ripple_vpp', 'overshoot_pct', 'rise_time_s', 'settling_time_s'."
+            ),
+        },
+        "node": {
+            "type": "string",
+            "description": "Target net or node name, e.g. 'VOUT'.",
+        },
+        "target_value": {
+            "type": "number",
+            "description": "Desired numeric target value in the metric's unit.",
+        },
+        "unit": {
+            "type": "string",
+            "description": "Unit string, e.g. 'Hz', 'V', 'dB', '%', 's'.",
+        },
+        "tolerance_pct": {
+            "type": "number",
+            "description": "Optional allowed percentage error around target_value (e.g. 5.0).",
+        },
+        "min_value": {
+            "type": "number",
+            "description": "Optional lower bound.",
+        },
+        "max_value": {
+            "type": "number",
+            "description": "Optional upper bound.",
+        },
+    },
+    "required": ["name", "node", "target_value"],
+}
+
+_STIMULUS_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "name": {"type": "string", "description": "Source designator, e.g. 'V1'."},
+        "node_pos": {"type": "string", "description": "Positive net name, e.g. 'VIN'."},
+        "node_neg": {"type": "string", "description": "Negative net name, default '0'."},
+        "kind": {
+            "type": "string",
+            "enum": ["dc", "ac", "pulse", "pwl", "sine", "load_step"],
+            "description": "Stimulus waveform kind.",
+        },
+        "params": {
+            "type": "object",
+            "description": "Stimulus parameters (e.g. {'mag': 1.0} for ac, {'dc': 5.0} for dc).",
+            "additionalProperties": True,
+        },
+    },
+    "required": ["name", "node_pos", "kind"],
+}
+
+
+@dataclass(frozen=True)
+class ToolSpec:
+    """Internal specification for a single QingPingDiao agent tool."""
+
+    name: str
+    description: str
+    parameters: dict[str, Any]
+    func: ToolFunc
+
+
+TOOL_SPECS: tuple[ToolSpec, ...] = (
+    ToolSpec(
+        name="check_environment",
+        description=(
+            "Check local JLCEDA Pro CLI and ngspice simulation engine availability, "
+            "plus QingPingDiao version."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+        func=mcp_server.check_environment,
+    ),
+    ToolSpec(
+        name="inspect_eprj3",
+        description=(
+            "Parse an offline .eprj3 project directory/file or .esch2 schematic sheet "
+            "and return components, values, footprints, and net connectivity."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to .eprj3 project directory/file or .esch2 sheet.",
+                },
+            },
+            "required": ["path"],
+        },
+        func=mcp_server.inspect_eprj3,
+    ),
+    ToolSpec(
+        name="resolve_spice_models",
+        description=(
+            "Resolve 3-tier SPICE models (native passive, built-in library, or behavioral macro) "
+            "for all components in a schematic and report confidence levels."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to .eprj3 project or .esch2 sheet.",
+                },
+                "custom_specs": {
+                    "type": "object",
+                    "description": "Optional per-designator custom SPICE model overrides.",
+                    "additionalProperties": {"type": "object"},
+                },
+            },
+            "required": ["path"],
+        },
+        func=mcp_server.resolve_spice_models,
+    ),
+    ToolSpec(
+        name="run_circuit_simulation",
+        description=(
+            "Parse schematic, resolve SPICE models, and run ngspice simulation "
+            "(ac, tran, op, dc, temp_sweep, or monte_carlo) with automatic convergence healing."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to .eprj3 project or .esch2 sheet.",
+                },
+                "sim_type": {
+                    "type": "string",
+                    "enum": ["op", "tran", "ac", "dc", "temp_sweep", "monte_carlo"],
+                    "description": "Simulation analysis type (default 'ac').",
+                },
+                "stimuli": {
+                    "type": "array",
+                    "items": _STIMULUS_SCHEMA,
+                    "description": "Optional explicit voltage/current stimuli.",
+                },
+                "probe_nodes": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional list of node names to probe.",
+                },
+                "param_overrides": {
+                    "type": "object",
+                    "description": "Optional temporary component value overrides, e.g. {'R1': '1.6k'}.",
+                    "additionalProperties": {"type": "string"},
+                },
+                "custom_specs": {
+                    "type": "object",
+                    "description": "Optional per-designator custom SPICE specs.",
+                    "additionalProperties": {"type": "object"},
+                },
+            },
+            "required": ["path"],
+        },
+        func=mcp_server.run_circuit_simulation,
+    ),
+    ToolSpec(
+        name="diagnose_root_cause",
+        description=(
+            "Run baseline simulation, evaluate target metrics, rank passive component sensitivity, "
+            "check SOA derating, and diagnose structural/topology defects."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to .eprj3 project or .esch2 sheet.",
+                },
+                "targets": {
+                    "type": "array",
+                    "items": _METRIC_TARGET_SCHEMA,
+                    "description": "List of metric targets to evaluate.",
+                },
+                "sim_type": {
+                    "type": "string",
+                    "enum": ["op", "tran", "ac", "dc", "temp_sweep", "monte_carlo"],
+                    "description": "Simulation type (default 'ac').",
+                },
+                "stimuli": {
+                    "type": "array",
+                    "items": _STIMULUS_SCHEMA,
+                    "description": "Optional explicit stimuli.",
+                },
+                "supply_v": {
+                    "type": "number",
+                    "description": "Nominal supply voltage in Volts for topology checks (default 5.0).",
+                },
+            },
+            "required": ["path", "targets"],
+        },
+        func=mcp_server.diagnose_root_cause,
+    ),
+    ToolSpec(
+        name="optimize_circuit",
+        description=(
+            "Optimize tunable passive component values in log-space, snap to standard E12/E24/E96 "
+            "values, and verify achieved metrics and SOA with ngspice."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to .eprj3 project or .esch2 sheet.",
+                },
+                "targets": {
+                    "type": "array",
+                    "items": _METRIC_TARGET_SCHEMA,
+                    "description": "Metric targets to optimize toward.",
+                },
+                "tunable_designators": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Passive component designators allowed to be tuned, e.g. ['R1'].",
+                },
+                "sim_type": {
+                    "type": "string",
+                    "enum": ["op", "tran", "ac", "dc", "temp_sweep", "monte_carlo"],
+                    "description": "Simulation type (default 'ac').",
+                },
+                "stimuli": {
+                    "type": "array",
+                    "items": _STIMULUS_SCHEMA,
+                    "description": "Optional explicit stimuli.",
+                },
+                "series": {
+                    "type": "string",
+                    "enum": ["E12", "E24", "E96"],
+                    "description": "Preferred standard value series (default 'E24').",
+                },
+                "include_embedded": {
+                    "type": "boolean",
+                    "description": "Whether to also compute MCU ADC/firmware recommendations.",
+                },
+            },
+            "required": ["path", "targets", "tunable_designators"],
+        },
+        func=mcp_server.optimize_circuit,
+    ),
+    ToolSpec(
+        name="apply_eco_and_verify",
+        description=(
+            "Write ECO component value updates back to the .eprj3/.esch2 schematic on disk, "
+            "re-parse from disk, and re-simulate to verify that target metrics pass."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to .eprj3 project or .esch2 sheet.",
+                },
+                "updates": {
+                    "type": "object",
+                    "description": "Mapping of designator to new engineering value, e.g. {'R1': '1.6k'}.",
+                    "additionalProperties": {"type": "string"},
+                },
+                "targets": {
+                    "type": "array",
+                    "items": _METRIC_TARGET_SCHEMA,
+                    "description": "Optional metric targets to verify after writing ECO.",
+                },
+                "sim_type": {
+                    "type": "string",
+                    "enum": ["op", "tran", "ac", "dc", "temp_sweep", "monte_carlo"],
+                    "description": "Simulation type for verification (default 'ac').",
+                },
+                "stimuli": {
+                    "type": "array",
+                    "items": _STIMULUS_SCHEMA,
+                    "description": "Optional explicit stimuli.",
+                },
+                "backup": {
+                    "type": "boolean",
+                    "description": "Whether to save a backup before editing (default true).",
+                },
+            },
+            "required": ["path", "updates"],
+        },
+        func=mcp_server.apply_eco_and_verify,
+    ),
+    ToolSpec(
+        name="generate_diagnostic_report",
+        description=(
+            "Render and write a single-file offline interactive HTML diagnostic report "
+            "summarizing metrics, sensitivity, SOA, topology findings, and ECO changes."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "report_data": {
+                    "type": "object",
+                    "description": (
+                        "DiagnosticReportData payload with required keys: "
+                        "project_name (str), goal_summary (str), passed (bool), "
+                        "and optional before_metrics, after_metrics, sensitivity, "
+                        "soa_checks, topology_findings, eco_changes, model_confidences."
+                    ),
+                    "properties": {
+                        "project_name": {"type": "string"},
+                        "goal_summary": {"type": "string"},
+                        "passed": {"type": "boolean"},
+                    },
+                    "required": ["project_name", "goal_summary", "passed"],
+                    "additionalProperties": True,
+                },
+                "output_path": {
+                    "type": "string",
+                    "description": "Destination file path for the generated .html report.",
+                },
+            },
+            "required": ["report_data", "output_path"],
+        },
+        func=mcp_server.generate_diagnostic_report,
+    ),
+)
+
+TOOL_DISPATCH: dict[str, ToolSpec] = {spec.name: spec for spec in TOOL_SPECS}
+
+
+def get_openai_tools() -> list[dict[str, Any]]:
+    """Return all 8 QingPingDiao tools formatted for OpenAI-compatible chat completions."""
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": spec.name,
+                "description": spec.description,
+                "parameters": spec.parameters,
+            },
+        }
+        for spec in TOOL_SPECS
+    ]
+
+
+def get_anthropic_tools() -> list[dict[str, Any]]:
+    """Return all 8 QingPingDiao tools formatted for Anthropic Messages API."""
+    return [
+        {
+            "name": spec.name,
+            "description": spec.description,
+            "input_schema": spec.parameters,
+        }
+        for spec in TOOL_SPECS
+    ]
+
+
+def _sanitize_number(value: float) -> float | None:
+    """Convert non-finite floats (NaN/Inf) to None for strict JSON serialization."""
+    if not math.isfinite(value):
+        return None
+    return value
+
+
+def _summarize_list(items: list[Any], *, max_items: int = 8) -> Any:
+    """Compact long lists, especially numeric waveform arrays, while preserving bounds."""
+    n = len(items)
+    if n <= max_items:
+        return [_compact_value(item, key_hint="", aggressive=False) for item in items]
+
+    # Check if this is a numeric array (e.g. waveform vector or frequency axis)
+    sample = items[: min(n, 20)]
+    if all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in sample):
+        finite = [float(x) for x in items if isinstance(x, (int, float)) and math.isfinite(x)]
+        summary: dict[str, Any] = {
+            "_truncated_waveform": True,
+            "count": n,
+            "head": [_sanitize_number(float(x)) for x in items[:3]],
+            "tail": [_sanitize_number(float(x)) for x in items[-2:]],
+        }
+        if finite:
+            summary["min"] = min(finite)
+            summary["max"] = max(finite)
+        return summary
+
+    head = [_compact_value(item, key_hint="", aggressive=False) for item in items[:max_items]]
+    head.append(f"... ({n - max_items} more items truncated)")
+    return head
+
+
+def _compact_value(
+    value: Any,
+    *,
+    key_hint: str = "",
+    aggressive: bool = False,
+) -> Any:
+    """Recursively compact a tool result dict to keep LLM context bounded."""
+    if isinstance(value, float):
+        return _sanitize_number(value)
+    if isinstance(value, (str, int, bool)) or value is None:
+        if isinstance(value, str):
+            limit = _LONG_TEXT_LIMITS.get(key_hint, 1200 if not aggressive else 300)
+            if len(value) > limit:
+                return f"{value[:limit]}... [truncated {len(value) - limit} chars]"
+        return value
+
+    if isinstance(value, list):
+        max_items = 4 if aggressive else 10
+        if key_hint in _WAVEFORM_LIST_KEYS:
+            max_items = 4
+        return _summarize_list(value, max_items=max_items)
+
+    if isinstance(value, dict):
+        compacted: dict[str, Any] = {}
+        for k, v in value.items():
+            key_str = str(k)
+            if aggressive and key_str in _WAVEFORM_LIST_KEYS:
+                if isinstance(v, list):
+                    compacted[key_str] = f"<omitted {len(v)} points>"
+                elif isinstance(v, dict):
+                    compacted[key_str] = f"<omitted {len(v)} waveform series>"
+                else:
+                    compacted[key_str] = "<omitted>"
+                continue
+            if aggressive and key_str in ("raw_stdout", "netlist"):
+                if isinstance(v, str) and v:
+                    compacted[key_str] = f"<omitted {len(v)} chars>"
+                continue
+            compacted[key_str] = _compact_value(v, key_hint=key_str, aggressive=aggressive)
+        return compacted
+
+    return str(value)
+
+
+def truncate_tool_result(result: dict[str, Any], max_chars: int = 6000) -> str:
+    """Serialize a tool result dict to context-safe JSON within ``max_chars``.
+
+    Long waveform arrays and raw ngspice logs are compacted first so structured
+    metrics, topology findings, sensitivity rankings, and ECO reports remain intact.
+    """
+    compacted = _compact_value(result, aggressive=False)
+    serialized = json.dumps(compacted, ensure_ascii=False, separators=(",", ":"))
+    if len(serialized) <= max_chars:
+        return serialized
+
+    # Second pass: aggressively strip bulky waveform/log fields while keeping findings/metrics/eco.
+    aggressive = _compact_value(result, aggressive=True)
+    serialized = json.dumps(aggressive, ensure_ascii=False, separators=(",", ":"))
+    if len(serialized) <= max_chars:
+        return serialized
+
+    # Third pass: keep priority keys only.
+    if isinstance(aggressive, dict):
+        priority_only = {k: v for k, v in aggressive.items() if k in _PRIORITY_KEYS}
+        if priority_only:
+            priority_only["_truncated"] = True
+            serialized = json.dumps(priority_only, ensure_ascii=False, separators=(",", ":"))
+            if len(serialized) <= max_chars:
+                return serialized
+
+    # Final hard guard so caller never overflows context window.
+    overhead = 64
+    preview_budget = max(0, max_chars - overhead)
+    wrapper = {
+        "_truncated": True,
+        "preview": serialized[:preview_budget],
+    }
+    encoded = json.dumps(wrapper, ensure_ascii=False, separators=(",", ":"))
+    if len(encoded) > max_chars:
+        return encoded[:max_chars]
+    return encoded
+
+
+def execute_tool(
+    name: str,
+    arguments: dict[str, Any] | None,
+    max_chars: int = 6000,
+) -> tuple[dict[str, Any], str]:
+    """Execute a registered QingPingDiao tool and return ``(raw_dict, truncated_json)``."""
+    spec = TOOL_DISPATCH.get(name)
+    if spec is None:
+        err = {
+            "ok": False,
+            "error": f"Unknown tool '{name}'. Available tools: {sorted(TOOL_DISPATCH.keys())}",
+        }
+        return err, truncate_tool_result(err, max_chars=max_chars)
+
+    if arguments is None:
+        kwargs: dict[str, Any] = {}
+    elif isinstance(arguments, dict):
+        kwargs = arguments
+    else:
+        err = {
+            "ok": False,
+            "error": f"Tool '{name}' arguments must be a JSON object, got {type(arguments).__name__}.",
+        }
+        return err, truncate_tool_result(err, max_chars=max_chars)
+
+    try:
+        raw = spec.func(**kwargs)
+        if not isinstance(raw, dict):
+            raw = {"ok": True, "result": raw}
+    except Exception as exc:  # noqa: BLE001
+        raw = {
+            "ok": False,
+            "error": f"{type(exc).__name__}: {exc}",
+        }
+
+    return raw, truncate_tool_result(raw, max_chars=max_chars)

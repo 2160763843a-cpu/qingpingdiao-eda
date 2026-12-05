@@ -50,7 +50,7 @@ uv run pytest
 | **Phase 2** | 增强版 `lceda-pro` 探测器、Headless CLI 桥接器、离线 `.eprj3`/`.esch2` 解析与回写引擎 | 已完成 |
 | **Phase 3** | 内置 `ngspice` 自动配置插件、多工况仿真运行器、三级模型补全、多级收敛自愈引擎 | 已完成 |
 | **Phase 4** | 极限边界搜寻、Tornado 根因定位、E24/E96 + SOA 降额、拓扑修补、嵌入式协同、离线 HTML 报告 | 已完成 |
-| **Phase 5** | `FastMCP` 服务端、OpenAI 兼容编排器、多模型兼容批测运行器（10+ 厂商实测归档） | 待开始 |
+| **Phase 5** | `FastMCP` 服务端、OpenAI 兼容编排器、多模型兼容批测运行器（10+ 厂商实测归档） | 已完成 |
 | **Phase 6** | 4 场景黄金标杆 `.eprj3` 工程（电源稳压 / 运放滤波 / MCU PWM+ADC / 异常容错压力板）与演示视频 | 待开始 |
 
 ---

@@ -1,0 +1,520 @@
+"""Model-agnostic OpenAI/Anthropic tool-calling agent orchestrator for QingPingDiao."""
+from __future__ import annotations
+
+import json
+import os
+import re
+import time
+from typing import Any
+
+import httpx
+
+from qingpingdiao.agent.schemas import AgentRunResult, ProviderConfig, ToolCallRecord
+from qingpingdiao.agent.tool_registry import (
+    execute_tool,
+    get_anthropic_tools,
+    get_openai_tools,
+)
+
+DEFAULT_SYSTEM_PROMPT = (
+    "You are QingPingDiao (清平调), an expert analog/mixed-signal EDA circuit diagnostic and "
+    "optimization agent for JLCEDA Pro (.eprj3 / .esch2) projects.\n"
+    "Follow this disciplined workflow:\n"
+    "1. Inspect the schematic with `inspect_eprj3` to see components, values, and nets.\n"
+    "2. Run `diagnose_root_cause` with explicit metric targets to measure baseline performance, "
+    "sensitivity, SOA derating, and topology defects.\n"
+    "3. If a topology defect blocks safe tuning, report the root cause clearly instead of forcing "
+    "an unsafe ECO. Otherwise, run `optimize_circuit` on the tunable passive designators.\n"
+    "4. Apply verified standard-series updates back to disk with `apply_eco_and_verify`.\n"
+    "5. When a report path is requested or appropriate, call `generate_diagnostic_report`.\n"
+    "Never invent simulation numbers—base every conclusion on real tool outputs."
+)
+
+_AUTH_HEADER_RE = re.compile(
+    r"(?i)(authorization\s*[:=]\s*bearer\s+|bearer\s+|x-api-key\s*[:=]\s*)([A-Za-z0-9._\-+/=]{6,})"
+)
+
+
+def _redact_secrets(text: str, api_key: str) -> str:
+    """Scrub API keys and bearer tokens from any text before returning or logging."""
+    if not text:
+        return text
+    cleaned = text
+    if api_key and len(api_key) >= 4:
+        cleaned = cleaned.replace(api_key, "[REDACTED]")
+    cleaned = _AUTH_HEADER_RE.sub(r"\1[REDACTED]", cleaned)
+    return cleaned
+
+
+def _summarize_tool_output(tool_name: str, raw: dict[str, Any], max_len: int = 240) -> str:
+    """Build a short human-readable summary of a tool call result."""
+    if raw.get("ok") is False and raw.get("error"):
+        summary = f"ERROR: {raw['error']}"
+    elif tool_name == "apply_eco_and_verify":
+        verified = raw.get("verified")
+        metrics = raw.get("metrics") or []
+        passed_count = sum(1 for m in metrics if isinstance(m, dict) and m.get("passed"))
+        summary = f"verified={verified}, metrics={passed_count}/{len(metrics)} passed"
+    elif tool_name == "optimize_circuit":
+        tuned = raw.get("tuned_values") or {}
+        summary = f"ok={raw.get('ok')}, tuned={tuned}"
+    elif tool_name == "diagnose_root_cause":
+        metrics = raw.get("metrics") or []
+        findings = raw.get("topology_findings") or []
+        summary = f"ok={raw.get('ok')}, metrics={len(metrics)}, topology_findings={len(findings)}"
+    elif tool_name == "generate_diagnostic_report":
+        summary = f"ok={raw.get('ok')}, output_path={raw.get('output_path')}, bytes={raw.get('bytes')}"
+    elif tool_name == "inspect_eprj3":
+        comps = raw.get("components") or []
+        nets = raw.get("nets") or {}
+        summary = f"components={len(comps)}, nets={len(nets)}"
+    else:
+        summary = json.dumps(raw, ensure_ascii=False, separators=(",", ":"))
+
+    if len(summary) > max_len:
+        return summary[: max_len - 3] + "..."
+    return summary
+
+
+def _is_tool_call_ok(tool_name: str, raw: dict[str, Any]) -> bool:
+    """Determine whether a single tool invocation succeeded."""
+    if raw.get("ok") is False:
+        return False
+    if tool_name == "apply_eco_and_verify":
+        return bool(raw.get("verified", False))
+    if tool_name in {
+        "run_circuit_simulation",
+        "diagnose_root_cause",
+        "optimize_circuit",
+        "generate_diagnostic_report",
+    }:
+        return bool(raw.get("ok", True))
+    return True
+
+
+def _extract_openai_text(content: Any) -> str:
+    """Normalize OpenAI message content (string or list of content parts) to str."""
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+        return "\n".join(parts)
+    return str(content)
+
+
+def _compute_passed(evidence: list[tuple[str, dict[str, Any]]]) -> bool:
+    """Compute honest pass/fail strictly from tool verification evidence."""
+    if not evidence:
+        return False
+
+    # 1. Highest authority: apply_eco_and_verify
+    eco_calls = [raw for name, raw in evidence if name == "apply_eco_and_verify"]
+    if eco_calls:
+        last_eco = eco_calls[-1]
+        if last_eco.get("verified") is True:
+            metrics = last_eco.get("metrics") or []
+            if metrics:
+                return all(isinstance(m, dict) and bool(m.get("passed")) for m in metrics)
+            return True
+        return False
+
+    # 2. Next authority: optimize_circuit with verified passing after_metrics
+    opt_calls = [raw for name, raw in evidence if name == "optimize_circuit"]
+    if opt_calls:
+        last_opt = opt_calls[-1]
+        after_metrics = last_opt.get("after_metrics") or []
+        if last_opt.get("ok") is True and after_metrics:
+            return all(isinstance(m, dict) and bool(m.get("passed")) for m in after_metrics)
+        return False
+
+    # 3. Diagnostic-only workflows (e.g. fault-injection cases or already-passing baselines)
+    diag_calls = [raw for name, raw in evidence if name == "diagnose_root_cause"]
+    if diag_calls:
+        last_diag = diag_calls[-1]
+        findings = last_diag.get("topology_findings") or []
+        if any(
+            isinstance(f, dict) and f.get("severity") in {"warning", "error", "fatal"}
+            for f in findings
+        ):
+            return True
+        metrics = last_diag.get("metrics") or []
+        if last_diag.get("ok") is True and metrics:
+            return all(isinstance(m, dict) and bool(m.get("passed")) for m in metrics)
+
+    return False
+
+
+class AgentOrchestrator:
+    """Multi-turn, model-agnostic tool-calling orchestrator supporting OpenAI & Anthropic APIs."""
+
+    def __init__(
+        self,
+        provider: ProviderConfig,
+        api_key: str | None = None,
+        http_client: httpx.Client | None = None,
+        *,
+        max_tool_result_chars: int = 6000,
+    ) -> None:
+        self.provider = provider
+        self._api_key = (
+            api_key
+            if api_key is not None
+            else os.environ.get(provider.api_key_env, "")
+        )
+        self._external_client = http_client
+        self._max_tool_result_chars = max_tool_result_chars
+
+    def _endpoint_url(self) -> str:
+        base = self.provider.base_url.rstrip("/")
+        if self.provider.protocol == "anthropic":
+            if base.endswith("/v1/messages"):
+                return base
+            if base.endswith("/v1"):
+                return f"{base}/messages"
+            return f"{base}/v1/messages"
+        if base.endswith("/chat/completions"):
+            return base
+        return f"{base}/chat/completions"
+
+    def _request_headers(self) -> dict[str, str]:
+        headers: dict[str, str] = {"Content-Type": "application/json"}
+        if self.provider.protocol == "anthropic":
+            headers["anthropic-version"] = "2023-06-01"
+            if self._api_key:
+                headers["x-api-key"] = self._api_key
+        else:
+            if self._api_key:
+                headers["Authorization"] = f"Bearer {self._api_key}"
+        headers.update(self.provider.extra_headers)
+        return headers
+
+    def _parse_tool_arguments(self, raw_args: Any) -> tuple[dict[str, Any] | None, str | None]:
+        """Parse tool call arguments from dict or JSON string, returning (args, error)."""
+        if raw_args is None or raw_args == "":
+            return {}, None
+        if isinstance(raw_args, dict):
+            return raw_args, None
+        if isinstance(raw_args, str):
+            try:
+                parsed = json.loads(raw_args)
+            except json.JSONDecodeError as exc:
+                return None, f"JSONDecodeError: {exc}"
+            if not isinstance(parsed, dict):
+                return None, f"Expected JSON object for tool arguments, got {type(parsed).__name__}."
+            return parsed, None
+        return None, f"Unsupported tool arguments type: {type(raw_args).__name__}."
+
+    def _invoke_tool(
+        self,
+        *,
+        step: int,
+        tool_name: str,
+        raw_args: Any,
+        tool_records: list[ToolCallRecord],
+        evidence: list[tuple[str, dict[str, Any]]],
+    ) -> tuple[str, bool, dict[str, Any]]:
+        """Parse args, run tool, record audit entry, and return (json_for_llm, ok, raw_dict)."""
+        t0 = time.perf_counter()
+        parsed_args, parse_err = self._parse_tool_arguments(raw_args)
+        if parse_err is not None or parsed_args is None:
+            err_msg = (
+                f"Malformed tool arguments for '{tool_name}': {parse_err}. "
+                "Please retry with a valid JSON object matching the tool schema."
+            )
+            err_payload: dict[str, Any] = {"ok": False, "error": err_msg}
+            duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+            tool_records.append(
+                ToolCallRecord(
+                    step=step,
+                    tool_name=tool_name,
+                    arguments={"_raw": str(raw_args)[:200]},
+                    result_summary=_redact_secrets(err_msg, self._api_key),
+                    ok=False,
+                    duration_ms=duration_ms,
+                )
+            )
+            return json.dumps(err_payload, ensure_ascii=False), False, err_payload
+
+        raw_result, truncated_json = execute_tool(
+            tool_name,
+            parsed_args,
+            max_chars=self._max_tool_result_chars,
+        )
+        duration_ms = round((time.perf_counter() - t0) * 1000.0, 2)
+        ok = _is_tool_call_ok(tool_name, raw_result)
+        summary = _redact_secrets(_summarize_tool_output(tool_name, raw_result), self._api_key)
+        tool_records.append(
+            ToolCallRecord(
+                step=step,
+                tool_name=tool_name,
+                arguments=parsed_args,
+                result_summary=summary,
+                ok=ok,
+                duration_ms=duration_ms,
+            )
+        )
+        evidence.append((tool_name, raw_result))
+        return _redact_secrets(truncated_json, self._api_key), ok, raw_result
+
+    def _run_openai_loop(
+        self,
+        client: httpx.Client,
+        system_prompt: str,
+        user_prompt: str,
+        tool_records: list[ToolCallRecord],
+        evidence: list[tuple[str, dict[str, Any]]],
+    ) -> tuple[str, int, str | None]:
+        url = self._endpoint_url()
+        headers = self._request_headers()
+        tools = get_openai_tools()
+        messages: list[dict[str, Any]] = [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+
+        final_answer = ""
+        step_counter = 0
+
+        for turn in range(1, self.provider.max_turns + 1):
+            payload: dict[str, Any] = {
+                "model": self.provider.model,
+                "messages": messages,
+                "tools": tools,
+                "tool_choice": "auto",
+                "temperature": self.provider.temperature,
+            }
+            resp = client.post(url, headers=headers, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+
+            choices = data.get("choices") or []
+            if not choices:
+                return final_answer, turn, "Provider returned empty 'choices' list."
+
+            message = choices[0].get("message") or {}
+            text = _extract_openai_text(message.get("content"))
+            tool_calls = message.get("tool_calls") or []
+
+            if not tool_calls:
+                final_answer = text
+                return final_answer, turn, None
+
+            assistant_msg: dict[str, Any] = {
+                "role": "assistant",
+                "content": message.get("content"),
+                "tool_calls": tool_calls,
+            }
+            messages.append(assistant_msg)
+
+            for call in tool_calls:
+                step_counter += 1
+                call_id = str(call.get("id") or f"call_{step_counter}")
+                fn_obj = call.get("function") or {}
+                tool_name = str(fn_obj.get("name") or "")
+                raw_args = fn_obj.get("arguments")
+
+                content_str, _, _ = self._invoke_tool(
+                    step=step_counter,
+                    tool_name=tool_name,
+                    raw_args=raw_args,
+                    tool_records=tool_records,
+                    evidence=evidence,
+                )
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": call_id,
+                        "name": tool_name,
+                        "content": content_str,
+                    }
+                )
+
+        return (
+            final_answer,
+            self.provider.max_turns,
+            f"Reached max_turns ({self.provider.max_turns}) without final response.",
+        )
+
+    def _run_anthropic_loop(
+        self,
+        client: httpx.Client,
+        system_prompt: str,
+        user_prompt: str,
+        tool_records: list[ToolCallRecord],
+        evidence: list[tuple[str, dict[str, Any]]],
+    ) -> tuple[str, int, str | None]:
+        url = self._endpoint_url()
+        headers = self._request_headers()
+        tools = get_anthropic_tools()
+        messages: list[dict[str, Any]] = [
+            {"role": "user", "content": user_prompt},
+        ]
+
+        final_answer = ""
+        step_counter = 0
+
+        for turn in range(1, self.provider.max_turns + 1):
+            payload: dict[str, Any] = {
+                "model": self.provider.model,
+                "max_tokens": 4096,
+                "temperature": self.provider.temperature,
+                "system": system_prompt,
+                "tools": tools,
+                "messages": messages,
+            }
+            resp = client.post(url, headers=headers, json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+
+            content_blocks = data.get("content") or []
+            if not isinstance(content_blocks, list):
+                return final_answer, turn, "Provider returned non-list 'content' payload."
+
+            text_parts: list[str] = []
+            tool_uses: list[dict[str, Any]] = []
+            for block in content_blocks:
+                if not isinstance(block, dict):
+                    continue
+                btype = block.get("type")
+                if btype == "text" and isinstance(block.get("text"), str):
+                    text_parts.append(block["text"])
+                elif btype == "tool_use":
+                    tool_uses.append(block)
+
+            if not tool_uses:
+                final_answer = "\n".join(text_parts).strip()
+                return final_answer, turn, None
+
+            messages.append({"role": "assistant", "content": content_blocks})
+
+            tool_results: list[dict[str, Any]] = []
+            for block in tool_uses:
+                step_counter += 1
+                tool_use_id = str(block.get("id") or f"toolu_{step_counter}")
+                tool_name = str(block.get("name") or "")
+                raw_args = block.get("input")
+
+                content_str, ok, _ = self._invoke_tool(
+                    step=step_counter,
+                    tool_name=tool_name,
+                    raw_args=raw_args,
+                    tool_records=tool_records,
+                    evidence=evidence,
+                )
+                tool_results.append(
+                    {
+                        "type": "tool_result",
+                        "tool_use_id": tool_use_id,
+                        "content": content_str,
+                        "is_error": not ok,
+                    }
+                )
+
+            messages.append({"role": "user", "content": tool_results})
+
+        return (
+            final_answer,
+            self.provider.max_turns,
+            f"Reached max_turns ({self.provider.max_turns}) without final response.",
+        )
+
+    def run(
+        self,
+        project_path: str,
+        goal: str,
+        *,
+        report_output_path: str | None = None,
+        system_prompt: str | None = None,
+    ) -> AgentRunResult:
+        """Execute a complete multi-turn diagnostic/optimization session on a project."""
+        started = time.perf_counter()
+        tool_records: list[ToolCallRecord] = []
+        evidence: list[tuple[str, dict[str, Any]]] = []
+
+        sys_prompt = system_prompt or DEFAULT_SYSTEM_PROMPT
+        user_lines = [
+            f"Project path: {project_path}",
+            f"Goal: {goal}",
+        ]
+        if report_output_path:
+            user_lines.append(
+                f"Generate the final HTML diagnostic report at: {report_output_path}"
+            )
+        user_prompt = "\n".join(user_lines)
+
+        final_answer = ""
+        turns = 0
+        error: str | None = None
+
+        try:
+            if self._external_client is not None:
+                client = self._external_client
+                if self.provider.protocol == "anthropic":
+                    final_answer, turns, error = self._run_anthropic_loop(
+                        client, sys_prompt, user_prompt, tool_records, evidence
+                    )
+                else:
+                    final_answer, turns, error = self._run_openai_loop(
+                        client, sys_prompt, user_prompt, tool_records, evidence
+                    )
+            else:
+                with httpx.Client(timeout=self.provider.timeout_seconds) as client:
+                    if self.provider.protocol == "anthropic":
+                        final_answer, turns, error = self._run_anthropic_loop(
+                            client, sys_prompt, user_prompt, tool_records, evidence
+                        )
+                    else:
+                        final_answer, turns, error = self._run_openai_loop(
+                            client, sys_prompt, user_prompt, tool_records, evidence
+                        )
+        except httpx.HTTPStatusError as exc:
+            body_preview = exc.response.text[:400] if exc.response is not None else ""
+            error = f"HTTP {exc.response.status_code}: {body_preview}"
+        except Exception as exc:  # noqa: BLE001
+            error = f"{type(exc).__name__}: {exc}"
+
+        eco_applied = any(
+            name == "apply_eco_and_verify"
+            and bool(raw.get("verified"))
+            and bool((raw.get("eco_report") or {}).get("success"))
+            for name, raw in evidence
+        )
+
+        report_path: str | None = None
+        for name, raw in evidence:
+            if (
+                name == "generate_diagnostic_report"
+                and raw.get("ok") is True
+                and isinstance(raw.get("output_path"), str)
+                and raw["output_path"]
+            ):
+                report_path = raw["output_path"]
+
+        passed = _compute_passed(evidence) if error is None else False
+        duration_s = round(time.perf_counter() - started, 3)
+
+        safe_answer = _redact_secrets(final_answer, self._api_key)
+        safe_error = _redact_secrets(error, self._api_key) if error is not None else None
+
+        return AgentRunResult(
+            ok=error is None,
+            provider=self.provider.name,
+            model=self.provider.model,
+            project_path=project_path,
+            goal=goal,
+            final_answer=safe_answer,
+            passed=passed,
+            turns=turns,
+            tool_calls=tool_records,
+            report_path=report_path,
+            eco_applied=eco_applied,
+            error=safe_error,
+            duration_s=duration_s,
+        )
