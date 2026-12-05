@@ -1,0 +1,561 @@
+"""Curated, ngspice-47-verified Tier 1 SPICE .model and .subckt library."""
+from __future__ import annotations
+
+import re
+import textwrap
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class BuiltinModelEntry:
+    """Single curated Tier 1 SPICE library entry."""
+
+    canonical_name: str
+    model_name: str
+    part_type: str
+    spice_prefix: str
+    pin_order: tuple[str, ...]
+    card: str
+    aliases: tuple[str, ...] = ()
+    notes: tuple[str, ...] = ()
+
+
+def normalize_part_key(raw: str) -> str:
+    """Normalize a part/value string for case- and punctuation-insensitive lookup."""
+    return re.sub(r"[^A-Z0-9]", "", raw.strip().upper())
+
+
+def _card(body: str) -> str:
+    return textwrap.dedent(body).strip()
+
+
+# ---------------------------------------------------------------------------
+# Curated Tier 1 Library (all cards verified against ngspice-47)
+# ---------------------------------------------------------------------------
+
+BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
+    # ======================== DIODES ========================
+    BuiltinModelEntry(
+        canonical_name="1N4148",
+        model_name="D_1N4148",
+        part_type="diode",
+        spice_prefix="D",
+        pin_order=("A", "K"),
+        aliases=("1N4148", "1N4148W", "1N4148WS", "1N4148X", "LL4148", "BAV16"),
+        notes=("Small-signal fast switching silicon diode (100V, 200mA).",),
+        card=(
+            ".model D_1N4148 D("
+            "IS=2.52e-9 RS=0.568 N=1.752 BV=100 IBV=100u "
+            "CJO=4p VJ=0.7 M=0.333 TT=5.76n)"
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="1N5819",
+        model_name="D_1N5819",
+        part_type="diode",
+        spice_prefix="D",
+        pin_order=("A", "K"),
+        aliases=("1N5819", "1N5819HW", "1N5819WS", "B5819W", "MBR0540"),
+        notes=("Schottky barrier rectifier diode (40V, 1A, low Vf).",),
+        card=(
+            ".model D_1N5819 D("
+            "IS=3.17e-5 RS=0.055 N=1.08 BV=40 IBV=1m "
+            "CJO=110p VJ=0.35 M=0.45 EG=0.69 XTI=2)"
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="SS14",
+        model_name="D_SS14",
+        part_type="diode",
+        spice_prefix="D",
+        pin_order=("A", "K"),
+        aliases=("SS14", "SS14L", "SK14", "B140"),
+        notes=("SMD Schottky barrier rectifier diode (40V, 1A, SMA package).",),
+        card=(
+            ".model D_SS14 D("
+            "IS=2.8e-5 RS=0.065 N=1.10 BV=40 IBV=500u "
+            "CJO=110p VJ=0.4 M=0.45 EG=0.69 XTI=2)"
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="BZX84C3V3",
+        model_name="D_BZX84C3V3",
+        part_type="diode",
+        spice_prefix="D",
+        pin_order=("A", "K"),
+        aliases=("BZX84C3V3", "BZX84-C3V3", "BZX84C3V3LT1G", "MMBZ5226B", "ZENER3V3"),
+        notes=("3.3V 250mW Zener voltage regulator diode.",),
+        card=(
+            ".model D_BZX84C3V3 D("
+            "IS=1e-14 RS=6.0 N=1.05 BV=3.3 IBV=5m "
+            "CJO=180p VJ=0.75 M=0.33)"
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="LED_RED",
+        model_name="D_LED_RED",
+        part_type="diode",
+        spice_prefix="D",
+        pin_order=("A", "K"),
+        aliases=("LED_RED", "LED-RED", "RED_LED", "LED_R", "LED"),
+        notes=("Standard red indicator LED (Vf ~1.9V at 15mA).",),
+        card=(
+            ".model D_LED_RED D("
+            "IS=1.2e-19 RS=4.5 N=1.85 BV=5.0 IBV=10u "
+            "CJO=20p VJ=1.6 M=0.33 EG=1.9)"
+        ),
+    ),
+    # ======================== MOSFETS ========================
+    BuiltinModelEntry(
+        canonical_name="2N7002",
+        model_name="X_2N7002",
+        part_type="mosfet",
+        spice_prefix="X",
+        pin_order=("D", "G", "S"),
+        aliases=("2N7002", "2N7002K", "2N7002LT1G", "2N7002W", "2N7000"),
+        notes=("60V 300mA N-channel small-signal MOSFET (Vgs_th ~2.1V, Rds_on ~2 ohm).",),
+        card=_card(
+            """
+            .subckt X_2N7002 D G S
+            Rg G Gi 10
+            Rgs Gi S 1e10
+            M1 Di Gi S S M_2N7002_INT
+            Rd D Di 0.8
+            Dbody S D D_2N7002_BD
+            .model M_2N7002_INT NMOS(LEVEL=1 VTO=2.1 KP=0.35 LAMBDA=0.02 CGSO=20p CGDO=5p CBD=15p)
+            .model D_2N7002_BD D(IS=1e-12 RS=0.8 N=1.1 BV=60 IBV=100u CJO=15p)
+            .ends X_2N7002
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="AO3400",
+        model_name="X_AO3400",
+        part_type="mosfet",
+        spice_prefix="X",
+        pin_order=("D", "G", "S"),
+        aliases=("AO3400", "AO3400A", "SI2302", "SI2302DS"),
+        notes=("30V 5.7A logic-level N-channel MOSFET (Vgs_th ~1.05V, Rds_on ~28 mohm).",),
+        card=_card(
+            """
+            .subckt X_AO3400 D G S
+            Rg G Gi 2.5
+            Rgs Gi S 1e10
+            M1 Di Gi S S M_AO3400_INT
+            Rd D Di 0.015
+            Dbody S D D_AO3400_BD
+            .model M_AO3400_INT NMOS(LEVEL=1 VTO=1.05 KP=22.0 LAMBDA=0.015 CGSO=420p CGDO=85p CBD=110p)
+            .model D_AO3400_BD D(IS=5e-11 RS=0.04 N=1.08 BV=30 IBV=250u CJO=110p)
+            .ends X_AO3400
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="AO3401",
+        model_name="X_AO3401",
+        part_type="mosfet",
+        spice_prefix="X",
+        pin_order=("D", "G", "S"),
+        aliases=("AO3401", "AO3401A", "SI2301", "SI2301DS"),
+        notes=("-30V -4A logic-level P-channel MOSFET (Vgs_th ~-1.0V, Rds_on ~50 mohm).",),
+        card=_card(
+            """
+            .subckt X_AO3401 D G S
+            Rg G Gi 3.0
+            Rgs Gi S 1e10
+            M1 Di Gi S S M_AO3401_INT
+            Rd D Di 0.025
+            Dbody D S D_AO3401_BD
+            .model M_AO3401_INT PMOS(LEVEL=1 VTO=-1.0 KP=12.0 LAMBDA=0.02 CGSO=480p CGDO=95p CBD=120p)
+            .model D_AO3401_BD D(IS=5e-11 RS=0.05 N=1.08 BV=30 IBV=250u CJO=120p)
+            .ends X_AO3401
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="IRLZ44N",
+        model_name="X_IRLZ44N",
+        part_type="mosfet",
+        spice_prefix="X",
+        pin_order=("D", "G", "S"),
+        aliases=("IRLZ44N", "IRLZ44NPBF", "IRLZ44"),
+        notes=("55V 47A logic-level N-channel power MOSFET (Vgs_th ~1.6V, Rds_on ~22 mohm).",),
+        card=_card(
+            """
+            .subckt X_IRLZ44N D G S
+            Rg G Gi 2.0
+            Rgs Gi S 1e10
+            M1 Di Gi S S M_IRLZ44N_INT
+            Rd D Di 0.012
+            Dbody S D D_IRLZ44N_BD
+            .model M_IRLZ44N_INT NMOS(LEVEL=1 VTO=1.6 KP=35.0 LAMBDA=0.01 CGSO=1200p CGDO=260p CBD=400p)
+            .model D_IRLZ44N_BD D(IS=2e-10 RS=0.02 N=1.08 BV=55 IBV=500u CJO=400p)
+            .ends X_IRLZ44N
+            """
+        ),
+    ),
+    # ======================== BJTS ========================
+    BuiltinModelEntry(
+        canonical_name="2N2222",
+        model_name="Q_2N2222",
+        part_type="bjt",
+        spice_prefix="Q",
+        pin_order=("C", "B", "E"),
+        aliases=("2N2222", "2N2222A", "PN2222", "PN2222A", "MMBT2222", "MMBT2222A"),
+        notes=("40V 600mA general-purpose NPN BJT (hFE ~200).",),
+        card=(
+            ".model Q_2N2222 NPN("
+            "IS=1.434e-14 BF=200 NF=1.0 VAF=74.03 IKF=0.2847 ISE=1.434e-14 NE=1.307 "
+            "BR=6.092 NR=1.0 VAR=24 IKR=0.1 RB=10 RC=1 RE=0.2 "
+            "CJE=22.01p CJC=7.306p TF=411.1p TR=46.91n)"
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="2N3904",
+        model_name="Q_2N3904",
+        part_type="bjt",
+        spice_prefix="Q",
+        pin_order=("C", "B", "E"),
+        aliases=("2N3904", "MMBT3904", "MMBT3904LT1G", "PZT3904"),
+        notes=("40V 200mA general-purpose NPN BJT (hFE ~250).",),
+        card=(
+            ".model Q_2N3904 NPN("
+            "IS=6.734e-15 BF=250 NF=1.0 VAF=74.03 IKF=0.06678 ISE=6.734e-15 NE=1.259 "
+            "BR=0.7371 NR=1.0 RB=10 RC=1 RE=0.3 "
+            "CJE=4.493p CJC=3.638p TF=301.2p TR=239.5n)"
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="S8050",
+        model_name="Q_S8050",
+        part_type="bjt",
+        spice_prefix="Q",
+        pin_order=("C", "B", "E"),
+        aliases=("S8050", "SS8050", "S8050D", "J3Y"),
+        notes=("25V 500mA NPN BJT (hFE ~200).",),
+        card=(
+            ".model Q_S8050 NPN("
+            "IS=2.5e-14 BF=200 NF=1.0 VAF=60 IKF=0.5 ISE=2e-14 NE=1.3 "
+            "BR=5.0 RB=8 RC=0.5 RE=0.2 CJE=25p CJC=10p TF=500p TR=50n)"
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="S8550",
+        model_name="Q_S8550",
+        part_type="bjt",
+        spice_prefix="Q",
+        pin_order=("C", "B", "E"),
+        aliases=("S8550", "SS8550", "S8550D", "2TY"),
+        notes=("-25V -500mA PNP BJT (hFE ~200).",),
+        card=(
+            ".model Q_S8550 PNP("
+            "IS=2.5e-14 BF=200 NF=1.0 VAF=55 IKF=0.5 ISE=2e-14 NE=1.3 "
+            "BR=5.0 RB=8 RC=0.5 RE=0.2 CJE=28p CJC=12p TF=550p TR=55n)"
+        ),
+    ),
+    # ======================== OP-AMPS ========================
+    BuiltinModelEntry(
+        canonical_name="LM358",
+        model_name="X_LM358",
+        part_type="opamp",
+        spice_prefix="X",
+        pin_order=("IN+", "IN-", "VCC", "VEE", "OUT"),
+        aliases=("LM358", "LM358N", "LM358DR", "LM358DT", "LM358P", "LM358A", "LM258"),
+        notes=(
+            (
+                "Dual general-purpose op-amp behavioral macro "
+                "(GBW=1MHz, Aol=100dB, Voh=VCC-1.5V, Vol=VEE+0.05V)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_LM358 inp inn vcc vee out
+            Rin inp inn 2e6
+            Ricmp inp vee 1e9
+            Ricmn inn vee 1e9
+            Rq vcc vee 10k
+            * Single-pole gain stage: Aol=1e5 (100dB), f_p=10Hz => GBW=1MHz
+            G1 0 n_gain inp inn 1e-1
+            Rpole n_gain 0 1e6
+            Cpole n_gain 0 15.915n
+            * Smooth rail-clamped output stage (Voh=VCC-1.5V, Vol=VEE+0.05V)
+            B_out n_drv 0 V = 0.5*((V(vcc)-1.5)+(V(vee)+0.05)) + 0.5*max(0.1, (V(vcc)-1.5)-(V(vee)+0.05))*tanh(V(n_gain)/max(0.05, 0.5*((V(vcc)-1.5)-(V(vee)+0.05))))
+            Rout n_drv out 50
+            .ends X_LM358
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="TL072",
+        model_name="X_TL072",
+        part_type="opamp",
+        spice_prefix="X",
+        pin_order=("IN+", "IN-", "VCC", "VEE", "OUT"),
+        aliases=("TL072", "TL072CP", "TL072CDR", "TL072IDT", "TL071", "TL074"),
+        notes=(
+            (
+                "JFET-input low-noise op-amp behavioral macro "
+                "(GBW=3MHz, Aol=106dB, high Rin=1e12 ohm)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_TL072 inp inn vcc vee out
+            Rin inp inn 1e12
+            Ricmp inp vee 1e12
+            Ricmn inn vee 1e12
+            Rq vcc vee 8k
+            * Single-pole gain stage: Aol=2e5 (106dB), f_p=15Hz => GBW=3MHz
+            G1 0 n_gain inp inn 2e-1
+            Rpole n_gain 0 1e6
+            Cpole n_gain 0 10.61n
+            * Smooth rail-clamped output stage (Voh=VCC-1.5V, Vol=VEE+1.5V)
+            B_out n_drv 0 V = 0.5*((V(vcc)-1.5)+(V(vee)+1.5)) + 0.5*max(0.1, (V(vcc)-1.5)-(V(vee)+1.5))*tanh(V(n_gain)/max(0.05, 0.5*((V(vcc)-1.5)-(V(vee)+1.5))))
+            Rout n_drv out 40
+            .ends X_TL072
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="OPA2376",
+        model_name="X_OPA2376",
+        part_type="opamp",
+        spice_prefix="X",
+        pin_order=("IN+", "IN-", "VCC", "VEE", "OUT"),
+        aliases=("OPA2376", "OPA2376AIDR", "OPA2376AIDGKR", "OPA376"),
+        notes=(
+            (
+                "Precision CMOS rail-to-rail op-amp behavioral macro "
+                "(GBW=5.5MHz, Aol=120dB, rail-to-rail output)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_OPA2376 inp inn vcc vee out
+            Rin inp inn 1e12
+            Ricmp inp vee 1e12
+            Ricmn inn vee 1e12
+            Rq vcc vee 6k
+            * Single-pole gain stage: Aol=1e6 (120dB), f_p=5.5Hz => GBW=5.5MHz
+            G1 0 n_gain inp inn 1.0
+            Rpole n_gain 0 1e6
+            Cpole n_gain 0 28.94n
+            * Smooth rail-to-rail output stage (50mV headroom)
+            B_out n_drv 0 V = 0.5*((V(vcc)-0.05)+(V(vee)+0.05)) + 0.5*max(0.1, (V(vcc)-0.05)-(V(vee)+0.05))*tanh(V(n_gain)/max(0.05, 0.5*((V(vcc)-0.05)-(V(vee)+0.05))))
+            Rout n_drv out 25
+            .ends X_OPA2376
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="LMV358",
+        model_name="X_LMV358",
+        part_type="opamp",
+        spice_prefix="X",
+        pin_order=("IN+", "IN-", "VCC", "VEE", "OUT"),
+        aliases=("LMV358", "LMV358IDR", "LMV358MM", "LMV321", "LMV324"),
+        notes=(
+            (
+                "Low-voltage rail-to-rail output op-amp behavioral macro "
+                "(GBW=1MHz, Aol=100dB, Voh=VCC-0.1V, Vol=VEE+0.05V)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_LMV358 inp inn vcc vee out
+            Rin inp inn 1e9
+            Ricmp inp vee 1e9
+            Ricmn inn vee 1e9
+            Rq vcc vee 25k
+            * Single-pole gain stage: Aol=1e5 (100dB), f_p=10Hz => GBW=1MHz
+            G1 0 n_gain inp inn 1e-1
+            Rpole n_gain 0 1e6
+            Cpole n_gain 0 15.915n
+            * Smooth rail-to-rail output stage
+            B_out n_drv 0 V = 0.5*((V(vcc)-0.1)+(V(vee)+0.05)) + 0.5*max(0.1, (V(vcc)-0.1)-(V(vee)+0.05))*tanh(V(n_gain)/max(0.05, 0.5*((V(vcc)-0.1)-(V(vee)+0.05))))
+            Rout n_drv out 45
+            .ends X_LMV358
+            """
+        ),
+    ),
+    # ======================== LDOS ========================
+    BuiltinModelEntry(
+        canonical_name="AMS1117-3.3",
+        model_name="X_AMS1117_3V3",
+        part_type="ldo",
+        spice_prefix="X",
+        pin_order=("IN", "GND", "OUT"),
+        aliases=(
+            "AMS1117-3.3",
+            "AMS1117_3.3",
+            "AMS1117-3V3",
+            "AMS111733",
+            "LM1117-3.3",
+            "LM1117IMPX-3.3",
+            "LD1117S33TR",
+        ),
+        notes=("3.3V 1A LDO behavioral macro (Vdrop=1.1V, Iq~5mA, Rout=0.05 ohm).",),
+        card=_card(
+            """
+            .subckt X_AMS1117_3V3 vin gnd vout
+            Riq vin gnd 1k
+            * Smooth dropout-limited voltage regulation (Vref=3.3V, Vdrop=1.1V)
+            B_vreg n_reg gnd V = 0.5*(0.5*((V(vin,gnd)-1.1)+3.3 - sqrt(((V(vin,gnd)-1.1)-3.3)^2 + 1e-4)) + sqrt((0.5*((V(vin,gnd)-1.1)+3.3 - sqrt(((V(vin,gnd)-1.1)-3.3)^2 + 1e-4)))^2 + 1e-6))
+            Vsense n_reg n_int DC 0
+            Rout n_int vout 0.05
+            B_iin vin gnd I = max(0, I(Vsense))
+            .ends X_AMS1117_3V3
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="ME6211C33",
+        model_name="X_ME6211C33",
+        part_type="ldo",
+        spice_prefix="X",
+        pin_order=("IN", "GND", "OUT"),
+        aliases=(
+            "ME6211C33",
+            "ME6211C33M5G",
+            "ME6211C33M5G-N",
+            "ME6211A33",
+            "ME6211-3.3",
+        ),
+        notes=("3.3V 500mA ultra-low-Iq LDO behavioral macro (Vdrop=0.12V, Iq~40uA).",),
+        card=_card(
+            """
+            .subckt X_ME6211C33 vin gnd vout
+            Riq vin gnd 100k
+            * Smooth dropout-limited voltage regulation (Vref=3.3V, Vdrop=0.12V)
+            B_vreg n_reg gnd V = 0.5*(0.5*((V(vin,gnd)-0.12)+3.3 - sqrt(((V(vin,gnd)-0.12)-3.3)^2 + 1e-4)) + sqrt((0.5*((V(vin,gnd)-0.12)+3.3 - sqrt(((V(vin,gnd)-0.12)-3.3)^2 + 1e-4)))^2 + 1e-6))
+            Vsense n_reg n_int DC 0
+            Rout n_int vout 0.08
+            B_iin vin gnd I = max(0, I(Vsense))
+            .ends X_ME6211C33
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="LM7805",
+        model_name="X_LM7805",
+        part_type="ldo",
+        spice_prefix="X",
+        pin_order=("IN", "GND", "OUT"),
+        aliases=("LM7805", "L7805", "L7805CV", "L7805ABV", "7805", "MC7805"),
+        notes=("5.0V 1A linear regulator behavioral macro (Vdrop=2.0V, Iq~5mA).",),
+        card=_card(
+            """
+            .subckt X_LM7805 vin gnd vout
+            Riq vin gnd 1.5k
+            * Smooth dropout-limited voltage regulation (Vref=5.0V, Vdrop=2.0V)
+            B_vreg n_reg gnd V = 0.5*(0.5*((V(vin,gnd)-2.0)+5.0 - sqrt(((V(vin,gnd)-2.0)-5.0)^2 + 1e-4)) + sqrt((0.5*((V(vin,gnd)-2.0)+5.0 - sqrt(((V(vin,gnd)-2.0)-5.0)^2 + 1e-4)))^2 + 1e-6))
+            Vsense n_reg n_int DC 0
+            Rout n_int vout 0.04
+            B_iin vin gnd I = max(0, I(Vsense))
+            .ends X_LM7805
+            """
+        ),
+    ),
+    # ======================== BUCK CONVERTERS ========================
+    BuiltinModelEntry(
+        canonical_name="TPS5430",
+        model_name="X_TPS5430",
+        part_type="buck",
+        spice_prefix="X",
+        pin_order=("VIN", "GND", "VOUT", "FB"),
+        aliases=("TPS5430", "TPS5430DDA", "TPS5430DDAR", "TPS54302"),
+        notes=(
+            (
+                "5.5V-36V 3A averaged behavioral Buck converter macro "
+                "(Vref=1.221V, eff=90%, max_duty=0.89)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_TPS5430 vin gnd vout fb
+            Rfb_in fb gnd 1e7
+            Riq vin gnd 10k
+            * Averaged error amplifier regulating V(fb,gnd) -> 1.221V
+            B_err n_err gnd V = 1000*(1.221 - V(fb,gnd))
+            Rcomp n_err n_ctrl 1k
+            Ccomp n_ctrl gnd 10n
+            * Smoothly bounded output voltage in [0, 0.89*V(vin,gnd)]
+            B_vout n_reg gnd V = 0.5*max(0.05, 0.89*max(0, V(vin,gnd)))*(1 + tanh((V(n_ctrl,gnd) - 0.5*max(0.05, 0.89*max(0, V(vin,gnd))))/max(0.05, 0.5*0.89*max(0, V(vin,gnd)))))
+            Vsense n_reg n_int DC 0
+            Rout n_int vout 0.05
+            * Power-balanced input current draw (efficiency = 0.90)
+            B_iin vin gnd I = max(0, I(Vsense)*max(0, V(vout,gnd))/(0.90*max(1.0, V(vin,gnd))))
+            .ends X_TPS5430
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="LM2596",
+        model_name="X_LM2596",
+        part_type="buck",
+        spice_prefix="X",
+        pin_order=("VIN", "GND", "VOUT", "FB"),
+        aliases=("LM2596", "LM2596S", "LM2596S-ADJ", "LM2596T", "LM2596T-ADJ"),
+        notes=(
+            (
+                "4.5V-40V 3A averaged behavioral Buck converter macro "
+                "(Vref=1.23V, eff=85%, max_duty=0.90)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_LM2596 vin gnd vout fb
+            Rfb_in fb gnd 1e7
+            Riq vin gnd 8k
+            * Averaged error amplifier regulating V(fb,gnd) -> 1.23V
+            B_err n_err gnd V = 1000*(1.23 - V(fb,gnd))
+            Rcomp n_err n_ctrl 1k
+            Ccomp n_ctrl gnd 10n
+            * Smoothly bounded output voltage in [0, 0.90*V(vin,gnd)]
+            B_vout n_reg gnd V = 0.5*max(0.05, 0.90*max(0, V(vin,gnd)))*(1 + tanh((V(n_ctrl,gnd) - 0.5*max(0.05, 0.90*max(0, V(vin,gnd))))/max(0.05, 0.5*0.90*max(0, V(vin,gnd)))))
+            Vsense n_reg n_int DC 0
+            Rout n_int vout 0.06
+            * Power-balanced input current draw (efficiency = 0.85)
+            B_iin vin gnd I = max(0, I(Vsense)*max(0, V(vout,gnd))/(0.85*max(1.0, V(vin,gnd))))
+            .ends X_LM2596
+            """
+        ),
+    ),
+)
+
+
+# Fast lookup index by normalized key
+_ALIAS_INDEX: dict[str, BuiltinModelEntry] = {}
+for _entry in BUILTIN_MODELS:
+    _ALIAS_INDEX[normalize_part_key(_entry.canonical_name)] = _entry
+    _ALIAS_INDEX[normalize_part_key(_entry.model_name)] = _entry
+    for _alias in _entry.aliases:
+        _ALIAS_INDEX[normalize_part_key(_alias)] = _entry
+
+
+def lookup_builtin_model(part_name: str) -> BuiltinModelEntry | None:
+    """Look up a curated Tier 1 model by exact alias or normalized substring match."""
+    if not part_name or not part_name.strip():
+        return None
+
+    key = normalize_part_key(part_name)
+    if not key:
+        return None
+
+    if key in _ALIAS_INDEX:
+        return _ALIAS_INDEX[key]
+
+    # Secondary check: longest canonical/alias prefix match (e.g. "LM358PWR" -> "LM358")
+    # Only match when the alias is at least 4 chars and starts the normalized key
+    best_match: BuiltinModelEntry | None = None
+    best_len = 0
+    for alias_key, entry in _ALIAS_INDEX.items():
+        if len(alias_key) >= 4 and key.startswith(alias_key) and len(alias_key) > best_len:
+            best_match = entry
+            best_len = len(alias_key)
+    return best_match
+
+
+def list_builtin_models() -> list[BuiltinModelEntry]:
+    """Return all curated Tier 1 SPICE library entries."""
+    return list(BUILTIN_MODELS)

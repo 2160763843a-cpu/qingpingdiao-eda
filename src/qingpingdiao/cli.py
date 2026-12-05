@@ -12,6 +12,15 @@ from rich.table import Table
 from qingpingdiao import __version__
 from qingpingdiao.config import load_config
 from qingpingdiao.eda import parse_eprj3_project, parse_esch2_sheet
+from qingpingdiao.spice import (
+    NgspiceRunner,
+    SimulationRequest,
+    SimulationType,
+    StimulusSpec,
+    find_ngspice,
+    provision_ngspice,
+    resolve_models,
+)
 
 app = typer.Typer(
     name="qpd",
@@ -122,6 +131,160 @@ def inspect(
     else:
         issue_table.add_row("[green]OK[/green]", "-", "未发现静态电气异常")
     console.print(issue_table)
+
+
+@app.command(name="setup-ngspice")
+def setup_ngspice(
+    target_dir: Annotated[
+        Path | None,
+        typer.Option("--target-dir", help="自定义 ngspice 安装目录（默认 .tools/ngspice）"),
+    ] = None,
+    force: Annotated[
+        bool,
+        typer.Option("--force", help="强制重新下载并覆盖安装"),
+    ] = False,
+) -> None:
+    """检测或自动下载配置内置 ngspice 仿真内核。"""
+    if not force and target_dir is None:
+        existing = find_ngspice()
+        if existing.ready and existing.executable is not None:
+            console.print(
+                f"[green]ngspice 已就绪:[/green] {existing.executable.as_posix()} ({existing.version})"
+            )
+            return
+
+    console.print("[cyan]正在配置 ngspice 仿真内核...[/cyan]")
+    try:
+        info = provision_ngspice(target_dir=target_dir, force=force)
+    except RuntimeError as exc:
+        console.print(f"[red]ngspice 配置失败:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    exe_str = info.executable.as_posix() if info.executable else "-"
+    console.print(f"[green]ngspice 配置完成:[/green] {exe_str} ({info.version})")
+
+
+@app.command()
+def sim(
+    path: Annotated[Path, typer.Argument(help="工程目录、.eprj3 或 .esch2 文件路径")],
+    sim_type: Annotated[
+        str,
+        typer.Option("--type", "-t", help="仿真类型: op / tran / ac / temp_sweep / monte_carlo"),
+    ] = "ac",
+    vin_node: Annotated[
+        str,
+        typer.Option("--vin", help="默认激励注入节点（留空则自动匹配 VIN 或首个非地网络）"),
+    ] = "",
+    probe: Annotated[
+        list[str] | None,
+        typer.Option("--probe", "-p", help="观测节点，可多次指定"),
+    ] = None,
+) -> None:
+    """解析原理图、执行三级模型补全并运行 ngspice 仿真。"""
+    if not path.exists():
+        console.print(f"[red]路径不存在:[/red] {path.as_posix()}")
+        raise typer.Exit(code=1)
+
+    valid_types: set[str] = {"op", "tran", "ac", "dc", "temp_sweep", "monte_carlo"}
+    if sim_type not in valid_types:
+        console.print(f"[red]不支持的仿真类型:[/red] {sim_type} (支持: {', '.join(sorted(valid_types))})")
+        raise typer.Exit(code=1)
+
+    try:
+        model = (
+            parse_esch2_sheet(path)
+            if path.is_file() and path.suffix.lower() == ".esch2"
+            else parse_eprj3_project(path)
+        )
+    except (OSError, ValueError) as exc:
+        console.print(f"[red]解析失败:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    resolved = resolve_models(model)
+
+    # Pick default input node for stimulus
+    in_node = vin_node.strip()
+    if not in_node:
+        for net_name, net_obj in model.nets.items():
+            if not net_obj.is_ground and net_name.upper() in ("VIN", "IN", "VCC", "VBUS"):
+                in_node = net_obj.spice_node
+                break
+    if not in_node:
+        for net_obj in model.nets.values():
+            if not net_obj.is_ground:
+                in_node = net_obj.spice_node
+                break
+
+    stimuli: list[StimulusSpec] = []
+    if in_node:
+        if sim_type in ("ac", "temp_sweep", "monte_carlo"):
+            stimuli.append(StimulusSpec(name="V1", node_pos=in_node, node_neg="0", kind="ac", params={"mag": 1.0}))
+        elif sim_type == "tran":
+            stimuli.append(
+                StimulusSpec(
+                    name="V1",
+                    node_pos=in_node,
+                    node_neg="0",
+                    kind="pulse",
+                    params={"v1": 0, "v2": 3.3, "td": 0, "tr": "1n", "tf": "1n", "pw": "5m", "per": "10m"},
+                )
+            )
+        else:
+            stimuli.append(StimulusSpec(name="V1", node_pos=in_node, node_neg="0", kind="dc", params={"dc": 3.3}))
+
+    typed_sim: SimulationType = sim_type  # type: ignore[assignment]
+    req = SimulationRequest(
+        sim_type=typed_sim,
+        stimuli=stimuli,
+        probe_nodes=list(probe) if probe else [],
+    )
+
+    try:
+        sim_runner = NgspiceRunner()
+        result = sim_runner.run_schematic(model, resolved, req)
+    except RuntimeError as exc:
+        console.print(f"[red]仿真执行失败:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    model_table = Table(title=f"SPICE 模型解析 ({len(resolved.models)})")
+    model_table.add_column("位号", style="cyan", no_wrap=True)
+    model_table.add_column("类型")
+    model_table.add_column("模型名", style="green")
+    model_table.add_column("置信度", style="magenta")
+    for rm in resolved.models:
+        model_table.add_row(rm.designator, rm.part_type or "-", rm.model_name or "-", rm.confidence)
+    console.print(model_table)
+
+    conv_table = Table(title=f"收敛自愈记录 ({len(result.convergence_attempts)})")
+    conv_table.add_column("阶段", style="cyan", no_wrap=True)
+    conv_table.add_column("策略")
+    conv_table.add_column("结果", style="bold")
+    conv_table.add_column("摘要")
+    for att in result.convergence_attempts:
+        status = "[green]OK[/green]" if att.succeeded else "[yellow]RETRY[/yellow]"
+        conv_table.add_row(str(att.stage), att.strategy, status, att.error_summary or "-")
+    console.print(conv_table)
+
+    res_table = Table(title=f"仿真结果摘要 ({result.sim_type})")
+    res_table.add_column("指标 / 波形", style="cyan")
+    res_table.add_column("数值")
+    if result.op_voltages:
+        for node, volt in sorted(result.op_voltages.items()):
+            res_table.add_row(f"OP V({node})", f"{volt:.6g} V")
+    for wname, vals in sorted(result.waveforms.items()):
+        if vals:
+            res_table.add_row(
+                wname,
+                f"points={len(vals)}, min={min(vals):.4g}, max={max(vals):.4g}, end={vals[-1]:.4g}",
+            )
+    if result.corners:
+        res_table.add_row("corners", f"{len(result.corners)} ({', '.join(list(result.corners.keys())[:5])})")
+    if not result.ok:
+        res_table.add_row("[red]ERROR[/red]", result.error or "Unknown simulation error")
+    console.print(res_table)
+
+    if not result.ok:
+        raise typer.Exit(code=1)
 
 
 def main() -> None:

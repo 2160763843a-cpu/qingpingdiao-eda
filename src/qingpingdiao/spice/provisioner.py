@@ -1,0 +1,225 @@
+"""ngspice / LTspice discovery and automated provisioning utilities."""
+from __future__ import annotations
+
+import os
+import re
+import shutil
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, Field
+
+from qingpingdiao.config import project_root, resolve_ngspice_path
+
+_VERSION_RE = re.compile(r"ngspice[- ]+([0-9]+(?:\.[0-9]+)*)", re.IGNORECASE)
+_DEFAULT_NGSPICE_VERSION = "44.2"
+
+
+class NgspiceInfo(BaseModel):
+    """Discovery and readiness metadata for a SPICE simulator binary."""
+
+    executable: Path | None = Field(default=None)
+    version: str = Field(default="")
+    backend: Literal["ngspice", "ltspice"] = Field(default="ngspice")
+    ready: bool = Field(default=False)
+
+
+def _probe_ngspice_version(executable: Path, timeout_s: float = 10.0) -> tuple[bool, str]:
+    """Run ``<executable> --version`` and extract the ngspice version string."""
+    if not executable.is_file():
+        return False, ""
+    try:
+        proc = subprocess.run(
+            [str(executable), "--version"],
+            capture_output=True,
+            text=True,
+            timeout=timeout_s,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False, ""
+
+    combined = f"{proc.stdout}\n{proc.stderr}"
+    match = _VERSION_RE.search(combined)
+    if match:
+        return True, f"ngspice-{match.group(1)}"
+    if proc.returncode == 0:
+        first_line = next((ln.strip() for ln in combined.splitlines() if ln.strip()), "")
+        return True, first_line or "ngspice"
+    return False, ""
+
+
+def find_ngspice(explicit_path: Path | None = None) -> NgspiceInfo:
+    """Locate an installed ``ngspice`` binary and probe its version.
+
+    Search order:
+    1. ``explicit_path`` (if provided)
+    2. ``NGSPICE_PATH`` environment variable
+    3. Project-local ``.tools/ngspice/...`` directory
+    4. System ``PATH`` (``ngspice_con``, ``ngspice``)
+    """
+    candidate: Path | None = None
+    if explicit_path is not None:
+        if explicit_path.is_file():
+            candidate = explicit_path
+    else:
+        candidate = resolve_ngspice_path()
+
+    if candidate is None:
+        return NgspiceInfo(executable=None, version="", backend="ngspice", ready=False)
+
+    ready, version = _probe_ngspice_version(candidate)
+    return NgspiceInfo(
+        executable=candidate,
+        version=version,
+        backend="ngspice",
+        ready=ready,
+    )
+
+
+def find_ltspice() -> NgspiceInfo:
+    """Optional detector for standard LTspice installations on Windows."""
+    candidates: list[Path] = []
+
+    env_val = os.environ.get("LTSPICE_PATH")
+    if env_val:
+        candidates.append(Path(env_val))
+
+    local_app_data = os.environ.get("LOCALAPPDATA", "")
+    program_files = os.environ.get("ProgramFiles", r"C:\Program Files")
+    program_files_x86 = os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")
+
+    if local_app_data:
+        candidates.append(Path(local_app_data) / "Programs" / "ADI" / "LTspice" / "LTspice.exe")
+    candidates.extend(
+        [
+            Path(program_files) / "ADI" / "LTspice" / "LTspice.exe",
+            Path(program_files) / "LTC" / "LTspiceXVII" / "XVIIx64.exe",
+            Path(program_files_x86) / "LTC" / "LTspiceIV" / "scad3.exe",
+        ]
+    )
+
+    for cmd in ("LTspice", "XVIIx64"):
+        found = shutil.which(cmd)
+        if found:
+            candidates.append(Path(found))
+
+    for cand in candidates:
+        if cand.is_file():
+            return NgspiceInfo(
+                executable=cand,
+                version="detected",
+                backend="ltspice",
+                ready=True,
+            )
+
+    return NgspiceInfo(executable=None, version="", backend="ltspice", ready=False)
+
+
+def _locate_extracted_ngspice(root: Path) -> Path | None:
+    """Search an extracted ngspice directory for the console executable."""
+    preferred_names = ("ngspice_con.exe", "ngspice.exe", "ngspice")
+    for name in preferred_names:
+        for path in root.rglob(name):
+            if path.is_file():
+                return path
+    return None
+
+
+def provision_ngspice(
+    target_dir: Path | None = None,
+    *,
+    version: str = _DEFAULT_NGSPICE_VERSION,
+    download_url: str | None = None,
+    force: bool = False,
+    timeout_s: float = 300.0,
+) -> NgspiceInfo:
+    """Download and extract official Windows ``ngspice`` into ``target_dir``.
+
+    Uses ``curl -L -A Wget/1.21.4`` and ``tar -xf`` (built-in on Windows 10/11).
+    If a working binary already exists in ``target_dir`` and ``force`` is False,
+    returns it without re-downloading.
+    """
+    install_dir = target_dir if target_dir is not None else (project_root() / ".tools" / "ngspice")
+
+    if not force and install_dir.exists():
+        existing = _locate_extracted_ngspice(install_dir)
+        if existing is not None:
+            info = find_ngspice(existing)
+            if info.ready:
+                return info
+
+    curl_bin = shutil.which("curl")
+    tar_bin = shutil.which("tar")
+    if not curl_bin:
+        raise RuntimeError("Cannot provision ngspice: 'curl' executable not found on PATH.")
+    if not tar_bin:
+        raise RuntimeError("Cannot provision ngspice: 'tar' executable not found on PATH.")
+
+    url = download_url or (
+        f"https://sourceforge.net/projects/ngspice/files/ng-spice-rework/"
+        f"{version}/ngspice-{version}_64.7z/download"
+    )
+
+    install_dir.mkdir(parents=True, exist_ok=True)
+    archive_name = f"ngspice-{version}_64.7z"
+
+    with tempfile.TemporaryDirectory(prefix="qpd_ngspice_dl_") as tmp_dir:
+        archive_path = Path(tmp_dir) / archive_name
+        dl_cmd = [
+            curl_bin,
+            "-fSL",
+            "-A",
+            "Wget/1.21.4",
+            "-o",
+            str(archive_path),
+            url,
+        ]
+        try:
+            dl_proc = subprocess.run(
+                dl_cmd,
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(f"Failed to download ngspice from {url}: {exc}") from exc
+
+        if dl_proc.returncode != 0 or not archive_path.is_file() or archive_path.stat().st_size < 1024:
+            err_detail = (dl_proc.stderr or dl_proc.stdout).strip()
+            raise RuntimeError(
+                f"Failed to download ngspice archive from {url} "
+                f"(exit={dl_proc.returncode}): {err_detail}"
+            )
+
+        extract_cmd = [tar_bin, "-xf", str(archive_path), "-C", str(install_dir)]
+        try:
+            ext_proc = subprocess.run(
+                extract_cmd,
+                capture_output=True,
+                text=True,
+                timeout=timeout_s,
+                check=False,
+            )
+        except (OSError, subprocess.SubprocessError) as exc:
+            raise RuntimeError(f"Failed to extract ngspice archive {archive_path}: {exc}") from exc
+
+        if ext_proc.returncode != 0:
+            err_detail = (ext_proc.stderr or ext_proc.stdout).strip()
+            raise RuntimeError(
+                f"Failed to extract ngspice archive (exit={ext_proc.returncode}): {err_detail}"
+            )
+
+    binary = _locate_extracted_ngspice(install_dir)
+    if binary is None:
+        raise RuntimeError(
+            f"ngspice archive extracted to {install_dir}, but no ngspice binary was found."
+        )
+
+    info = find_ngspice(binary)
+    if not info.ready:
+        raise RuntimeError(f"Provisioned ngspice binary at {binary} failed version probe.")
+    return info

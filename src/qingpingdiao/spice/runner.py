@@ -1,0 +1,948 @@
+"""ngspice netlist builder and simulation runner with convergence self-healing."""
+from __future__ import annotations
+
+import math
+import random
+import re
+import subprocess
+import tempfile
+from pathlib import Path
+
+from qingpingdiao.eda.eprj3_parser import format_spice_value, parse_engineering_value
+from qingpingdiao.eda.models import SchematicComponent, SchematicModel
+from qingpingdiao.spice.convergence import (
+    CONVERGENCE_STRATEGIES,
+    detect_convergence_failure,
+    inject_convergence_options,
+)
+from qingpingdiao.spice.provisioner import find_ngspice
+from qingpingdiao.spice.schemas import (
+    BranchStress,
+    ConvergenceAttempt,
+    ModelResolutionReport,
+    ResolvedModel,
+    SimulationRequest,
+    SimulationResult,
+    SimulationType,
+    StimulusSpec,
+)
+
+_GROUND_ALIASES = frozenset({"0", "gnd", "agnd", "dgnd", "pgnd", "vss", "gnd_earth", "earth"})
+_WRDATA_FILE_RE = re.compile(r"^\s*wrdata\s+(\S+)", re.IGNORECASE | re.MULTILINE)
+_CONTROL_BLOCK_RE = re.compile(r"^\s*\.control\b", re.IGNORECASE | re.MULTILINE)
+_END_LINE_RE = re.compile(r"^\s*\.end\b", re.IGNORECASE)
+_OP_PRINT_LINE_RE = re.compile(
+    r"^\s*([a-zA-Z0-9_@#().\[\]\-]+)\s*=\s*([+-]?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)\s*$"
+)
+_PASSIVE_PREFIXES = frozenset({"R", "C", "L"})
+_DEFAULT_WRDATA_FILE = "qpd_sim_out.txt"
+
+
+def _sanitize_node(node: str) -> str:
+    """Normalize a net/node name into a valid ngspice node identifier."""
+    cleaned = node.strip()
+    if not cleaned or cleaned.lower() in _GROUND_ALIASES:
+        return "0"
+    sanitized = re.sub(r"[^A-Za-z0-9_]", "_", cleaned)
+    return sanitized or "0"
+
+
+def _normalize_override_value(raw: str) -> str:
+    """Convert an engineering value string like '100nF' or '1.6k' to a SPICE token."""
+    stripped = raw.strip()
+    if not stripped:
+        return stripped
+    parsed = parse_engineering_value(stripped)
+    if parsed is not None:
+        return format_spice_value(parsed)
+    return stripped
+
+
+def _infer_prefix(designator: str, resolved: ResolvedModel | None) -> str:
+    """Determine the SPICE instance prefix letter for a component."""
+    if resolved and resolved.spice_prefix:
+        return resolved.spice_prefix.strip().upper()[0]
+    for ch in designator.strip():
+        if ch.isalpha():
+            return ch.upper()
+    return "X"
+
+
+def _order_component_pins(
+    comp: SchematicComponent,
+    resolved: ResolvedModel | None,
+) -> list[str]:
+    """Return ordered SPICE node names for a component's pins."""
+    pins = list(comp.pins)
+    if not pins:
+        return []
+
+    if resolved and resolved.pin_order:
+        ordered_nodes: list[str] = []
+        used_indices: set[int] = set()
+        for target in resolved.pin_order:
+            target_l = target.strip().lower()
+            matched_idx: int | None = None
+            for idx, pin in enumerate(pins):
+                if idx in used_indices:
+                    continue
+                if pin.pin_name.strip().lower() == target_l or pin.pin_number.strip().lower() == target_l:
+                    matched_idx = idx
+                    break
+            if matched_idx is not None:
+                used_indices.add(matched_idx)
+                ordered_nodes.append(_sanitize_node(pins[matched_idx].spice_node))
+        # Append any remaining pins not explicitly listed
+        for idx, pin in enumerate(pins):
+            if idx not in used_indices:
+                ordered_nodes.append(_sanitize_node(pin.spice_node))
+        return ordered_nodes
+
+    def _pin_sort_key(pin_obj: object) -> tuple[int, int | str]:
+        num = getattr(pin_obj, "pin_number", "")
+        if str(num).isdigit():
+            return (0, int(num))
+        return (1, str(num))
+
+    pins.sort(key=_pin_sort_key)
+    return [_sanitize_node(p.spice_node) for p in pins]
+
+
+def _format_stimulus_line(spec: StimulusSpec) -> str:
+    """Format a :class:`StimulusSpec` into a SPICE independent source card."""
+    pos = _sanitize_node(spec.node_pos)
+    neg = _sanitize_node(spec.node_neg)
+    params = {k.lower(): v for k, v in spec.params.items()}
+
+    is_current = spec.kind == "load_step"
+    raw_name = re.sub(r"[^A-Za-z0-9_]", "_", spec.name.strip()) or ("ILOAD" if is_current else "VIN")
+    if is_current:
+        inst = raw_name if raw_name[0].upper() == "I" else f"I_{raw_name}"
+    else:
+        inst = raw_name if raw_name[0].upper() == "V" else f"V_{raw_name}"
+
+    if spec.kind == "dc":
+        dc_val = params.get("dc", params.get("value", params.get("v", 0.0)))
+        line = f"{inst} {pos} {neg} DC {dc_val}"
+        if "ac" in params:
+            line += f" AC {params['ac']}"
+        return line
+
+    if spec.kind == "ac":
+        dc_val = params.get("dc", 0.0)
+        ac_mag = params.get("mag", params.get("ac", params.get("amplitude", params.get("value", 1.0))))
+        ac_phase = params.get("phase", 0.0)
+        return f"{inst} {pos} {neg} DC {dc_val} AC {ac_mag} {ac_phase}"
+
+    if spec.kind == "pulse":
+        v1 = params.get("v1", params.get("v_low", params.get("low", 0.0)))
+        v2 = params.get("v2", params.get("v_high", params.get("high", params.get("amplitude", 3.3))))
+        td = params.get("td", params.get("delay", 0))
+        tr = params.get("tr", params.get("rise", "1n"))
+        tf = params.get("tf", params.get("fall", "1n"))
+        per = params.get("per", params.get("period"))
+        pw = params.get("pw", params.get("width", params.get("pulse_width")))
+
+        if per is None and "freq" in params:
+            freq_val = parse_engineering_value(str(params["freq"]))
+            if freq_val and freq_val > 0:
+                per = format_spice_value(1.0 / freq_val)
+        if pw is None and per is not None and "duty" in params:
+            per_val = parse_engineering_value(str(per))
+            duty_val = float(params["duty"])
+            if per_val and per_val > 0:
+                pw = format_spice_value(per_val * duty_val)
+
+        if pw is None:
+            pw = "1m"
+        if per is None:
+            per = "2m"
+        return f"{inst} {pos} {neg} PULSE({v1} {v2} {td} {tr} {tf} {pw} {per})"
+
+    if spec.kind == "pwl":
+        if "points" in params:
+            pts = str(params["points"]).strip()
+            return f"{inst} {pos} {neg} PWL({pts})"
+        # Collect ordered t0/v0, t1/v1 pairs if provided
+        pairs: list[str] = []
+        idx = 0
+        while f"t{idx}" in params and f"v{idx}" in params:
+            pairs.append(f"{params[f't{idx}']} {params[f'v{idx}']}")
+            idx += 1
+        pts_str = " ".join(pairs) if pairs else "0 0 1m 3.3"
+        return f"{inst} {pos} {neg} PWL({pts_str})"
+
+    if spec.kind == "sine":
+        vo = params.get("vo", params.get("offset", 0.0))
+        va = params.get("va", params.get("amplitude", 1.0))
+        freq = params.get("freq", "1k")
+        td = params.get("td", params.get("delay", 0))
+        theta = params.get("theta", params.get("damping", 0))
+        return f"{inst} {pos} {neg} SIN({vo} {va} {freq} {td} {theta})"
+
+    if spec.kind == "load_step":
+        i1 = params.get("i1", params.get("i_low", params.get("i_init", 0.0)))
+        i2 = params.get("i2", params.get("i_high", params.get("i_step", 0.5)))
+        td = params.get("td", params.get("delay", "1m"))
+        tr = params.get("tr", params.get("rise", "1u"))
+        tf = params.get("tf", params.get("fall", "1u"))
+        pw = params.get("pw", params.get("width", "10m"))
+        per = params.get("per", params.get("period", "20m"))
+        return f"{inst} {pos} {neg} PULSE({i1} {i2} {td} {tr} {tf} {pw} {per})"
+
+    raise ValueError(f"Unsupported stimulus kind: {spec.kind}")
+
+
+def _infer_base_sim_type(request: SimulationRequest) -> SimulationType:
+    """Determine the underlying SPICE analysis for temp_sweep / monte_carlo runs."""
+    if request.sim_type not in ("temp_sweep", "monte_carlo"):
+        return request.sim_type
+    kinds = {s.kind for s in request.stimuli}
+    if "ac" in kinds:
+        return "ac"
+    if kinds & {"pulse", "pwl", "sine", "load_step"}:
+        return "tran"
+    return "op"
+
+
+def _parse_wrdata_file(
+    path: Path,
+    *,
+    is_ac: bool,
+) -> tuple[str, list[float], dict[str, list[float]]]:
+    """Parse an ngspice ``wrdata`` ASCII table (with ``wr_vecnames`` & ``wr_singlescale``)."""
+    if not path.is_file():
+        return "", [], {}
+
+    raw_lines = [ln.strip() for ln in path.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()]
+    if len(raw_lines) < 2:
+        return "", [], {}
+
+    headers = raw_lines[0].split()
+    num_cols = len(headers)
+    columns: list[list[float]] = [[] for _ in range(num_cols)]
+
+    for line in raw_lines[1:]:
+        parts = line.split()
+        if len(parts) < num_cols:
+            continue
+        try:
+            row_vals = [float(parts[i]) for i in range(num_cols)]
+        except ValueError:
+            continue
+        for i, val in enumerate(row_vals):
+            columns[i].append(val)
+
+    if not columns or not columns[0]:
+        return "", [], {}
+
+    x_name = headers[0].lower()
+    x_values = columns[0]
+    waveforms: dict[str, list[float]] = {}
+
+    idx = 1
+    while idx < num_cols:
+        raw_name = headers[idx]
+        name = raw_name.lower()
+        # Skip duplicate scale vector emitted by `wrdata <file> all`
+        if name == x_name and idx + 1 <= num_cols and not is_ac:
+            idx += 1
+            continue
+
+        # In AC analysis ngspice writes (real, imag) as two consecutive columns with the same header
+        if is_ac and idx + 1 < num_cols and headers[idx + 1].lower() == name:
+            re_col = columns[idx]
+            im_col = columns[idx + 1]
+            mag_db: list[float] = []
+            phase_deg: list[float] = []
+            for re_v, im_v in zip(re_col, im_col):
+                mag = math.hypot(re_v, im_v)
+                mag_db.append(20.0 * math.log10(max(mag, 1e-30)))
+                phase_deg.append(math.degrees(math.atan2(im_v, re_v)))
+            waveforms[f"{name}_mag_db"] = mag_db
+            waveforms[f"{name}_phase_deg"] = phase_deg
+            idx += 2
+            continue
+
+        waveforms[name] = columns[idx]
+        idx += 1
+
+    return x_name, x_values, waveforms
+
+
+def _parse_op_output(stdout: str) -> tuple[dict[str, float], dict[str, float]]:
+    """Parse ``print all`` output from ngspice ``.op`` into node voltages and branch currents."""
+    op_voltages: dict[str, float] = {}
+    branch_currents: dict[str, float] = {}
+
+    for line in stdout.splitlines():
+        match = _OP_PRINT_LINE_RE.match(line)
+        if not match:
+            continue
+        key = match.group(1).strip().lower()
+        val = float(match.group(2))
+        if key.endswith("#branch"):
+            branch_currents[key[:-7]] = val
+        elif key.startswith("@"):
+            continue
+        else:
+            # Strip optional v(...) wrapper
+            if key.startswith("v(") and key.endswith(")"):
+                key = key[2:-1]
+            op_voltages[key] = val
+
+    return op_voltages, branch_currents
+
+
+def _extract_resistors_and_sources(netlist: str) -> tuple[list[tuple[str, str, str, float]], list[tuple[str, str, str]]]:
+    """Extract passive resistors ``(des, n1, n2, ohms)`` and voltage sources ``(des, n1, n2)``."""
+    resistors: list[tuple[str, str, str, float]] = []
+    vsources: list[tuple[str, str, str]] = []
+    in_control = False
+
+    for line in netlist.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("*"):
+            continue
+        low = stripped.lower()
+        if low.startswith(".control"):
+            in_control = True
+            continue
+        if low.startswith(".endc"):
+            in_control = False
+            continue
+        if in_control or stripped.startswith("."):
+            continue
+
+        tokens = stripped.split()
+        if len(tokens) >= 4 and tokens[0][0].upper() == "R":
+            ohms = parse_engineering_value(tokens[3])
+            if ohms is not None and ohms > 0:
+                resistors.append((tokens[0], tokens[1].lower(), tokens[2].lower(), ohms))
+        elif len(tokens) >= 3 and tokens[0][0].upper() == "V":
+            vsources.append((tokens[0], tokens[1].lower(), tokens[2].lower()))
+
+    return resistors, vsources
+
+
+def _lookup_node_series(
+    node: str,
+    waveforms: dict[str, list[float]],
+    op_voltages: dict[str, float],
+    n_points: int,
+) -> list[float] | None:
+    """Resolve a node's voltage series from waveforms or op_voltages."""
+    if node == "0":
+        return [0.0] * max(n_points, 1)
+
+    low_map = {k.lower(): v for k, v in waveforms.items()}
+    for key in (f"v({node})", node):
+        series = low_map.get(key)
+        if series:
+            return series
+
+    if node in op_voltages:
+        return [op_voltages[node]]
+    return None
+
+
+def _compute_branch_stresses(
+    netlist: str,
+    waveforms: dict[str, list[float]],
+    op_voltages: dict[str, float],
+    op_branch_currents: dict[str, float],
+) -> list[BranchStress]:
+    """Compute electrical stress metrics for resistors and voltage sources."""
+    resistors, vsources = _extract_resistors_and_sources(netlist)
+    stresses: list[BranchStress] = []
+    n_pts = max((len(v) for v in waveforms.values()), default=0)
+
+    for des, n1, n2, ohms in resistors:
+        v1 = _lookup_node_series(n1, waveforms, op_voltages, n_pts)
+        v2 = _lookup_node_series(n2, waveforms, op_voltages, n_pts)
+        if v1 is None or v2 is None:
+            continue
+        count = min(len(v1), len(v2))
+        if count == 0:
+            continue
+        v_diffs = [v1[i] - v2[i] for i in range(count)]
+        peak_v = max(abs(v) for v in v_diffs)
+        i_series = [v / ohms for v in v_diffs]
+        rms_i = math.sqrt(sum(cur * cur for cur in i_series) / count)
+        avg_p = sum((v * v) / ohms for v in v_diffs) / count
+        stresses.append(
+            BranchStress(
+                designator=des,
+                peak_voltage_v=round(peak_v, 9),
+                rms_current_a=round(rms_i, 9),
+                power_w=round(avg_p, 9),
+            )
+        )
+
+    low_wave = {k.lower(): v for k, v in waveforms.items()}
+    for des, n1, n2 in vsources:
+        des_low = des.lower()
+        cur_series: list[float] | None = None
+        branch_key = f"{des_low}#branch"
+        if low_wave.get(branch_key):
+            cur_series = low_wave[branch_key]
+        elif des_low in op_branch_currents:
+            cur_series = [op_branch_currents[des_low]]
+
+        if cur_series is None:
+            continue
+
+        v1 = _lookup_node_series(n1, waveforms, op_voltages, len(cur_series))
+        v2 = _lookup_node_series(n2, waveforms, op_voltages, len(cur_series))
+        peak_v: float | None = None
+        power_w: float | None = None
+        rms_i = math.sqrt(sum(c * c for c in cur_series) / len(cur_series))
+
+        if v1 is not None and v2 is not None:
+            count = min(len(v1), len(v2), len(cur_series))
+            if count > 0:
+                v_diffs = [v1[i] - v2[i] for i in range(count)]
+                peak_v = round(max(abs(v) for v in v_diffs), 9)
+                # Source delivered power = |mean(V * I)|
+                power_w = round(abs(sum(v_diffs[i] * cur_series[i] for i in range(count)) / count), 9)
+
+        stresses.append(
+            BranchStress(
+                designator=des,
+                peak_voltage_v=peak_v,
+                rms_current_a=round(rms_i, 9),
+                power_w=power_w,
+            )
+        )
+
+    return stresses
+
+
+def _ensure_control_block(netlist: str, request: SimulationRequest) -> tuple[str, str | None]:
+    """Ensure a netlist has a ``.control`` block so ngspice writes parseable output.
+
+    Returns ``(prepared_netlist, expected_wrdata_filename_or_None)``.
+    """
+    if _CONTROL_BLOCK_RE.search(netlist):
+        wr_match = _WRDATA_FILE_RE.search(netlist)
+        return netlist, (wr_match.group(1) if wr_match else None)
+
+    base_type = _infer_base_sim_type(request)
+    probes = [f"v({_sanitize_node(n)})" for n in request.probe_nodes if _sanitize_node(n) != "0"]
+    probe_expr = " ".join(probes) if probes else "all"
+
+    ctrl_lines: list[str] = [".control"]
+    wr_file: str | None = None
+
+    if base_type == "op":
+        ctrl_lines.extend(["op", "print all", "quit"])
+    elif base_type == "tran":
+        wr_file = _DEFAULT_WRDATA_FILE
+        ctrl_lines.extend(
+            [
+                "set wr_vecnames",
+                "set wr_singlescale",
+                "option numdgt=7",
+                f"tran {request.tran_step} {request.tran_stop}",
+                f"wrdata {wr_file} {probe_expr}",
+                "quit",
+            ]
+        )
+    elif base_type == "ac":
+        wr_file = _DEFAULT_WRDATA_FILE
+        ctrl_lines.extend(
+            [
+                "set wr_vecnames",
+                "set wr_singlescale",
+                "option numdgt=7",
+                f"ac dec {request.ac_points_per_dec} {request.ac_fstart:g} {request.ac_fstop:g}",
+                f"wrdata {wr_file} {probe_expr}",
+                "quit",
+            ]
+        )
+    else:
+        ctrl_lines.extend(["op", "print all", "quit"])
+
+    ctrl_lines.append(".endc")
+
+    # Comment out standalone .op/.tran/.ac dot-cards when wrapping in .control to avoid double run
+    cleaned_lines: list[str] = []
+    inserted = False
+    for line in netlist.splitlines():
+        low = line.strip().lower()
+        if low.startswith((".op", ".tran", ".ac")) and not low.startswith(".options"):
+            cleaned_lines.append(f"* [moved to .control] {line}")
+            continue
+        if _END_LINE_RE.match(line) and not inserted:
+            cleaned_lines.extend(ctrl_lines)
+            inserted = True
+        cleaned_lines.append(line)
+
+    if not inserted:
+        cleaned_lines.extend(ctrl_lines)
+        cleaned_lines.append(".end")
+
+    return "\n".join(cleaned_lines) + "\n", wr_file
+
+
+class NgspiceRunner:
+    """Build SPICE netlists and execute simulations via ``ngspice`` with self-healing."""
+
+    def __init__(self, executable: Path | None = None) -> None:
+        info = find_ngspice(executable)
+        self._info = info
+        self.executable: Path | None = info.executable if info.ready else executable
+
+    @property
+    def ready(self) -> bool:
+        return self._info.ready and self.executable is not None
+
+    def _require_executable(self) -> Path:
+        if self.executable is None or not self.executable.is_file():
+            info = find_ngspice(self.executable)
+            if info.ready and info.executable is not None:
+                self._info = info
+                self.executable = info.executable
+                return self.executable
+            raise RuntimeError(
+                "ngspice executable not found or not ready. "
+                "Set NGSPICE_PATH or run provision_ngspice()."
+            )
+        return self.executable
+
+    def build_netlist(
+        self,
+        schematic: SchematicModel,
+        resolved: ModelResolutionReport,
+        request: SimulationRequest,
+        param_overrides: dict[str, str] | None = None,
+        *,
+        temperature_c: float | None = None,
+    ) -> str:
+        """Assemble a complete ngspice netlist from a schematic, resolved models, and request."""
+        overrides = {k.upper(): v for k, v in (param_overrides or {}).items()}
+        resolved_map = {m.designator.upper(): m for m in resolved.models}
+
+        title = schematic.project_name or "QingPingDiao_Circuit"
+        lines: list[str] = [f"* QingPingDiao SPICE netlist - {title}"]
+
+        active_temp = temperature_c
+        if active_temp is None and request.temperatures:
+            active_temp = request.temperatures[0]
+        if active_temp is not None:
+            lines.append(f".temp {active_temp:g}")
+
+        lines.append("* --- Components ---")
+        model_cards: list[str] = []
+        seen_cards: set[str] = set()
+
+        for comp in schematic.components:
+            rm = resolved_map.get(comp.designator.upper())
+            if rm is not None and rm.confidence == "tier3_missing":
+                lines.append(f"* SKIPPED unresolved component {comp.designator} ({comp.value})")
+                continue
+
+            nodes = _order_component_pins(comp, rm)
+            if not nodes:
+                continue
+
+            prefix = _infer_prefix(comp.designator, rm)
+            des_clean = re.sub(r"[^A-Za-z0-9_]", "_", comp.designator.strip())
+            inst_name = des_clean if des_clean.upper().startswith(prefix) else f"{prefix}_{des_clean}"
+
+            if rm is not None and rm.subckt_or_model_card.strip():
+                card_text = rm.subckt_or_model_card.strip()
+                if card_text not in seen_cards:
+                    seen_cards.add(card_text)
+                    model_cards.append(card_text)
+
+            is_passive = (
+                (rm is not None and rm.confidence == "passive_native")
+                or (rm is None and prefix in _PASSIVE_PREFIXES)
+            )
+
+            if is_passive:
+                override_raw = overrides.get(comp.designator.upper())
+                if override_raw is not None:
+                    val_str = _normalize_override_value(override_raw)
+                elif comp.spice_value:
+                    val_str = comp.spice_value
+                elif comp.numeric_value is not None:
+                    val_str = format_spice_value(comp.numeric_value)
+                else:
+                    val_str = _normalize_override_value(comp.value) or "1k"
+                lines.append(f"{inst_name} {' '.join(nodes)} {val_str}")
+            elif rm is not None and rm.model_name:
+                if ".subckt" in rm.subckt_or_model_card.lower() and not inst_name.upper().startswith("X"):
+                    inst_name = f"X_{des_clean}"
+                lines.append(f"{inst_name} {' '.join(nodes)} {rm.model_name}")
+            else:
+                lines.append(f"* SKIPPED unsupported component {comp.designator} ({comp.value})")
+
+        if request.stimuli:
+            lines.append("* --- Stimuli ---")
+            for spec in request.stimuli:
+                lines.append(_format_stimulus_line(spec))
+
+        if model_cards:
+            lines.append("* --- Models & Subcircuits ---")
+            lines.extend(model_cards)
+
+        # Determine probed nodes
+        probe_nodes: list[str] = []
+        if request.probe_nodes:
+            for node in request.probe_nodes:
+                norm = _sanitize_node(node)
+                if norm != "0" and norm not in probe_nodes:
+                    probe_nodes.append(norm)
+        else:
+            for net in schematic.nets.values():
+                if not net.is_ground:
+                    norm = _sanitize_node(net.spice_node)
+                    if norm != "0" and norm not in probe_nodes:
+                        probe_nodes.append(norm)
+
+        base_type = _infer_base_sim_type(request)
+        probe_vectors = [f"v({n})" for n in probe_nodes]
+        # Also save voltage source branch currents in tran for BranchStress
+        vsource_branches: list[str] = []
+        for spec in request.stimuli:
+            if spec.kind != "load_step":
+                raw_name = re.sub(r"[^A-Za-z0-9_]", "_", spec.name.strip()) or "VIN"
+                inst = raw_name if raw_name[0].upper() == "V" else f"V_{raw_name}"
+                vsource_branches.append(f"{inst.lower()}#branch")
+
+        lines.append(".control")
+        if base_type == "op":
+            lines.extend(["op", "print all", "quit"])
+        elif base_type == "tran":
+            wr_targets = probe_vectors + vsource_branches
+            target_str = " ".join(wr_targets) if wr_targets else "all"
+            lines.extend(
+                [
+                    "set wr_vecnames",
+                    "set wr_singlescale",
+                    "option numdgt=7",
+                    f"tran {request.tran_step} {request.tran_stop}",
+                    f"wrdata {_DEFAULT_WRDATA_FILE} {target_str}",
+                    "quit",
+                ]
+            )
+        elif base_type == "ac":
+            target_str = " ".join(probe_vectors) if probe_vectors else "all"
+            lines.extend(
+                [
+                    "set wr_vecnames",
+                    "set wr_singlescale",
+                    "option numdgt=7",
+                    f"ac dec {request.ac_points_per_dec} {request.ac_fstart:g} {request.ac_fstop:g}",
+                    f"wrdata {_DEFAULT_WRDATA_FILE} {target_str}",
+                    "quit",
+                ]
+            )
+        else:
+            lines.extend(["op", "print all", "quit"])
+        lines.append(".endc")
+        lines.append(".end")
+
+        return "\n".join(lines) + "\n"
+
+    def run_netlist(self, netlist: str, request: SimulationRequest) -> SimulationResult:
+        """Execute a SPICE netlist in ngspice with automatic 4-stage convergence healing."""
+        exe = self._require_executable()
+        base_type = _infer_base_sim_type(request)
+        is_ac = base_type == "ac"
+
+        prepared_netlist, wr_file = _ensure_control_block(netlist, request)
+        attempts: list[ConvergenceAttempt] = []
+        last_stdout = ""
+        last_error = ""
+        final_netlist = prepared_netlist
+
+        for strategy in CONVERGENCE_STRATEGIES:
+            stage_netlist = inject_convergence_options(prepared_netlist, strategy.stage)
+            final_netlist = stage_netlist
+            opts_list = [strategy.options_line] if strategy.options_line else []
+            if strategy.use_uic:
+                opts_list.append("uic")
+
+            with tempfile.TemporaryDirectory(prefix="qpd_sim_") as tmp_dir:
+                tmp_path = Path(tmp_dir)
+                cir_path = tmp_path / "circuit.cir"
+                cir_path.write_text(stage_netlist, encoding="utf-8")
+
+                try:
+                    proc = subprocess.run(
+                        [str(exe), "-b", str(cir_path)],
+                        cwd=tmp_dir,
+                        capture_output=True,
+                        text=True,
+                        timeout=request.timeout_s,
+                        check=False,
+                    )
+                except subprocess.TimeoutExpired:
+                    err_msg = f"ngspice timed out after {request.timeout_s}s"
+                    attempts.append(
+                        ConvergenceAttempt(
+                            stage=strategy.stage,
+                            strategy=strategy.name,
+                            options=opts_list,
+                            succeeded=False,
+                            error_summary=err_msg,
+                        )
+                    )
+                    last_error = err_msg
+                    continue
+
+                last_stdout = proc.stdout
+                conv_err = detect_convergence_failure(proc.stdout, proc.stderr, proc.returncode)
+
+                if conv_err is not None:
+                    attempts.append(
+                        ConvergenceAttempt(
+                            stage=strategy.stage,
+                            strategy=strategy.name,
+                            options=opts_list,
+                            succeeded=False,
+                            error_summary=conv_err,
+                        )
+                    )
+                    last_error = conv_err
+                    continue
+
+                # Parse outputs
+                x_name = ""
+                x_values: list[float] = []
+                waveforms: dict[str, list[float]] = {}
+                op_voltages: dict[str, float] = {}
+                op_branch_currents: dict[str, float] = {}
+
+                if base_type == "op":
+                    op_voltages, op_branch_currents = _parse_op_output(proc.stdout)
+                if wr_file is not None:
+                    x_name, x_values, waveforms = _parse_wrdata_file(tmp_path / wr_file, is_ac=is_ac)
+
+                # Verify that expected data was actually produced
+                missing_data = (
+                    (base_type == "op" and not op_voltages and proc.returncode != 0)
+                    or (wr_file is not None and not x_values)
+                )
+                if missing_data or proc.returncode != 0:
+                    err_detail = (proc.stderr or proc.stdout).strip()
+                    err_summary = err_detail.splitlines()[-1] if err_detail else f"ngspice exited with code {proc.returncode}"
+                    attempts.append(
+                        ConvergenceAttempt(
+                            stage=strategy.stage,
+                            strategy=strategy.name,
+                            options=opts_list,
+                            succeeded=False,
+                            error_summary=err_summary,
+                        )
+                    )
+                    last_error = err_summary
+                    # Non-convergence syntax error: no point retrying convergence ladder if no data & non-zero exit
+                    if proc.returncode != 0 and conv_err is None:
+                        break
+                    continue
+
+                attempts.append(
+                    ConvergenceAttempt(
+                        stage=strategy.stage,
+                        strategy=strategy.name,
+                        options=opts_list,
+                        succeeded=True,
+                        error_summary="",
+                    )
+                )
+
+                stresses = _compute_branch_stresses(
+                    stage_netlist,
+                    waveforms,
+                    op_voltages,
+                    op_branch_currents,
+                )
+
+                return SimulationResult(
+                    ok=True,
+                    sim_type=request.sim_type,
+                    netlist=stage_netlist,
+                    x_name=x_name,
+                    x_values=x_values,
+                    waveforms=waveforms,
+                    op_voltages=op_voltages,
+                    branch_stresses=stresses,
+                    convergence_attempts=attempts,
+                    raw_stdout=proc.stdout,
+                    error=None,
+                )
+
+        return SimulationResult(
+            ok=False,
+            sim_type=request.sim_type,
+            netlist=final_netlist,
+            convergence_attempts=attempts,
+            raw_stdout=last_stdout,
+            error=last_error or "Simulation failed after all convergence stages",
+        )
+
+    def run_schematic(
+        self,
+        schematic: SchematicModel,
+        resolved: ModelResolutionReport,
+        request: SimulationRequest,
+        param_overrides: dict[str, str] | None = None,
+    ) -> SimulationResult:
+        """Build a netlist from ``schematic`` and execute the requested simulation."""
+        if request.sim_type == "temp_sweep":
+            return self._run_temp_sweep(schematic, resolved, request, param_overrides)
+        if request.sim_type == "monte_carlo":
+            return self._run_monte_carlo(schematic, resolved, request, param_overrides)
+
+        netlist = self.build_netlist(
+            schematic,
+            resolved,
+            request,
+            param_overrides=param_overrides,
+        )
+        return self.run_netlist(netlist, request)
+
+    def _run_temp_sweep(
+        self,
+        schematic: SchematicModel,
+        resolved: ModelResolutionReport,
+        request: SimulationRequest,
+        param_overrides: dict[str, str] | None = None,
+    ) -> SimulationResult:
+        temps = request.temperatures if request.temperatures else [25.0]
+        corners: dict[str, dict[str, list[float]]] = {}
+        nominal_result: SimulationResult | None = None
+        all_attempts: list[ConvergenceAttempt] = []
+        all_ok = True
+        first_error: str | None = None
+
+        for temp in temps:
+            netlist = self.build_netlist(
+                schematic,
+                resolved,
+                request,
+                param_overrides=param_overrides,
+                temperature_c=temp,
+            )
+            sub_res = self.run_netlist(netlist, request)
+            all_attempts.extend(sub_res.convergence_attempts)
+            corner_key = f"T={temp:g}C"
+            if sub_res.ok:
+                if sub_res.waveforms:
+                    corners[corner_key] = dict(sub_res.waveforms)
+                elif sub_res.op_voltages:
+                    corners[corner_key] = {k: [v] for k, v in sub_res.op_voltages.items()}
+                else:
+                    corners[corner_key] = {}
+                if nominal_result is None or abs(temp - 25.0) < 1e-6:
+                    nominal_result = sub_res
+            else:
+                all_ok = False
+                if first_error is None:
+                    first_error = f"{corner_key}: {sub_res.error}"
+
+        base = nominal_result
+        return SimulationResult(
+            ok=all_ok and base is not None,
+            sim_type="temp_sweep",
+            netlist=base.netlist if base else "",
+            x_name=base.x_name if base else "",
+            x_values=base.x_values if base else [],
+            waveforms=base.waveforms if base else {},
+            op_voltages=base.op_voltages if base else {},
+            branch_stresses=base.branch_stresses if base else [],
+            convergence_attempts=all_attempts,
+            corners=corners,
+            raw_stdout=base.raw_stdout if base else "",
+            error=first_error,
+        )
+
+    def _run_monte_carlo(
+        self,
+        schematic: SchematicModel,
+        resolved: ModelResolutionReport,
+        request: SimulationRequest,
+        param_overrides: dict[str, str] | None = None,
+    ) -> SimulationResult:
+        rng = random.Random(request.mc_seed)
+        sigma = request.mc_tolerance / 3.0 if request.mc_tolerance > 0 else 0.0
+        base_overrides = dict(param_overrides or {})
+        resolved_map = {m.designator.upper(): m for m in resolved.models}
+
+        # Identify perturbable passive R/C/L components with known nominal values
+        passive_nominals: list[tuple[str, float]] = []
+        for comp in schematic.components:
+            rm = resolved_map.get(comp.designator.upper())
+            prefix = _infer_prefix(comp.designator, rm)
+            if prefix not in _PASSIVE_PREFIXES:
+                continue
+            override_val = base_overrides.get(comp.designator)
+            nominal = (
+                parse_engineering_value(override_val)
+                if override_val is not None
+                else comp.numeric_value
+            )
+            if nominal is None and comp.value:
+                nominal = parse_engineering_value(comp.value)
+            if nominal is not None and nominal > 0:
+                passive_nominals.append((comp.designator, nominal))
+
+        # Run nominal first so top-level fields reflect the nominal circuit
+        nominal_netlist = self.build_netlist(
+            schematic,
+            resolved,
+            request,
+            param_overrides=base_overrides,
+        )
+        nominal_res = self.run_netlist(nominal_netlist, request)
+        all_attempts = list(nominal_res.convergence_attempts)
+
+        corners: dict[str, dict[str, list[float]]] = {}
+        all_ok = nominal_res.ok
+        first_error = nominal_res.error
+
+        for run_idx in range(request.mc_runs):
+            run_overrides = dict(base_overrides)
+            for des, nom in passive_nominals:
+                factor = max(0.01, 1.0 + rng.gauss(0.0, sigma))
+                run_overrides[des] = format_spice_value(nom * factor)
+
+            netlist = self.build_netlist(
+                schematic,
+                resolved,
+                request,
+                param_overrides=run_overrides,
+            )
+            sub_res = self.run_netlist(netlist, request)
+            all_attempts.extend(sub_res.convergence_attempts)
+            corner_key = f"mc_{run_idx:03d}"
+            if sub_res.ok:
+                if sub_res.waveforms:
+                    corners[corner_key] = dict(sub_res.waveforms)
+                elif sub_res.op_voltages:
+                    corners[corner_key] = {k: [v] for k, v in sub_res.op_voltages.items()}
+                else:
+                    corners[corner_key] = {}
+            else:
+                all_ok = False
+                if first_error is None:
+                    first_error = f"{corner_key}: {sub_res.error}"
+
+        return SimulationResult(
+            ok=all_ok,
+            sim_type="monte_carlo",
+            netlist=nominal_res.netlist,
+            x_name=nominal_res.x_name,
+            x_values=nominal_res.x_values,
+            waveforms=nominal_res.waveforms,
+            op_voltages=nominal_res.op_voltages,
+            branch_stresses=nominal_res.branch_stresses,
+            convergence_attempts=all_attempts,
+            corners=corners,
+            raw_stdout=nominal_res.raw_stdout,
+            error=first_error,
+        )

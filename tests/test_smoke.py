@@ -8,7 +8,12 @@ from typer.testing import CliRunner
 from qingpingdiao import __version__
 from qingpingdiao.cli import app
 from qingpingdiao.config import load_config
-from qingpingdiao.mcp_server import check_environment, inspect_eprj3
+from qingpingdiao.mcp_server import (
+    check_environment,
+    inspect_eprj3,
+    resolve_spice_models,
+    run_circuit_simulation,
+)
 
 runner = CliRunner()
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -49,3 +54,25 @@ def test_config_and_mcp_tools() -> None:
     assert {"R1", "C1"}.issubset(designators)
     assert "VIN" in inspected["nets"]
     assert "VOUT" in inspected["nets"]
+
+
+def test_spice_mcp_tools_and_sim_cli() -> None:
+    resolved = resolve_spice_models(str(SAMPLE_PROJECT))
+    resolved_des = {m["designator"] for m in resolved["models"]}
+    assert {"R1", "C1"}.issubset(resolved_des)
+    assert resolved["missing_designators"] == []
+
+    sim_res = run_circuit_simulation(str(SAMPLE_PROJECT), sim_type="ac", probe_nodes=["VIN", "VOUT"])
+    assert sim_res["ok"] is True
+    assert sim_res["x_name"] == "frequency"
+    assert "v(vout)_mag_db" in sim_res["waveforms"]
+    assert len(sim_res["convergence_attempts"]) >= 1
+
+    cli_res = runner.invoke(app, ["sim", str(SAMPLE_PROJECT), "--type", "ac"])
+    assert cli_res.exit_code == 0, cli_res.stdout
+    assert "R1" in cli_res.stdout
+    assert "v(vout)_mag_db" in cli_res.stdout
+
+    setup_res = runner.invoke(app, ["setup-ngspice"])
+    assert setup_res.exit_code == 0, setup_res.stdout
+    assert "ngspice" in setup_res.stdout
