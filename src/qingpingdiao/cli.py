@@ -3,15 +3,24 @@ from __future__ import annotations
 
 import subprocess
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import typer
 from rich.console import Console
 from rich.table import Table
 
 from qingpingdiao import __version__
+from qingpingdiao.analysis import (
+    DiagnosticReportData,
+    MetricTarget,
+    diagnose_topology,
+    hunt_worst_corners,
+    optimize_parameters,
+    rank_sensitivity,
+    write_html_report,
+)
 from qingpingdiao.config import load_config
-from qingpingdiao.eda import parse_eprj3_project, parse_esch2_sheet
+from qingpingdiao.eda import apply_parameter_updates, parse_eprj3_project, parse_esch2_sheet
 from qingpingdiao.spice import (
     NgspiceRunner,
     SimulationRequest,
@@ -284,6 +293,208 @@ def sim(
     console.print(res_table)
 
     if not result.ok:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def tune(
+    path: Annotated[Path, typer.Argument(help="工程目录、.eprj3 或 .esch2 文件路径")],
+    target_fc: Annotated[
+        float,
+        typer.Option("--target-fc", help="目标 -3dB 截止频率 (Hz)"),
+    ] = 1000.0,
+    node: Annotated[
+        str,
+        typer.Option("--node", help="目标输出观测节点（留空则自动匹配 VOUT/OUT）"),
+    ] = "",
+    tunable: Annotated[
+        list[str] | None,
+        typer.Option("--tunable", help="允许调参的器件位号，可多次指定（默认首个电阻）"),
+    ] = None,
+    series: Annotated[
+        str,
+        typer.Option("--series", help="标准件系列: E12 / E24 / E96"),
+    ] = "E24",
+    tolerance: Annotated[
+        float,
+        typer.Option("--tolerance", help="目标容差百分比 (%)"),
+    ] = 5.0,
+    apply: Annotated[
+        bool,
+        typer.Option("--apply", help="将调优结果通过 ECO 回写到 .eprj3/.esch2 工程"),
+    ] = False,
+    report: Annotated[
+        Path | None,
+        typer.Option("--report", help="导出单文件离线交互式 HTML 诊断报告路径"),
+    ] = None,
+) -> None:
+    """执行根因定位、E系列/SOA约束参数调优，并可选回写 ECO 与导出 HTML 报告。"""
+    if not path.exists():
+        console.print(f"[red]路径不存在:[/red] {path.as_posix()}")
+        raise typer.Exit(code=1)
+
+    series_upper = series.strip().upper()
+    if series_upper not in ("E12", "E24", "E96"):
+        console.print(f"[red]不支持的标准件系列:[/red] {series} (支持: E12 / E24 / E96)")
+        raise typer.Exit(code=1)
+
+    try:
+        model = (
+            parse_esch2_sheet(path)
+            if path.is_file() and path.suffix.lower() == ".esch2"
+            else parse_eprj3_project(path)
+        )
+    except (OSError, ValueError) as exc:
+        console.print(f"[red]解析失败:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    resolved = resolve_models(model)
+
+    in_node = ""
+    for net_name, net_obj in model.nets.items():
+        if not net_obj.is_ground and net_name.upper() in ("VIN", "IN", "VCC", "VBUS"):
+            in_node = net_obj.spice_node
+            break
+    if not in_node:
+        for net_obj in model.nets.values():
+            if not net_obj.is_ground:
+                in_node = net_obj.spice_node
+                break
+
+    out_node = node.strip()
+    if not out_node:
+        for net_name, net_obj in model.nets.items():
+            if not net_obj.is_ground and net_name.upper() in ("VOUT", "OUT"):
+                out_node = net_obj.spice_node
+                break
+    if not out_node:
+        non_gnd = [n.spice_node for n in model.nets.values() if not n.is_ground]
+        out_node = non_gnd[-1] if non_gnd else "VOUT"
+
+    tunable_list = list(tunable) if tunable else []
+    if not tunable_list:
+        for comp in model.components:
+            if comp.designator.upper().startswith("R"):
+                tunable_list.append(comp.designator)
+                break
+    if not tunable_list:
+        console.print("[red]未找到可调优的被动器件，请通过 --tunable 指定位号。[/red]")
+        raise typer.Exit(code=1)
+
+    probe_nodes = sorted({n for n in (in_node, out_node) if n})
+    req = SimulationRequest(
+        sim_type="ac",
+        stimuli=[
+            StimulusSpec(name="V1", node_pos=in_node or "VIN", node_neg="0", kind="ac", params={"mag": 1.0})
+        ],
+        probe_nodes=probe_nodes,
+        ac_points_per_dec=50,
+    )
+    target = MetricTarget(
+        name="cutoff_hz",
+        node=out_node,
+        target_value=target_fc,
+        unit="Hz",
+        tolerance_pct=tolerance,
+    )
+
+    sim_runner = NgspiceRunner()
+    try:
+        before_sim = sim_runner.run_schematic(model, resolved, req)
+        sensitivity = rank_sensitivity(model, resolved, req, target, sim_runner)
+        typed_series: Literal["E12", "E24", "E96"] = series_upper  # type: ignore[assignment]
+        opt_res = optimize_parameters(
+            schematic=model,
+            resolved=resolved,
+            request=req,
+            targets=[target],
+            tunable_designators=tunable_list,
+            runner=sim_runner,
+            series=typed_series,
+        )
+        after_sim = sim_runner.run_schematic(
+            model,
+            resolved,
+            req,
+            param_overrides=opt_res.tuned_values,
+        )
+    except RuntimeError as exc:
+        console.print(f"[red]调优执行失败:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    tune_table = Table(title=f"参数自动调优结果 ({series_upper}, iterations={opt_res.iterations})")
+    tune_table.add_column("位号", style="cyan", no_wrap=True)
+    tune_table.add_column("原值")
+    tune_table.add_column("理想解")
+    tune_table.add_column(f"{series_upper} 标称值", style="green bold")
+    for des, new_val in opt_res.tuned_values.items():
+        comp = model.get_component(des)
+        old_val = comp.value if comp else "-"
+        ideal_v = opt_res.ideal_values.get(des)
+        tune_table.add_row(des, old_val, f"{ideal_v:.4g}" if ideal_v is not None else "-", new_val)
+    console.print(tune_table)
+
+    metric_table = Table(title="调优前后指标对比")
+    metric_table.add_column("指标", style="cyan")
+    metric_table.add_column("调优前")
+    metric_table.add_column("调优后", style="bold")
+    metric_table.add_column("状态")
+    for bm, am in zip(opt_res.before_metrics, opt_res.after_metrics):
+        status = "[green]PASS[/green]" if am.passed else "[red]FAIL[/red]"
+        metric_table.add_row(
+            bm.name,
+            f"{bm.measured:.4g} {bm.unit}",
+            f"{am.measured:.4g} {am.unit}",
+            status,
+        )
+    console.print(metric_table)
+
+    eco_changes_payload: list[dict[str, str]] = []
+    if apply and opt_res.tuned_values:
+        eco_rep = apply_parameter_updates(path, opt_res.tuned_values, backup=True)
+        for ch in eco_rep.changes:
+            eco_changes_payload.append(
+                {
+                    "designator": ch.designator,
+                    "old_value": ch.old_value,
+                    "new_value": ch.new_value,
+                    "file_path": ch.file_path,
+                }
+            )
+        console.print(
+            f"[green]ECO 回写完成:[/green] 修改 {len(eco_rep.changes)} 处，"
+            f"备份 {len(eco_rep.backup_paths)} 个文件。"
+        )
+
+    if report is not None:
+        corners = hunt_worst_corners(model, resolved, req, [target], sim_runner)
+        topo_findings = diagnose_topology(model, sim_result=after_sim)
+        report_data = DiagnosticReportData(
+            project_name=model.project_name or path.name,
+            goal_summary=f"Optimize {out_node} cutoff_hz to {target_fc:g} Hz (±{tolerance:g}%, {series_upper})",
+            passed=opt_res.ok,
+            before_metrics=opt_res.before_metrics,
+            after_metrics=opt_res.after_metrics,
+            before_waveform=before_sim.waveforms,
+            after_waveform=after_sim.waveforms,
+            x_name=after_sim.x_name or "freq",
+            x_values=after_sim.x_values,
+            sensitivity=sensitivity,
+            corners=corners,
+            soa_checks=opt_res.soa_checks,
+            topology_findings=topo_findings,
+            eco_changes=eco_changes_payload,
+            model_confidences={m.designator: m.confidence for m in resolved.models},
+            convergence_summary=f"Stage {after_sim.convergence_attempts[-1].stage} ({after_sim.convergence_attempts[-1].strategy})"
+            if after_sim.convergence_attempts
+            else "",
+        )
+        written = write_html_report(report_data, report)
+        console.print(
+            f"[green]HTML 诊断报告已生成:[/green] {written.as_posix()} ({written.stat().st_size} bytes)"
+        )
+
+    if not opt_res.ok:
         raise typer.Exit(code=1)
 
 

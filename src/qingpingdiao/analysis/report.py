@@ -1,0 +1,1367 @@
+"""Single-file offline interactive HTML diagnostic report generator."""
+from __future__ import annotations
+
+import html
+import json
+from pathlib import Path
+from typing import Any
+
+from qingpingdiao.analysis.schemas import (
+    CornerResult,
+    DiagnosticReportData,
+    EmbeddedRecommendation,
+    MetricEvaluation,
+    SensitivityItem,
+    SoaCheckItem,
+    TopologyFinding,
+)
+
+
+def _esc(value: Any) -> str:
+    """HTML-escape any value safely for text and attribute contexts."""
+    return html.escape(str(value), quote=True)
+
+
+def _safe_json_for_script(payload: Any) -> str:
+    """Serialize JSON safely for embedding inside a <script type='application/json'> tag."""
+    raw = json.dumps(payload, ensure_ascii=False, allow_nan=False)
+    return (
+        raw.replace("</", r"<\/")
+        .replace("<!--", r"<\!--")
+        .replace("\u2028", r"\u2028")
+        .replace("\u2029", r"\u2029")
+    )
+
+
+def _fmt_num(value: float | None, digits: int = 4) -> str:
+    """Format a floating-point number concisely for engineering tables."""
+    if value is None:
+        return "—"
+    abs_v = abs(value)
+    if abs_v == 0:
+        return "0"
+    if abs_v >= 1e5 or abs_v < 1e-3:
+        return f"{value:.3e}"
+    return f"{value:.{digits}g}"
+
+
+def _fmt_pct(value: float | None) -> str:
+    """Format a percentage value with sign."""
+    if value is None:
+        return "—"
+    return f"{value:+.2f}%"
+
+
+def _status_pill(passed: bool, pass_text: str = "PASS", fail_text: str = "FAIL") -> str:
+    cls = "pill-pass" if passed else "pill-fail"
+    label = pass_text if passed else fail_text
+    return f'<span class="pill {cls}">{_esc(label)}</span>'
+
+
+def _soa_pill(status: str) -> str:
+    mapping = {
+        "PASS": "pill-pass",
+        "WARN": "pill-warn",
+        "FAIL": "pill-fail",
+    }
+    cls = mapping.get(status.upper(), "pill-info")
+    return f'<span class="pill {cls}">{_esc(status.upper())}</span>'
+
+
+def _severity_pill(severity: str) -> str:
+    mapping = {
+        "fatal": ("pill-fatal", "FATAL"),
+        "error": ("pill-fail", "ERROR"),
+        "warning": ("pill-warn", "WARNING"),
+        "info": ("pill-info", "INFO"),
+    }
+    cls, label = mapping.get(severity.lower(), ("pill-info", severity.upper()))
+    return f'<span class="pill {cls}">{_esc(label)}</span>'
+
+
+def _confidence_badge(designator: str, confidence: str) -> str:
+    tier_map = {
+        "passive_native": ("pill-pass", "Native"),
+        "tier1_library": ("pill-pass", "Tier-1 Lib"),
+        "tier2_behavioral_macro": ("pill-warn", "Tier-2 Macro"),
+        "tier3_missing": ("pill-fail", "Tier-3 Missing"),
+    }
+    cls, label = tier_map.get(confidence, ("pill-info", confidence))
+    return (
+        f'<span class="conf-chip">'
+        f'<strong>{_esc(designator)}</strong>'
+        f'<span class="pill {cls}">{_esc(label)}</span>'
+        f"</span>"
+    )
+
+
+def _render_metrics_table(
+    before_metrics: list[MetricEvaluation],
+    after_metrics: list[MetricEvaluation],
+) -> str:
+    if not before_metrics and not after_metrics:
+        return '<div class="empty-state">暂无指标对比数据 (No metric evaluations recorded).</div>'
+
+    before_map = {m.name: m for m in before_metrics}
+    after_map = {m.name: m for m in after_metrics}
+    ordered_names: list[str] = []
+    for m in before_metrics:
+        if m.name not in ordered_names:
+            ordered_names.append(m.name)
+    for m in after_metrics:
+        if m.name not in ordered_names:
+            ordered_names.append(m.name)
+
+    rows: list[str] = []
+    for name in ordered_names:
+        bm = before_map.get(name)
+        am = after_map.get(name)
+        unit = (am.unit if am and am.unit else (bm.unit if bm else "")) or ""
+        unit_suffix = f" {_esc(unit)}" if unit else ""
+
+        before_val = f"{_fmt_num(bm.measured)}{unit_suffix}" if bm is not None else "—"
+        after_val = f"{_fmt_num(am.measured)}{unit_suffix}" if am is not None else "—"
+
+        target_detail = (am.detail if am and am.detail else (bm.detail if bm else "")) or "—"
+        before_err = _fmt_pct(bm.error_pct) if bm is not None else "—"
+        after_err = _fmt_pct(am.error_pct) if am is not None else "—"
+
+        active = am if am is not None else bm
+        status_html = _status_pill(active.passed) if active is not None else "—"
+        before_pill = _status_pill(bm.passed) if bm is not None else ""
+        if bm is not None and am is not None:
+            status_cell = f"{before_pill} <span class='arrow'>&rarr;</span> {status_html}"
+        else:
+            status_cell = status_html
+
+        rows.append(
+            "<tr>"
+            f"<td class='mono strong'>{_esc(name)}</td>"
+            f"<td class='mono'>{before_val}</td>"
+            f"<td class='mono strong'>{after_val}</td>"
+            f"<td>{_esc(target_detail)}</td>"
+            f"<td class='mono'>{before_err} / {after_err}</td>"
+            f"<td>{status_cell}</td>"
+            "</tr>"
+        )
+
+    return (
+        '<div class="table-wrap">'
+        "<table>"
+        "<thead><tr>"
+        "<th>指标 (Metric)</th>"
+        "<th>优化前 (Before)</th>"
+        "<th>优化后 (After)</th>"
+        "<th>目标 / 说明 (Target)</th>"
+        "<th>误差 (Before / After Err)</th>"
+        "<th>状态 (Status)</th>"
+        "</tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody>"
+        "</table></div>"
+    )
+
+
+def _render_sensitivity_section(sensitivity: list[SensitivityItem]) -> str:
+    if not sensitivity:
+        return '<div class="empty-state">暂无参数灵敏度分析数据 (No sensitivity items).</div>'
+
+    sorted_items = sorted(
+        sensitivity,
+        key=lambda s: (abs(s.sensitivity_pct), abs(s.impact_delta)),
+        reverse=True,
+    )
+    max_abs = max((abs(s.sensitivity_pct) for s in sorted_items), default=1.0) or 1.0
+    top = sorted_items[0]
+    top_nets = ", ".join(top.net_nodes) if top.net_nodes else "—"
+
+    callout = (
+        '<div class="culprit-banner">'
+        '<span class="pill pill-warn">TOP CULPRIT · 关键根因</span>'
+        f'<span><strong>{_esc(top.designator)}</strong> '
+        f'(标称 <code>{_esc(top.nominal_value)}</code>, '
+        f'网络 <code>{_esc(top_nets)}</code>) 对 '
+        f'<code>{_esc(top.metric_name)}</code> 灵敏度最高：'
+        f'<strong>{_fmt_pct(top.sensitivity_pct)}</strong> '
+        f'(Δ={_fmt_num(top.impact_delta)})</span>'
+        "</div>"
+    )
+
+    bars: list[str] = []
+    for idx, item in enumerate(sorted_items):
+        width_pct = min(100.0, max(4.0, (abs(item.sensitivity_pct) / max_abs) * 100.0))
+        bar_cls = "tornado-pos" if item.sensitivity_pct >= 0 else "tornado-neg"
+        row_cls = "tornado-row tornado-top" if idx == 0 else "tornado-row"
+        nets_str = ", ".join(item.net_nodes) if item.net_nodes else "—"
+        bars.append(
+            f'<div class="{row_cls}">'
+            '<div class="tornado-label">'
+            f'<span class="mono strong">{_esc(item.designator)}</span>'
+            f'<span class="muted">({_esc(item.nominal_value)} · {_esc(nets_str)})</span>'
+            "</div>"
+            '<div class="tornado-track">'
+            f'<div class="tornado-bar {bar_cls}" style="width:{width_pct:.1f}%"></div>'
+            "</div>"
+            '<div class="tornado-val mono">'
+            f"{_fmt_pct(item.sensitivity_pct)} "
+            f'<span class="muted">(Δ{_fmt_num(item.impact_delta)})</span>'
+            "</div>"
+            "</div>"
+        )
+
+    return callout + f'<div class="tornado-chart">{"".join(bars)}</div>'
+
+
+def _render_corners_table(corners: list[CornerResult]) -> str:
+    if not corners:
+        return '<div class="empty-state">暂无最坏情况 Corner 验证数据 (No corner runs).</div>'
+
+    rows: list[str] = []
+    for c in corners:
+        params_str = (
+            ", ".join(f"{k}={v}" for k, v in c.params.items()) if c.params else "Nominal"
+        )
+        metrics_html_parts: list[str] = []
+        for m in c.metrics:
+            tag = "ok" if m.passed else "bad"
+            unit = f" {m.unit}" if m.unit else ""
+            metrics_html_parts.append(
+                f'<span class="metric-chip {tag}">'
+                f"{_esc(m.name)}: {_fmt_num(m.measured)}{_esc(unit)}"
+                "</span>"
+            )
+        metrics_cell = " ".join(metrics_html_parts) if metrics_html_parts else "—"
+        rows.append(
+            "<tr>"
+            f"<td class='mono strong'>{_esc(c.corner_name)}</td>"
+            f"<td class='mono'>{_esc(params_str)}</td>"
+            f"<td>{metrics_cell}</td>"
+            f"<td>{_status_pill(c.passed)}</td>"
+            "</tr>"
+        )
+
+    return (
+        '<div class="table-wrap">'
+        "<table>"
+        "<thead><tr>"
+        "<th>Corner 名称</th>"
+        "<th>参数扰动 / 温度</th>"
+        "<th>实测指标</th>"
+        "<th>状态</th>"
+        "</tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody>"
+        "</table></div>"
+    )
+
+
+def _render_soa_table(soa_checks: list[SoaCheckItem]) -> str:
+    if not soa_checks:
+        return '<div class="empty-state">暂无 SOA 降额校核数据 (No SOA checks).</div>'
+
+    rows: list[str] = []
+    for item in soa_checks:
+        pwr = (
+            f"{_fmt_num(item.measured_power_w)} W / "
+            f"{_fmt_num(item.derated_power_w)} W "
+            f"(额定 {_fmt_num(item.rated_power_w)} W)"
+            if item.measured_power_w is not None or item.rated_power_w is not None
+            else "—"
+        )
+        volt = (
+            f"{_fmt_num(item.measured_voltage_v)} V / {_fmt_num(item.derated_voltage_v)} V"
+            if item.measured_voltage_v is not None or item.derated_voltage_v is not None
+            else "—"
+        )
+        rec = item.recommendation or "满足降额规范"
+        rows.append(
+            "<tr>"
+            f"<td class='mono strong'>{_esc(item.designator)}</td>"
+            f"<td class='mono'>{_esc(item.footprint)}</td>"
+            f"<td>{_esc(item.category)}</td>"
+            f"<td class='mono'>{_esc(pwr)}</td>"
+            f"<td class='mono'>{_esc(volt)}</td>"
+            f"<td>{_soa_pill(item.status)}</td>"
+            f"<td>{_esc(rec)}</td>"
+            "</tr>"
+        )
+
+    return (
+        '<div class="table-wrap">'
+        "<table>"
+        "<thead><tr>"
+        "<th>位号</th>"
+        "<th>封装</th>"
+        "<th>类别</th>"
+        "<th>功耗 (实测 / 降额上限)</th>"
+        "<th>耐压 (实测 / 降额上限)</th>"
+        "<th>SOA 状态</th>"
+        "<th>升级建议 (Recommendation)</th>"
+        "</tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody>"
+        "</table></div>"
+    )
+
+
+def _render_topology_findings(findings: list[TopologyFinding]) -> str:
+    if not findings:
+        return '<div class="empty-state">未发现拓扑结构缺陷 (No topology defects detected).</div>'
+
+    cards: list[str] = []
+    for f in findings:
+        if f.safe_to_auto_fix:
+            fix_badge = '<span class="pill pill-pass">SAFE AUTO-FIX · 可自动修复</span>'
+        else:
+            fix_badge = '<span class="pill pill-fatal">SAFE REFUSAL · 安全拒绝人工复核</span>'
+
+        designators = ", ".join(f.affected_designators) if f.affected_designators else "—"
+        nets = ", ".join(f.affected_nets) if f.affected_nets else "—"
+        patch_block = ""
+        if f.proposed_patch or f.patch_spice_lines:
+            spice_lines = "\n".join(f.patch_spice_lines)
+            spice_pre = (
+                f'<pre class="code-mini">{_esc(spice_lines)}</pre>' if spice_lines else ""
+            )
+            patch_block = (
+                '<div class="finding-patch">'
+                f"<strong>建议补丁 (Proposed Patch):</strong> {_esc(f.proposed_patch)}"
+                f"{spice_pre}"
+                "</div>"
+            )
+
+        cards.append(
+            f'<div class="finding-card severity-{_esc(f.severity.lower())}">'
+            '<div class="finding-header">'
+            f'<div class="finding-title">'
+            f"{_severity_pill(f.severity)}"
+            f'<span class="mono strong">{_esc(f.code)}</span>'
+            f"<span>{_esc(f.title)}</span>"
+            "</div>"
+            f"<div>{fix_badge}</div>"
+            "</div>"
+            '<div class="finding-meta">'
+            f"<span><strong>涉及元件:</strong> <code>{_esc(designators)}</code></span>"
+            f"<span><strong>涉及网络:</strong> <code>{_esc(nets)}</code></span>"
+            "</div>"
+            f'<p class="finding-cause"><strong>根因分析:</strong> {_esc(f.root_cause)}</p>'
+            f"{patch_block}"
+            "</div>"
+        )
+
+    return f'<div class="findings-list">{"".join(cards)}</div>'
+
+
+def _render_eco_table(eco_changes: list[dict[str, str]]) -> str:
+    if not eco_changes:
+        return '<div class="empty-state">暂无 ECO 参数变更记录 (No ECO changes).</div>'
+
+    rows: list[str] = []
+    for ch in eco_changes:
+        designator = ch.get("designator") or ch.get("component") or ch.get("ref") or "—"
+        param = ch.get("field") or ch.get("param") or ch.get("property") or "Value"
+        before = ch.get("before") or ch.get("old") or ch.get("from") or "—"
+        after = ch.get("after") or ch.get("new") or ch.get("to") or "—"
+        reason = ch.get("reason") or ch.get("note") or ch.get("detail") or "—"
+        rows.append(
+            "<tr>"
+            f"<td class='mono strong'>{_esc(designator)}</td>"
+            f"<td class='mono'>{_esc(param)}</td>"
+            f"<td class='mono diff-old'>{_esc(before)}</td>"
+            f"<td class='mono diff-new'>{_esc(after)}</td>"
+            f"<td>{_esc(reason)}</td>"
+            "</tr>"
+        )
+
+    return (
+        '<div class="table-wrap">'
+        "<table>"
+        "<thead><tr>"
+        "<th>位号 (Designator)</th>"
+        "<th>属性 (Field)</th>"
+        "<th>变更前 (Before)</th>"
+        "<th>变更后 (After)</th>"
+        "<th>变更原因 (Reason)</th>"
+        "</tr></thead>"
+        f"<tbody>{''.join(rows)}</tbody>"
+        "</table></div>"
+    )
+
+
+def _render_embedded_section(embedded: EmbeddedRecommendation | None) -> str:
+    if embedded is None:
+        return ""
+
+    notes_html = ""
+    if embedded.notes:
+        items = "".join(f"<li>{_esc(n)}</li>" for n in embedded.notes)
+        notes_html = f'<ul class="emb-notes">{items}</ul>'
+
+    return (
+        '<section class="card" id="section-embedded">'
+        '<div class="section-head">'
+        "<h2>7. 嵌入式软硬件协同建议 (Embedded Firmware Co-Design)</h2>"
+        '<span class="pill pill-info">MCU / ADC FRONT-END</span>'
+        "</div>"
+        '<div class="kpi-grid kpi-compact">'
+        f'<div class="kpi-card"><div class="kpi-label">ADC 分辨率 / 时钟</div>'
+        f'<div class="kpi-value mono">{embedded.adc_bits}-bit @ '
+        f"{_fmt_num(embedded.adc_clock_mhz)} MHz</div></div>"
+        f'<div class="kpi-card"><div class="kpi-label">前端源阻抗 (R_src)</div>'
+        f'<div class="kpi-value mono">{_fmt_num(embedded.source_impedance_ohm)} Ω</div></div>'
+        f'<div class="kpi-card"><div class="kpi-label">0.5 LSB 建立时间</div>'
+        f'<div class="kpi-value mono">{_fmt_num(embedded.settling_time_us)} µs</div></div>'
+        f'<div class="kpi-card"><div class="kpi-label">推荐 ADC 采样周期</div>'
+        f'<div class="kpi-value mono accent">{embedded.recommended_sample_cycles} Cycles</div></div>'
+        f'<div class="kpi-card"><div class="kpi-label">一阶数字 IIR α</div>'
+        f'<div class="kpi-value mono">{embedded.iir_alpha:.4f}</div></div>'
+        f'<div class="kpi-card"><div class="kpi-label">滑动平均窗口</div>'
+        f'<div class="kpi-value mono">{embedded.moving_avg_window} pts</div></div>'
+        "</div>"
+        f"{notes_html}"
+        '<div class="code-box">'
+        '<div class="code-toolbar">'
+        '<span class="mono">firmware_adc_filter.h / C99</span>'
+        '<button type="button" class="btn btn-sm" id="copy-c-btn">复制代码 / Copy C</button>'
+        "</div>"
+        f'<pre id="embedded-c-code"><code>{_esc(embedded.firmware_snippet_c)}</code></pre>'
+        "</div>"
+        "</section>"
+    )
+
+
+_CSS = """
+:root, [data-theme="dark"] {
+  --bg: #0b1020;
+  --bg-elev: #121a2f;
+  --bg-soft: #18233d;
+  --border: #263455;
+  --text: #e6edf7;
+  --muted: #93a4c3;
+  --accent: #38bdf8;
+  --accent-2: #818cf8;
+  --pass: #22c55e;
+  --pass-bg: rgba(34, 197, 94, 0.14);
+  --warn: #f59e0b;
+  --warn-bg: rgba(245, 158, 11, 0.16);
+  --fail: #ef4444;
+  --fail-bg: rgba(239, 68, 68, 0.16);
+  --fatal: #dc2626;
+  --fatal-bg: rgba(220, 38, 38, 0.24);
+  --info: #38bdf8;
+  --info-bg: rgba(56, 189, 248, 0.15);
+  --code-bg: #080c18;
+  --shadow: 0 10px 30px rgba(0, 0, 0, 0.35);
+}
+[data-theme="light"] {
+  --bg: #f4f7fb;
+  --bg-elev: #ffffff;
+  --bg-soft: #eef2f8;
+  --border: #d5dfec;
+  --text: #0f172a;
+  --muted: #52627a;
+  --accent: #0284c7;
+  --accent-2: #4f46e5;
+  --pass: #15803d;
+  --pass-bg: rgba(21, 128, 61, 0.12);
+  --warn: #b45309;
+  --warn-bg: rgba(180, 83, 9, 0.13);
+  --fail: #b91c1c;
+  --fail-bg: rgba(185, 28, 28, 0.12);
+  --fatal: #991b1b;
+  --fatal-bg: rgba(153, 27, 27, 0.18);
+  --info: #0369a1;
+  --info-bg: rgba(3, 105, 161, 0.12);
+  --code-bg: #f1f5f9;
+  --shadow: 0 8px 24px rgba(15, 23, 42, 0.08);
+}
+* { box-sizing: border-box; }
+body {
+  margin: 0;
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+    "Microsoft YaHei", Roboto, Helvetica, Arial, sans-serif;
+  background: var(--bg);
+  color: var(--text);
+  line-height: 1.55;
+}
+.mono, code, pre {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+    "Liberation Mono", "Courier New", monospace;
+}
+.container {
+  max-width: 1280px;
+  margin: 0 auto;
+  padding: 24px 20px 56px;
+}
+.hero {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 24px 28px;
+  box-shadow: var(--shadow);
+  margin-bottom: 20px;
+}
+.hero-top {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 16px;
+}
+.brand-kicker {
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--accent);
+  font-weight: 700;
+}
+h1 {
+  margin: 4px 0 6px;
+  font-size: 24px;
+  line-height: 1.25;
+}
+h2 {
+  margin: 0;
+  font-size: 17px;
+  font-weight: 700;
+}
+.goal-text {
+  margin: 6px 0 0;
+  color: var(--muted);
+  font-size: 14px;
+}
+.hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.btn {
+  background: var(--bg-soft);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  font-weight: 600;
+  transition: border-color 0.15s, background 0.15s;
+}
+.btn:hover { border-color: var(--accent); }
+.btn.active {
+  background: var(--accent);
+  color: #fff;
+  border-color: var(--accent);
+}
+.btn-sm { padding: 4px 10px; font-size: 12px; }
+.pill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 9px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+.pill-lg { padding: 6px 14px; font-size: 13px; }
+.pill-pass { color: var(--pass); background: var(--pass-bg); border: 1px solid var(--pass); }
+.pill-warn { color: var(--warn); background: var(--warn-bg); border: 1px solid var(--warn); }
+.pill-fail { color: var(--fail); background: var(--fail-bg); border: 1px solid var(--fail); }
+.pill-fatal { color: var(--fatal); background: var(--fatal-bg); border: 1px solid var(--fatal); }
+.pill-info { color: var(--info); background: var(--info-bg); border: 1px solid var(--info); }
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+  gap: 12px;
+  margin-top: 18px;
+}
+.kpi-compact { margin-top: 0; margin-bottom: 14px; }
+.kpi-card {
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  padding: 13px 15px;
+}
+.kpi-label { font-size: 12px; color: var(--muted); }
+.kpi-value { font-size: 18px; font-weight: 700; margin-top: 4px; }
+.kpi-sub { font-size: 12px; color: var(--muted); margin-top: 3px; }
+.accent { color: var(--accent); }
+.meta-strip {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+}
+.conf-list { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.conf-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px 8px 3px 10px;
+  font-size: 12px;
+}
+.card {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 20px 24px;
+  margin-bottom: 18px;
+  box-shadow: var(--shadow);
+}
+.section-head {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+.subhead {
+  margin: 18px 0 10px;
+  font-size: 14px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+.table-wrap { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13px; }
+th, td {
+  text-align: left;
+  padding: 10px 12px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: top;
+}
+th {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 600;
+  background: var(--bg-soft);
+}
+tr:last-child td { border-bottom: none; }
+.strong { font-weight: 700; }
+.muted { color: var(--muted); font-size: 12px; }
+.arrow { color: var(--muted); margin: 0 4px; }
+.empty-state {
+  padding: 20px;
+  text-align: center;
+  color: var(--muted);
+  background: var(--bg-soft);
+  border-radius: 10px;
+  border: 1px dashed var(--border);
+  font-size: 13px;
+}
+.chart-controls {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.series-toggles { display: flex; flex-wrap: wrap; gap: 8px; }
+.series-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  font-size: 12px;
+  cursor: pointer;
+  user-select: none;
+}
+.series-chip.off { opacity: 0.45; }
+.swatch { width: 14px; height: 3px; border-radius: 2px; display: inline-block; }
+.swatch.dashed {
+  background: repeating-linear-gradient(
+    90deg, currentColor 0, currentColor 4px, transparent 4px, transparent 7px
+  );
+}
+.chart-stage {
+  position: relative;
+  width: 100%;
+  height: 360px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+#waveform-canvas { width: 100%; height: 100%; display: block; cursor: crosshair; }
+.chart-tooltip {
+  position: absolute;
+  pointer-events: none;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 11px;
+  font-size: 12px;
+  box-shadow: var(--shadow);
+  min-width: 170px;
+  display: none;
+  z-index: 5;
+}
+.culprit-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  background: var(--warn-bg);
+  border: 1px solid var(--warn);
+  border-radius: 10px;
+  padding: 10px 14px;
+  margin-bottom: 14px;
+  font-size: 13px;
+}
+.tornado-chart { display: flex; flex-direction: column; gap: 9px; }
+.tornado-row {
+  display: grid;
+  grid-template-columns: minmax(170px, 240px) 1fr minmax(120px, 160px);
+  align-items: center;
+  gap: 12px;
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--bg-soft);
+}
+.tornado-top { border: 1px solid var(--warn); }
+.tornado-label { display: flex; flex-direction: column; gap: 2px; font-size: 13px; }
+.tornado-track {
+  height: 14px;
+  background: var(--code-bg);
+  border-radius: 999px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+}
+.tornado-bar { height: 100%; border-radius: 999px; }
+.tornado-pos { background: linear-gradient(90deg, #38bdf8, #818cf8); }
+.tornado-neg { background: linear-gradient(90deg, #f59e0b, #ef4444); }
+.tornado-val { text-align: right; font-size: 12px; }
+.metric-chip {
+  display: inline-block;
+  margin: 2px 4px 2px 0;
+  padding: 2px 7px;
+  border-radius: 6px;
+  font-size: 12px;
+  font-family: ui-monospace, Consolas, monospace;
+}
+.metric-chip.ok { background: var(--pass-bg); color: var(--pass); }
+.metric-chip.bad { background: var(--fail-bg); color: var(--fail); }
+.findings-list { display: flex; flex-direction: column; gap: 12px; }
+.finding-card {
+  background: var(--bg-soft);
+  border: 1px solid var(--border);
+  border-left: 4px solid var(--info);
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+.finding-card.severity-fatal { border-left-color: var(--fatal); }
+.finding-card.severity-error { border-left-color: var(--fail); }
+.finding-card.severity-warning { border-left-color: var(--warn); }
+.finding-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+.finding-title { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; font-size: 14px; }
+.finding-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 16px;
+  margin-top: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+.finding-cause { margin: 8px 0 0; font-size: 13px; }
+.finding-patch {
+  margin-top: 10px;
+  padding-top: 10px;
+  border-top: 1px solid var(--border);
+  font-size: 13px;
+}
+.code-mini {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  font-size: 12px;
+  overflow-x: auto;
+}
+.diff-old { color: var(--fail); text-decoration: line-through; }
+.diff-new { color: var(--pass); font-weight: 700; }
+.emb-notes { margin: 0 0 14px; padding-left: 20px; font-size: 13px; color: var(--muted); }
+.code-box {
+  background: var(--code-bg);
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  overflow: hidden;
+}
+.code-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 8px 14px;
+  background: var(--bg-soft);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.code-box pre {
+  margin: 0;
+  padding: 14px 16px;
+  overflow-x: auto;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+.footer {
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+  margin-top: 28px;
+}
+@media (max-width: 720px) {
+  .tornado-row { grid-template-columns: 1fr; gap: 6px; }
+  .tornado-val { text-align: left; }
+}
+"""
+
+
+_JS = r"""
+(function () {
+  "use strict";
+
+  const root = document.documentElement;
+  const themeBtn = document.getElementById("theme-toggle");
+  if (themeBtn) {
+    themeBtn.addEventListener("click", function () {
+      const next = root.getAttribute("data-theme") === "light" ? "dark" : "light";
+      root.setAttribute("data-theme", next);
+      themeBtn.textContent = next === "light" ? "🌙 暗色主题" : "☀️ 亮色主题";
+      drawWaveform();
+    });
+  }
+
+  const copyBtn = document.getElementById("copy-c-btn");
+  const codeEl = document.getElementById("embedded-c-code");
+  if (copyBtn && codeEl) {
+    copyBtn.addEventListener("click", function () {
+      const txt = codeEl.textContent || "";
+      const done = function () {
+        const orig = copyBtn.textContent;
+        copyBtn.textContent = "已复制 / Copied ✓";
+        setTimeout(function () { copyBtn.textContent = orig; }, 1600);
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(done, fallbackCopy);
+      } else {
+        fallbackCopy();
+      }
+      function fallbackCopy() {
+        const ta = document.createElement("textarea");
+        ta.value = txt;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); done(); } catch (e) {}
+        document.body.removeChild(ta);
+      }
+    });
+  }
+
+  const dataNode = document.getElementById("qpd-report-data");
+  if (!dataNode) return;
+  let reportData = {};
+  try {
+    reportData = JSON.parse(dataNode.textContent || "{}");
+  } catch (err) {
+    return;
+  }
+
+  const canvas = document.getElementById("waveform-canvas");
+  const tooltip = document.getElementById("waveform-tooltip");
+  const togglesEl = document.getElementById("series-toggles");
+  const btnLin = document.getElementById("x-scale-linear");
+  const btnLog = document.getElementById("x-scale-log");
+  if (!canvas || !tooltip) return;
+
+  const xValues = Array.isArray(reportData.x_values) ? reportData.x_values : [];
+  const xName = String(reportData.x_name || "x");
+  const palette = ["#38bdf8", "#22c55e", "#f59e0b", "#c084fc", "#fb7185", "#2dd4bf"];
+
+  const seriesList = [];
+  const beforeWf = reportData.before_waveform || {};
+  const afterWf = reportData.after_waveform || {};
+  let colorIdx = 0;
+  Object.keys(beforeWf).forEach(function (k) {
+    seriesList.push({
+      id: "before:" + k,
+      label: "Before · " + k,
+      values: beforeWf[k] || [],
+      color: palette[colorIdx % palette.length],
+      dashed: true,
+      visible: true
+    });
+    colorIdx++;
+  });
+  colorIdx = 0;
+  Object.keys(afterWf).forEach(function (k) {
+    seriesList.push({
+      id: "after:" + k,
+      label: "After · " + k,
+      values: afterWf[k] || [],
+      color: palette[colorIdx % palette.length],
+      dashed: false,
+      visible: true
+    });
+    colorIdx++;
+  });
+
+  const canLogX = xValues.length > 1 && xValues.every(function (v) { return v > 0; });
+  let useLogX = canLogX && /freq|hz/i.test(xName);
+  let hoverIdx = -1;
+
+  function syncScaleButtons() {
+    if (btnLin) btnLin.classList.toggle("active", !useLogX);
+    if (btnLog) {
+      btnLog.classList.toggle("active", useLogX);
+      btnLog.disabled = !canLogX;
+      btnLog.title = canLogX ? "对数 X 轴" : "存在 <=0 的采样点，无法使用对数坐标";
+    }
+  }
+  if (btnLin) btnLin.addEventListener("click", function () { useLogX = false; syncScaleButtons(); drawWaveform(); });
+  if (btnLog) btnLog.addEventListener("click", function () { if (canLogX) { useLogX = true; syncScaleButtons(); drawWaveform(); } });
+  syncScaleButtons();
+
+  if (togglesEl) {
+    seriesList.forEach(function (s) {
+      const chip = document.createElement("button");
+      chip.type = "button";
+      chip.className = "series-chip";
+      const sw = document.createElement("span");
+      sw.className = "swatch" + (s.dashed ? " dashed" : "");
+      sw.style.backgroundColor = s.dashed ? "transparent" : s.color;
+      sw.style.color = s.color;
+      const lbl = document.createElement("span");
+      lbl.textContent = s.label;
+      chip.appendChild(sw);
+      chip.appendChild(lbl);
+      chip.addEventListener("click", function () {
+        s.visible = !s.visible;
+        chip.classList.toggle("off", !s.visible);
+        drawWaveform();
+      });
+      togglesEl.appendChild(chip);
+    });
+  }
+
+  function fmtEng(v, axisName) {
+    if (!isFinite(v)) return "NaN";
+    const av = Math.abs(v);
+    if (/freq|hz/i.test(axisName || "")) {
+      if (av >= 1e6) return (v / 1e6).toPrecision(4) + " MHz";
+      if (av >= 1e3) return (v / 1e3).toPrecision(4) + " kHz";
+      return v.toPrecision(4) + " Hz";
+    }
+    if (/time|sec|^t$/i.test(axisName || "")) {
+      if (av < 1e-6) return (v * 1e9).toPrecision(4) + " ns";
+      if (av < 1e-3) return (v * 1e6).toPrecision(4) + " µs";
+      if (av < 1) return (v * 1e3).toPrecision(4) + " ms";
+      return v.toPrecision(4) + " s";
+    }
+    if (av === 0) return "0";
+    if (av >= 1e4 || av < 1e-3) return v.toExponential(3);
+    return Number(v.toPrecision(5)).toString();
+  }
+
+  function getBounds() {
+    const pad = { l: 64, r: 22, t: 20, b: 40 };
+    const rect = canvas.getBoundingClientRect();
+    const w = Math.max(300, rect.width);
+    const h = Math.max(220, rect.height);
+    return { pad: pad, w: w, h: h, pw: w - pad.l - pad.r, ph: h - pad.t - pad.b };
+  }
+
+  let lastPlotState = null;
+
+  function drawWaveform() {
+    const b = getBounds();
+    const dpr = window.devicePixelRatio || 1;
+    canvas.width = Math.round(b.w * dpr);
+    canvas.height = Math.round(b.h * dpr);
+    const ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const styles = getComputedStyle(root);
+    const gridColor = styles.getPropertyValue("--border").trim() || "#263455";
+    const textColor = styles.getPropertyValue("--muted").trim() || "#93a4c3";
+    const fgColor = styles.getPropertyValue("--text").trim() || "#e6edf7";
+
+    ctx.clearRect(0, 0, b.w, b.h);
+
+    const activeSeries = seriesList.filter(function (s) { return s.visible && s.values.length > 0; });
+    if (xValues.length < 2 || activeSeries.length === 0) {
+      ctx.fillStyle = textColor;
+      ctx.font = "13px sans-serif";
+      ctx.textAlign = "center";
+      ctx.fillText("暂无可绘制的波形曲线 (No waveform series visible)", b.w / 2, b.h / 2);
+      lastPlotState = null;
+      return;
+    }
+
+    const tx = function (x) { return useLogX ? Math.log10(x) : x; };
+    const xT = xValues.map(tx);
+    const xMin = Math.min.apply(null, xT);
+    const xMax = Math.max.apply(null, xT);
+    const xSpan = (xMax - xMin) || 1;
+
+    let yMin = Infinity;
+    let yMax = -Infinity;
+    activeSeries.forEach(function (s) {
+      const n = Math.min(xValues.length, s.values.length);
+      for (let i = 0; i < n; i++) {
+        const y = s.values[i];
+        if (isFinite(y)) {
+          if (y < yMin) yMin = y;
+          if (y > yMax) yMax = y;
+        }
+      }
+    });
+    if (!isFinite(yMin) || !isFinite(yMax)) return;
+    if (yMax === yMin) { yMin -= 1; yMax += 1; }
+    const yMargin = (yMax - yMin) * 0.08;
+    yMin -= yMargin;
+    yMax += yMargin;
+    const ySpan = yMax - yMin;
+
+    const mapX = function (v) { return b.pad.l + ((tx(v) - xMin) / xSpan) * b.pw; };
+    const mapY = function (v) { return b.pad.t + (1 - (v - yMin) / ySpan) * b.ph; };
+    lastPlotState = { b: b, xT: xT, xMin: xMin, xSpan: xSpan, mapX: mapX, mapY: mapY, activeSeries: activeSeries };
+
+    ctx.strokeStyle = gridColor;
+    ctx.lineWidth = 1;
+    ctx.font = "11px ui-monospace, Consolas, monospace";
+    ctx.fillStyle = textColor;
+
+    const yTicks = 5;
+    for (let i = 0; i <= yTicks; i++) {
+      const frac = i / yTicks;
+      const yVal = yMax - frac * ySpan;
+      const py = b.pad.t + frac * b.ph;
+      ctx.beginPath();
+      ctx.moveTo(b.pad.l, py);
+      ctx.lineTo(b.pad.l + b.pw, py);
+      ctx.stroke();
+      ctx.textAlign = "right";
+      ctx.textBaseline = "middle";
+      ctx.fillText(fmtEng(yVal, ""), b.pad.l - 8, py);
+    }
+
+    const xTicks = 5;
+    for (let i = 0; i <= xTicks; i++) {
+      const frac = i / xTicks;
+      const rawT = xMin + frac * xSpan;
+      const xVal = useLogX ? Math.pow(10, rawT) : rawT;
+      const px = b.pad.l + frac * b.pw;
+      ctx.beginPath();
+      ctx.moveTo(px, b.pad.t);
+      ctx.lineTo(px, b.pad.t + b.ph);
+      ctx.stroke();
+      ctx.textAlign = "center";
+      ctx.textBaseline = "top";
+      ctx.fillText(fmtEng(xVal, xName), px, b.pad.t + b.ph + 8);
+    }
+
+    ctx.fillStyle = fgColor;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "bottom";
+    ctx.fillText(xName + (useLogX ? " (log)" : " (lin)"), b.pad.l + b.pw, b.h - 4);
+
+    activeSeries.forEach(function (s) {
+      const n = Math.min(xValues.length, s.values.length);
+      ctx.save();
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = s.dashed ? 1.8 : 2.4;
+      if (s.dashed) ctx.setLineDash([6, 4]);
+      ctx.beginPath();
+      let started = false;
+      for (let i = 0; i < n; i++) {
+        const y = s.values[i];
+        if (!isFinite(y)) { started = false; continue; }
+        const px = mapX(xValues[i]);
+        const py = mapY(y);
+        if (!started) { ctx.moveTo(px, py); started = true; }
+        else { ctx.lineTo(px, py); }
+      }
+      ctx.stroke();
+      ctx.restore();
+    });
+
+    if (hoverIdx >= 0 && hoverIdx < xValues.length) {
+      const hx = mapX(xValues[hoverIdx]);
+      ctx.save();
+      ctx.strokeStyle = fgColor;
+      ctx.globalAlpha = 0.55;
+      ctx.setLineDash([4, 4]);
+      ctx.beginPath();
+      ctx.moveTo(hx, b.pad.t);
+      ctx.lineTo(hx, b.pad.t + b.ph);
+      ctx.stroke();
+      ctx.restore();
+
+      activeSeries.forEach(function (s) {
+        if (hoverIdx < s.values.length && isFinite(s.values[hoverIdx])) {
+          const hy = mapY(s.values[hoverIdx]);
+          ctx.fillStyle = s.color;
+          ctx.beginPath();
+          ctx.arc(hx, hy, 4, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      });
+    }
+  }
+
+  canvas.addEventListener("mousemove", function (ev) {
+    if (!lastPlotState) return;
+    const rect = canvas.getBoundingClientRect();
+    const mx = ev.clientX - rect.left;
+    const my = ev.clientY - rect.top;
+    const b = lastPlotState.b;
+    if (mx < b.pad.l || mx > b.pad.l + b.pw || my < b.pad.t || my > b.pad.t + b.ph) {
+      hoverIdx = -1;
+      tooltip.style.display = "none";
+      drawWaveform();
+      return;
+    }
+    const targetT = lastPlotState.xMin + ((mx - b.pad.l) / b.pw) * lastPlotState.xSpan;
+    let best = 0;
+    let bestDist = Infinity;
+    for (let i = 0; i < lastPlotState.xT.length; i++) {
+      const d = Math.abs(lastPlotState.xT[i] - targetT);
+      if (d < bestDist) { bestDist = d; best = i; }
+    }
+    hoverIdx = best;
+    drawWaveform();
+
+    tooltip.textContent = "";
+    const head = document.createElement("div");
+    head.className = "mono strong";
+    head.style.marginBottom = "4px";
+    head.textContent = xName + " = " + fmtEng(xValues[best], xName);
+    tooltip.appendChild(head);
+
+    lastPlotState.activeSeries.forEach(function (s) {
+      if (best >= s.values.length) return;
+      const row = document.createElement("div");
+      row.style.display = "flex";
+      row.style.justifyContent = "space-between";
+      row.style.gap = "12px";
+      const k = document.createElement("span");
+      k.style.color = s.color;
+      k.textContent = s.label;
+      const v = document.createElement("span");
+      v.className = "mono";
+      v.textContent = fmtEng(s.values[best], "");
+      row.appendChild(k);
+      row.appendChild(v);
+      tooltip.appendChild(row);
+    });
+
+    tooltip.style.display = "block";
+    const txPos = mx + 14 + tooltip.offsetWidth > b.w ? mx - tooltip.offsetWidth - 14 : mx + 14;
+    const tyPos = Math.max(8, Math.min(b.h - tooltip.offsetHeight - 8, my - 12));
+    tooltip.style.left = txPos + "px";
+    tooltip.style.top = tyPos + "px";
+  });
+
+  canvas.addEventListener("mouseleave", function () {
+    hoverIdx = -1;
+    tooltip.style.display = "none";
+    drawWaveform();
+  });
+
+  window.addEventListener("resize", drawWaveform);
+  drawWaveform();
+})();
+"""
+
+
+def render_html_report(data: DiagnosticReportData) -> str:
+    """Render a 100% self-contained single-file offline interactive HTML diagnostic report."""
+    active_metrics = data.after_metrics if data.after_metrics else data.before_metrics
+    passed_metrics = sum(1 for m in active_metrics if m.passed)
+    total_metrics = len(active_metrics)
+
+    passed_corners = sum(1 for c in data.corners if c.passed)
+    total_corners = len(data.corners)
+
+    soa_fail = sum(1 for s in data.soa_checks if s.status == "FAIL")
+    soa_warn = sum(1 for s in data.soa_checks if s.status == "WARN")
+    soa_summary = (
+        f"{soa_fail} FAIL / {soa_warn} WARN"
+        if (soa_fail or soa_warn)
+        else (f"{len(data.soa_checks)} PASS" if data.soa_checks else "—")
+    )
+
+    fatal_topo = sum(1 for f in data.topology_findings if not f.safe_to_auto_fix)
+    convergence_text = data.convergence_summary.strip() or "一次收敛成功 (Default NGSPICE options)"
+
+    conf_badges = "".join(
+        _confidence_badge(des, conf) for des, conf in data.model_confidences.items()
+    )
+    conf_section = (
+        f'<div class="conf-list"><span class="muted">模型置信度 (Model Confidence):</span>'
+        f"{conf_badges}</div>"
+        if conf_badges
+        else ""
+    )
+
+    embedded_payload = {
+        "project_name": data.project_name,
+        "x_name": data.x_name,
+        "x_values": data.x_values,
+        "before_waveform": data.before_waveform,
+        "after_waveform": data.after_waveform,
+    }
+    safe_json = _safe_json_for_script(embedded_payload)
+
+    overall_badge = (
+        '<span class="pill pill-lg pill-pass">OVERALL PASS · 指标达标</span>'
+        if data.passed
+        else '<span class="pill pill-lg pill-fail">OVERALL FAIL · 存在未达标项</span>'
+    )
+
+    html_doc = f"""<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>清平调 · QingPingDiao 电路仿真诊断报告 — {_esc(data.project_name)}</title>
+<style>{_CSS}</style>
+</head>
+<body>
+<div class="container">
+  <header class="hero">
+    <div class="hero-top">
+      <div>
+        <div class="brand-kicker">清平调 · QingPingDiao 电路仿真诊断报告</div>
+        <h1>{_esc(data.project_name)}</h1>
+        <p class="goal-text">{_esc(data.goal_summary)}</p>
+      </div>
+      <div class="hero-actions">
+        {overall_badge}
+        <button type="button" class="btn" id="theme-toggle">☀️ 亮色主题</button>
+      </div>
+    </div>
+
+    <div class="kpi-grid">
+      <div class="kpi-card">
+        <div class="kpi-label">指标达标率 (Metrics)</div>
+        <div class="kpi-value mono">{passed_metrics} / {total_metrics}</div>
+        <div class="kpi-sub">Before vs After 评估</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">最坏情况 Corner</div>
+        <div class="kpi-value mono">{passed_corners} / {total_corners}</div>
+        <div class="kpi-sub">PVT / 蒙特卡洛覆盖</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">SOA 安全降额</div>
+        <div class="kpi-value mono">{_esc(soa_summary)}</div>
+        <div class="kpi-sub">共校核 {len(data.soa_checks)} 个器件</div>
+      </div>
+      <div class="kpi-card">
+        <div class="kpi-label">拓扑缺陷 / 安全拒绝</div>
+        <div class="kpi-value mono">{len(data.topology_findings)} 项 ({fatal_topo} 拒绝)</div>
+        <div class="kpi-sub">ECO 变更 {len(data.eco_changes)} 项</div>
+      </div>
+    </div>
+
+    <div class="meta-strip">
+      <div>
+        <span class="muted">收敛自愈状态 (Convergence Self-Healing):</span>
+        <span class="mono">{_esc(convergence_text)}</span>
+      </div>
+      {conf_section}
+    </div>
+  </header>
+
+  <section class="card" id="section-metrics">
+    <div class="section-head">
+      <h2>2. 优化前后指标对比 (Before vs After Metrics)</h2>
+    </div>
+    {_render_metrics_table(data.before_metrics, data.after_metrics)}
+  </section>
+
+  <section class="card" id="section-waveforms">
+    <div class="section-head">
+      <h2>3. 交互式波形叠加对比 (Before vs After Waveform Overlay)</h2>
+      <div>
+        <button type="button" class="btn btn-sm" id="x-scale-linear">Linear X</button>
+        <button type="button" class="btn btn-sm" id="x-scale-log">Log X</button>
+      </div>
+    </div>
+    <div class="chart-controls">
+      <div class="series-toggles" id="series-toggles"></div>
+      <span class="muted">悬停查看精确坐标 · 点击图例隐藏/显示曲线</span>
+    </div>
+    <div class="chart-stage">
+      <canvas id="waveform-canvas"></canvas>
+      <div class="chart-tooltip" id="waveform-tooltip"></div>
+    </div>
+  </section>
+
+  <section class="card" id="section-sensitivity">
+    <div class="section-head">
+      <h2>4. 参数灵敏度龙卷风图 (Parameter Sensitivity Tornado)</h2>
+    </div>
+    {_render_sensitivity_section(data.sensitivity)}
+  </section>
+
+  <section class="card" id="section-corners-soa">
+    <div class="section-head">
+      <h2>5. 最坏情况 Corner 与 SOA 降额校核 (Worst-Case Corners &amp; SOA Derating)</h2>
+    </div>
+    <h3 class="subhead">Worst-Case Corners</h3>
+    {_render_corners_table(data.corners)}
+    <h3 class="subhead">SOA Power &amp; Voltage Derating</h3>
+    {_render_soa_table(data.soa_checks)}
+  </section>
+
+  <section class="card" id="section-topology-eco">
+    <div class="section-head">
+      <h2>6. 拓扑诊断与 ECO 变更清单 (Topology Diagnosis &amp; ECO Diff)</h2>
+    </div>
+    <h3 class="subhead">Topology Findings</h3>
+    {_render_topology_findings(data.topology_findings)}
+    <h3 class="subhead">ECO Parameter Change Diff</h3>
+    {_render_eco_table(data.eco_changes)}
+  </section>
+
+  {_render_embedded_section(data.embedded)}
+
+  <footer class="footer">
+    Generated offline by 清平调 (QingPingDiao) · 100% Self-Contained Single-File HTML Report
+  </footer>
+</div>
+
+<script id="qpd-report-data" type="application/json">{safe_json}</script>
+<script>{_JS}</script>
+</body>
+</html>
+"""
+    return html_doc
+
+
+def write_html_report(data: DiagnosticReportData, output_path: Path) -> Path:
+    """Render and write the offline HTML diagnostic report to ``output_path`` as UTF-8."""
+    path = Path(output_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(render_html_report(data), encoding="utf-8")
+    return path

@@ -1,0 +1,417 @@
+"""Standard-series value snapping, SOA derating checks, and closed-loop parameter optimization."""
+from __future__ import annotations
+
+import math
+import re
+from typing import Literal
+
+import numpy as np
+from scipy.optimize import minimize
+
+from qingpingdiao.analysis.metrics import evaluate_targets
+from qingpingdiao.analysis.schemas import (
+    MetricTarget,
+    OptimizationResult,
+    SoaCheckItem,
+    SoaStatus,
+)
+from qingpingdiao.eda.eprj3_parser import format_spice_value, parse_engineering_value
+from qingpingdiao.eda.models import SchematicComponent, SchematicModel
+from qingpingdiao.spice.runner import NgspiceRunner
+from qingpingdiao.spice.schemas import (
+    ModelResolutionReport,
+    SimulationRequest,
+    SimulationResult,
+)
+
+_E12_MANTISSAS: tuple[float, ...] = (
+    1.0, 1.2, 1.5, 1.8, 2.2, 2.7, 3.3, 3.9, 4.7, 5.6, 6.8, 8.2,
+)
+
+_E24_MANTISSAS: tuple[float, ...] = (
+    1.0, 1.1, 1.2, 1.3, 1.5, 1.6, 1.8, 2.0, 2.2, 2.4, 2.7, 3.0,
+    3.3, 3.6, 3.9, 4.3, 4.7, 5.1, 5.6, 6.2, 6.8, 7.5, 8.2, 9.1,
+)
+
+_E96_MANTISSAS: tuple[float, ...] = (
+    1.00, 1.02, 1.05, 1.07, 1.10, 1.13, 1.15, 1.18,
+    1.21, 1.24, 1.27, 1.30, 1.33, 1.37, 1.40, 1.43,
+    1.47, 1.50, 1.54, 1.58, 1.62, 1.65, 1.69, 1.74,
+    1.78, 1.82, 1.87, 1.91, 1.96, 2.00, 2.05, 2.10,
+    2.15, 2.21, 2.26, 2.32, 2.37, 2.43, 2.49, 2.55,
+    2.61, 2.67, 2.74, 2.80, 2.87, 2.94, 3.01, 3.09,
+    3.16, 3.24, 3.32, 3.40, 3.48, 3.57, 3.65, 3.74,
+    3.83, 3.92, 4.02, 4.12, 4.22, 4.32, 4.42, 4.53,
+    4.64, 4.75, 4.87, 4.99, 5.11, 5.23, 5.36, 5.49,
+    5.62, 5.76, 5.90, 6.04, 6.19, 6.34, 6.49, 6.65,
+    6.81, 6.98, 7.15, 7.32, 7.50, 7.68, 7.87, 8.06,
+    8.25, 8.45, 8.66, 8.87, 9.09, 9.31, 9.53, 9.76,
+)
+
+_SERIES_MAP: dict[str, tuple[float, ...]] = {
+    "E12": _E12_MANTISSAS,
+    "E24": _E24_MANTISSAS,
+    "E96": _E96_MANTISSAS,
+}
+
+# Ordered SMD package ratings: (code, rated_power_w, rated_voltage_v)
+_SMD_RATINGS: tuple[tuple[str, float, float], ...] = (
+    ("0201", 0.05, 25.0),
+    ("0402", 0.0625, 50.0),
+    ("0603", 0.1, 75.0),
+    ("0805", 0.125, 150.0),
+    ("1206", 0.25, 200.0),
+    ("1210", 0.5, 200.0),
+    ("2010", 0.75, 200.0),
+    ("2512", 1.0, 200.0),
+)
+
+_SMD_CODE_RE = re.compile(r"(0201|0402|0603|0805|1206|1210|2010|2512)")
+
+
+def _format_standard_value(value: float, kind: Literal["R", "C", "L"]) -> str:
+    """Format a snapped standard passive value into a clean engineering string."""
+    v = float(f"{value:.4g}")
+    if kind == "R":
+        if v >= 1e6:
+            return f"{v / 1e6:g}M"
+        if v >= 1e3:
+            return f"{v / 1e3:g}k"
+        if v >= 1.0:
+            return f"{v:g}"
+        return f"{v * 1e3:g}m"
+
+    if kind == "C":
+        if v >= 1e-3:
+            return f"{v * 1e3:g}mF"
+        if v >= 1e-6:
+            return f"{v * 1e6:g}uF"
+        if v >= 1e-9:
+            return f"{v * 1e9:g}nF"
+        return f"{v * 1e12:g}pF"
+
+    # kind == "L"
+    if v >= 1.0:
+        return f"{v:g}H"
+    if v >= 1e-3:
+        return f"{v * 1e3:g}mH"
+    if v >= 1e-6:
+        return f"{v * 1e6:g}uH"
+    return f"{v * 1e9:g}nH"
+
+
+def snap_standard_value(
+    value: float,
+    kind: Literal["R", "C", "L"],
+    series: Literal["E12", "E24", "E96"] = "E24",
+) -> tuple[float, str]:
+    """Snap a positive component value to the nearest IEC 60063 E12/E24/E96 value.
+
+    Returns ``(snapped_float, formatted_engineering_string)``.
+    """
+    if value <= 0 or math.isnan(value) or math.isinf(value):
+        raise ValueError(f"Component value must be positive and finite, got {value!r}")
+
+    mantissas = _SERIES_MAP.get(series)
+    if mantissas is None:
+        raise ValueError(f"Unsupported standard series: {series!r}. Expected E12, E24, or E96.")
+
+    decade = math.floor(math.log10(value))
+    best_val = value
+    best_dist = float("inf")
+    log_target = math.log10(value)
+
+    for exp in (decade - 1, decade, decade + 1):
+        scale = 10.0 ** exp
+        for m in mantissas:
+            cand = m * scale
+            dist = abs(math.log10(cand) - log_target)
+            if dist < best_dist:
+                best_dist = dist
+                best_val = cand
+
+    snapped = float(f"{best_val:.4g}")
+    return snapped, _format_standard_value(snapped, kind)
+
+
+def _infer_category(designator: str) -> str:
+    """Infer component category from its reference designator."""
+    for ch in designator.strip():
+        if ch.isalpha():
+            prefix = ch.upper()
+            return {
+                "R": "resistor",
+                "C": "capacitor",
+                "L": "inductor",
+                "D": "diode",
+                "Q": "transistor",
+                "M": "mosfet",
+                "U": "ic",
+                "V": "source",
+                "I": "source",
+            }.get(prefix, "component")
+    return "component"
+
+
+def _infer_kind(designator: str) -> Literal["R", "C", "L"]:
+    """Infer passive kind ('R', 'C', or 'L') from a component designator."""
+    for ch in designator.strip():
+        if ch.isalpha():
+            up = ch.upper()
+            if up in ("R", "C", "L"):
+                return up  # type: ignore[return-value]
+            break
+    return "R"
+
+
+def _lookup_smd_rating(footprint: str) -> tuple[str | None, float | None, float | None]:
+    """Extract (package_code, rated_power_w, rated_voltage_v) from a footprint string."""
+    match = _SMD_CODE_RE.search(footprint or "")
+    if not match:
+        return None, None, None
+    code = match.group(1)
+    for smd_code, p_w, v_v in _SMD_RATINGS:
+        if smd_code == code:
+            return smd_code, p_w, v_v
+    return None, None, None
+
+
+def _recommend_footprint_upgrade(
+    current_fp: str,
+    measured_power_w: float | None,
+    measured_voltage_v: float | None,
+    power_derating: float,
+    voltage_derating: float,
+) -> str:
+    """Suggest the smallest SMD package that satisfies both derated power and voltage."""
+    for smd_code, p_w, v_v in _SMD_RATINGS:
+        p_ok = measured_power_w is None or measured_power_w <= p_w * power_derating
+        v_ok = measured_voltage_v is None or measured_voltage_v <= v_v * voltage_derating
+        if p_ok and v_ok:
+            return (
+                f"Upgrade footprint from {current_fp or 'unknown'} to {smd_code} "
+                f"(rated {p_w:g}W / {v_v:g}V, derated {p_w * power_derating:.3g}W / "
+                f"{v_v * voltage_derating:.3g}V)."
+            )
+    return (
+        f"Power/voltage exceeds 2512 SMD rating (1.0W / 200V) for {current_fp or 'unknown'}; "
+        "use a high-power package or split dissipation across parallel resistors."
+    )
+
+
+def check_soa_derating(
+    schematic: SchematicModel,
+    sim_result: SimulationResult,
+    power_derating: float = 0.6,
+    voltage_derating: float = 0.7,
+) -> list[SoaCheckItem]:
+    """Check Safe Operating Area (SOA) power & voltage derating across stressed components."""
+    comp_map: dict[str, SchematicComponent] = {
+        c.designator.upper(): c for c in schematic.components
+    }
+    items: list[SoaCheckItem] = []
+
+    for stress in sim_result.branch_stresses:
+        comp = comp_map.get(stress.designator.upper())
+        if comp is None:
+            continue
+
+        category = _infer_category(comp.designator)
+        fp = comp.footprint or comp.attributes.get("Footprint", "")
+        _, rated_p, rated_v = _lookup_smd_rating(fp)
+
+        derated_p = round(rated_p * power_derating, 6) if rated_p is not None else None
+        derated_v = round(rated_v * voltage_derating, 6) if rated_v is not None else None
+
+        status: SoaStatus = "PASS"
+        reasons: list[str] = []
+
+        if stress.power_w is not None and rated_p is not None and derated_p is not None:
+            if stress.power_w > rated_p:
+                status = "FAIL"
+                reasons.append(
+                    f"power {stress.power_w:.4g}W exceeds rated {rated_p:g}W"
+                )
+            elif stress.power_w > derated_p:
+                status = "WARN"
+                reasons.append(
+                    f"power {stress.power_w:.4g}W exceeds {int(power_derating * 100)}% derated limit {derated_p:.4g}W"
+                )
+
+        if stress.peak_voltage_v is not None and rated_v is not None and derated_v is not None:
+            if stress.peak_voltage_v > rated_v:
+                status = "FAIL"
+                reasons.append(
+                    f"voltage {stress.peak_voltage_v:.4g}V exceeds rated {rated_v:g}V"
+                )
+            elif stress.peak_voltage_v > derated_v:
+                if status != "FAIL":
+                    status = "WARN"
+                reasons.append(
+                    f"voltage {stress.peak_voltage_v:.4g}V exceeds {int(voltage_derating * 100)}% derated limit {derated_v:.4g}V"
+                )
+
+        recommendation = ""
+        if status in ("WARN", "FAIL"):
+            upgrade = _recommend_footprint_upgrade(
+                fp,
+                stress.power_w,
+                stress.peak_voltage_v,
+                power_derating,
+                voltage_derating,
+            )
+            recommendation = f"{'; '.join(reasons)}. {upgrade}"
+
+        items.append(
+            SoaCheckItem(
+                designator=comp.designator,
+                footprint=fp or "unknown",
+                category=category,
+                measured_power_w=stress.power_w,
+                rated_power_w=rated_p,
+                derated_power_w=derated_p,
+                measured_voltage_v=stress.peak_voltage_v,
+                derated_voltage_v=derated_v,
+                status=status,
+                recommendation=recommendation,
+            )
+        )
+
+    return items
+
+
+def optimize_parameters(
+    schematic: SchematicModel,
+    resolved: ModelResolutionReport,
+    request: SimulationRequest,
+    targets: list[MetricTarget],
+    tunable_designators: list[str],
+    runner: NgspiceRunner,
+    series: Literal["E12", "E24", "E96"] = "E24",
+) -> OptimizationResult:
+    """Optimize passive component values in log-space, snap to E12/E24/E96, and verify with ngspice."""
+    before_sim = runner.run_schematic(schematic, resolved, request)
+    before_metrics = evaluate_targets(before_sim, targets)
+
+    valid_designators: list[str] = []
+    init_vals: list[float] = []
+    kinds: list[Literal["R", "C", "L"]] = []
+    notes: list[str] = []
+
+    for des in tunable_designators:
+        comp = schematic.get_component(des)
+        if comp is None:
+            notes.append(f"Skipped unknown designator '{des}'.")
+            continue
+        nom = comp.numeric_value
+        if nom is None and comp.value:
+            nom = parse_engineering_value(comp.value)
+        if nom is None or nom <= 0:
+            notes.append(f"Skipped '{des}': non-positive or unparseable nominal value.")
+            continue
+        valid_designators.append(comp.designator)
+        init_vals.append(float(nom))
+        kinds.append(_infer_kind(comp.designator))
+
+    if not valid_designators or not targets:
+        soa_checks = check_soa_derating(schematic, before_sim) if before_sim.ok else []
+        return OptimizationResult(
+            ok=before_sim.ok and all(m.passed for m in before_metrics),
+            before_metrics=before_metrics,
+            after_metrics=before_metrics,
+            tuned_values={},
+            ideal_values={},
+            standard_series=series,
+            soa_checks=soa_checks,
+            iterations=0,
+            notes=notes or ["No tunable designators or metric targets provided."],
+        )
+
+    u0 = np.log10(np.asarray(init_vals, dtype=float))
+    bounds = [(float(u) - 3.0, float(u) + 3.0) for u in u0]
+    eval_count = 0
+    best_loss = float("inf")
+    best_vals = list(init_vals)
+
+    def _objective(u_vec: np.ndarray) -> float:
+        nonlocal eval_count, best_loss, best_vals
+        eval_count += 1
+        cand_vals = [float(10.0 ** float(u)) for u in u_vec]
+        overrides = {
+            des: format_spice_value(val)
+            for des, val in zip(valid_designators, cand_vals)
+        }
+        sim = runner.run_schematic(schematic, resolved, request, param_overrides=overrides)
+        if not sim.ok:
+            return 1e6
+
+        evals = evaluate_targets(sim, targets)
+        loss = 0.0
+        for target, ev in zip(targets, evals):
+            if math.isnan(ev.measured):
+                loss += 1e4
+                continue
+            if target.min_value is not None and ev.measured < target.min_value:
+                scale = max(abs(target.min_value), 1e-12)
+                loss += 10.0 * ((target.min_value - ev.measured) / scale) ** 2
+            if target.max_value is not None and ev.measured > target.max_value:
+                scale = max(abs(target.max_value), 1e-12)
+                loss += 10.0 * ((ev.measured - target.max_value) / scale) ** 2
+            if abs(target.target_value) > 1e-12 and (
+                target.tolerance_pct is not None
+                or (target.min_value is None and target.max_value is None)
+            ):
+                loss += ((ev.measured - target.target_value) / abs(target.target_value)) ** 2
+
+        if loss < best_loss:
+            best_loss = loss
+            best_vals = cand_vals
+        return loss
+
+    minimize(
+        _objective,
+        u0,
+        method="Powell",
+        bounds=bounds,
+        options={"xtol": 1e-3, "ftol": 1e-6, "maxfev": 60},
+    )
+
+    ideal_values: dict[str, float] = {}
+    tuned_values: dict[str, str] = {}
+    for des, ideal_v, kind in zip(valid_designators, best_vals, kinds):
+        ideal_values[des] = float(f"{ideal_v:.6g}")
+        snapped_v, formatted = snap_standard_value(ideal_v, kind, series=series)
+        tuned_values[des] = formatted
+        notes.append(
+            f"{des}: ideal={ideal_v:.4g} -> {series} snapped={formatted} ({snapped_v:.4g})"
+        )
+
+    after_sim = runner.run_schematic(
+        schematic,
+        resolved,
+        request,
+        param_overrides=tuned_values,
+    )
+    after_metrics = evaluate_targets(after_sim, targets)
+    soa_checks = check_soa_derating(schematic, after_sim) if after_sim.ok else []
+
+    if any(s.status == "FAIL" for s in soa_checks):
+        notes.append("SOA derating FAIL detected; review footprint upgrade recommendations.")
+
+    ok = (
+        after_sim.ok
+        and all(m.passed for m in after_metrics)
+        and all(s.status != "FAIL" for s in soa_checks)
+    )
+
+    return OptimizationResult(
+        ok=ok,
+        before_metrics=before_metrics,
+        after_metrics=after_metrics,
+        tuned_values=tuned_values,
+        ideal_values=ideal_values,
+        standard_series=series,
+        soa_checks=soa_checks,
+        iterations=eval_count,
+        notes=notes,
+    )

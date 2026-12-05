@@ -1,1 +1,82 @@
-"""Waveform metrics, root-cause sensitivity, E24/SOA optimizer, topology, embedded, and HTML report."""
+"""Circuit analysis, root-cause diagnosis, E-series/SOA optimization, topology, embedded, and reporting."""
+from __future__ import annotations
+
+from qingpingdiao.analysis.embedded import (
+    STANDARD_ADC_SAMPLE_CYCLES,
+    build_load_step_stimulus,
+    build_pwm_stimulus,
+    derive_firmware_recommendations,
+)
+from qingpingdiao.analysis.metrics import (
+    evaluate_targets,
+    extract_ac_cutoff_hz,
+    extract_ac_phase_margin_deg,
+    extract_tran_droop_and_overshoot,
+    extract_tran_ringing,
+    extract_tran_ripple_vpp,
+    extract_tran_settling_time,
+)
+from qingpingdiao.analysis.optimizer import (
+    check_soa_derating,
+    optimize_parameters,
+    snap_standard_value,
+)
+from qingpingdiao.analysis.report import (
+    render_html_report,
+    write_html_report,
+)
+from qingpingdiao.analysis.root_cause import (
+    hunt_worst_corners,
+    rank_sensitivity,
+)
+from qingpingdiao.analysis.schemas import (
+    CornerResult,
+    DiagnosticReportData,
+    EmbeddedRecommendation,
+    FindingSeverity,
+    MetricEvaluation,
+    MetricTarget,
+    OptimizationResult,
+    SensitivityItem,
+    SoaCheckItem,
+    SoaStatus,
+    TopologyFinding,
+)
+from qingpingdiao.analysis.topology import (
+    apply_topology_patch_to_netlist,
+    diagnose_topology,
+)
+
+__all__ = [
+    "STANDARD_ADC_SAMPLE_CYCLES",
+    "CornerResult",
+    "DiagnosticReportData",
+    "EmbeddedRecommendation",
+    "FindingSeverity",
+    "MetricEvaluation",
+    "MetricTarget",
+    "OptimizationResult",
+    "SensitivityItem",
+    "SoaCheckItem",
+    "SoaStatus",
+    "TopologyFinding",
+    "apply_topology_patch_to_netlist",
+    "build_load_step_stimulus",
+    "build_pwm_stimulus",
+    "check_soa_derating",
+    "derive_firmware_recommendations",
+    "diagnose_topology",
+    "evaluate_targets",
+    "extract_ac_cutoff_hz",
+    "extract_ac_phase_margin_deg",
+    "extract_tran_droop_and_overshoot",
+    "extract_tran_ringing",
+    "extract_tran_ripple_vpp",
+    "extract_tran_settling_time",
+    "hunt_worst_corners",
+    "optimize_parameters",
+    "rank_sensitivity",
+    "render_html_report",
+    "snap_standard_value",
+    "write_html_report",
+]

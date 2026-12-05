@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 try:
     from mcp.server.mcpserver import MCPServer
@@ -10,8 +10,28 @@ except ImportError:  # pragma: no cover - fallback for mcp 1.x
     from mcp.server.fastmcp import FastMCP as MCPServer  # type: ignore[assignment]
 
 from qingpingdiao import __version__
+from qingpingdiao.analysis import (
+    DiagnosticReportData,
+    MetricTarget,
+    check_soa_derating,
+    derive_firmware_recommendations,
+    diagnose_topology,
+    evaluate_targets,
+    optimize_parameters,
+    rank_sensitivity,
+    write_html_report,
+)
 from qingpingdiao.config import load_config
-from qingpingdiao.eda import parse_eprj3_project, parse_esch2_sheet
+from qingpingdiao.eda import (
+    EdaCliClient,
+    EdaCliError,
+    SchematicModel,
+    apply_parameter_updates,
+    detect_eda_cli,
+    parse_engineering_value,
+    parse_eprj3_project,
+    parse_esch2_sheet,
+)
 from qingpingdiao.spice import (
     NgspiceRunner,
     SimulationRequest,
@@ -21,6 +41,102 @@ from qingpingdiao.spice import (
 )
 
 mcp = MCPServer("qingpingdiao")
+
+
+def _load_schematic(path: str | Path) -> SchematicModel:
+    target = Path(path)
+    return (
+        parse_esch2_sheet(target)
+        if target.is_file() and target.suffix.lower() == ".esch2"
+        else parse_eprj3_project(target)
+    )
+
+
+def _build_simulation_request(
+    model: SchematicModel,
+    sim_type: str = "ac",
+    stimuli: list[dict[str, Any]] | None = None,
+    probe_nodes: list[str] | None = None,
+) -> SimulationRequest:
+    stim_specs: list[StimulusSpec] = []
+    if stimuli:
+        stim_specs = [StimulusSpec.model_validate(item) for item in stimuli]
+    else:
+        in_node = ""
+        for net_name, net_obj in model.nets.items():
+            if not net_obj.is_ground and net_name.upper() in ("VIN", "IN", "VCC", "VBUS"):
+                in_node = net_obj.spice_node
+                break
+        if not in_node:
+            for net_obj in model.nets.values():
+                if not net_obj.is_ground:
+                    in_node = net_obj.spice_node
+                    break
+        if in_node:
+            if sim_type in ("ac", "temp_sweep", "monte_carlo"):
+                stim_specs.append(
+                    StimulusSpec(
+                        name="V1",
+                        node_pos=in_node,
+                        node_neg="0",
+                        kind="ac",
+                        params={"mag": 1.0},
+                    )
+                )
+            elif sim_type == "tran":
+                stim_specs.append(
+                    StimulusSpec(
+                        name="V1",
+                        node_pos=in_node,
+                        node_neg="0",
+                        kind="pulse",
+                        params={
+                            "v1": 0,
+                            "v2": 3.3,
+                            "td": 0,
+                            "tr": "1n",
+                            "tf": "1n",
+                            "pw": "5m",
+                            "per": "10m",
+                        },
+                    )
+                )
+            else:
+                stim_specs.append(
+                    StimulusSpec(
+                        name="V1",
+                        node_pos=in_node,
+                        node_neg="0",
+                        kind="dc",
+                        params={"dc": 3.3},
+                    )
+                )
+
+    typed_sim: SimulationType = sim_type  # type: ignore[assignment]
+    return SimulationRequest(
+        sim_type=typed_sim,
+        stimuli=stim_specs,
+        probe_nodes=list(probe_nodes) if probe_nodes else [],
+    )
+
+
+def _estimate_source_impedance(
+    model: SchematicModel,
+    tuned_values: dict[str, str],
+    target_node: str | None = None,
+) -> float:
+    """Estimate output source impedance (Ohms) from series resistors connected to target_node."""
+    node_upper = (target_node or "").strip().upper()
+    for comp in model.components:
+        if not comp.designator.upper().startswith("R"):
+            continue
+        pin_nets = {(p.net_name or p.spice_node).upper() for p in comp.pins}
+        if not node_upper or node_upper in pin_nets:
+            val_str = tuned_values.get(comp.designator) or comp.value
+            val = parse_engineering_value(val_str) if val_str else comp.numeric_value
+            if val is not None and val > 0:
+                return float(val)
+    return 1000.0
 
 
 @mcp.tool()
@@ -39,12 +155,7 @@ def check_environment() -> dict[str, Any]:
 @mcp.tool()
 def inspect_eprj3(path: str) -> dict[str, Any]:
     """Parse an offline .eprj3 project or .esch2 schematic sheet and return structured topology."""
-    target = Path(path)
-    model = (
-        parse_esch2_sheet(target)
-        if target.is_file() and target.suffix.lower() == ".esch2"
-        else parse_eprj3_project(target)
-    )
+    model = _load_schematic(path)
     return model.model_dump(mode="json")
 
 
@@ -54,12 +165,7 @@ def resolve_spice_models(
     custom_specs: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Resolve 3-tier SPICE models for all components in a .eprj3 project or .esch2 sheet."""
-    target = Path(path)
-    model = (
-        parse_esch2_sheet(target)
-        if target.is_file() and target.suffix.lower() == ".esch2"
-        else parse_eprj3_project(target)
-    )
+    model = _load_schematic(path)
     report = resolve_models(model, custom_specs=custom_specs)
     return report.model_dump(mode="json")
 
@@ -74,56 +180,170 @@ def run_circuit_simulation(
     custom_specs: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """Parse schematic, resolve SPICE models, and run ngspice simulation with self-healing."""
-    target = Path(path)
-    model = (
-        parse_esch2_sheet(target)
-        if target.is_file() and target.suffix.lower() == ".esch2"
-        else parse_eprj3_project(target)
-    )
+    model = _load_schematic(path)
     resolved = resolve_models(model, custom_specs=custom_specs)
-
-    stim_specs: list[StimulusSpec] = []
-    if stimuli:
-        stim_specs = [StimulusSpec.model_validate(item) for item in stimuli]
-    else:
-        in_node = ""
-        for net_name, net_obj in model.nets.items():
-            if not net_obj.is_ground and net_name.upper() in ("VIN", "IN", "VCC", "VBUS"):
-                in_node = net_obj.spice_node
-                break
-        if not in_node:
-            for net_obj in model.nets.values():
-                if not net_obj.is_ground:
-                    in_node = net_obj.spice_node
-                    break
-        if in_node:
-            if sim_type in ("ac", "temp_sweep", "monte_carlo"):
-                stim_specs.append(
-                    StimulusSpec(name="V1", node_pos=in_node, node_neg="0", kind="ac", params={"mag": 1.0})
-                )
-            elif sim_type == "tran":
-                stim_specs.append(
-                    StimulusSpec(
-                        name="V1",
-                        node_pos=in_node,
-                        node_neg="0",
-                        kind="pulse",
-                        params={"v1": 0, "v2": 3.3, "td": 0, "tr": "1n", "tf": "1n", "pw": "5m", "per": "10m"},
-                    )
-                )
-            else:
-                stim_specs.append(
-                    StimulusSpec(name="V1", node_pos=in_node, node_neg="0", kind="dc", params={"dc": 3.3})
-                )
-
-    typed_sim: SimulationType = sim_type  # type: ignore[assignment]
-    req = SimulationRequest(
-        sim_type=typed_sim,
-        stimuli=stim_specs,
-        probe_nodes=list(probe_nodes) if probe_nodes else [],
-    )
+    req = _build_simulation_request(model, sim_type=sim_type, stimuli=stimuli, probe_nodes=probe_nodes)
     result = NgspiceRunner().run_schematic(model, resolved, req, param_overrides=param_overrides)
     return result.model_dump(mode="json")
+
+
+@mcp.tool()
+def diagnose_root_cause(
+    path: str,
+    targets: list[dict[str, Any]],
+    sim_type: str = "ac",
+    stimuli: list[dict[str, Any]] | None = None,
+    supply_v: float = 5.0,
+) -> dict[str, Any]:
+    """Run simulation, passive sensitivity ranking, SOA derating, and topology defect diagnosis."""
+    model = _load_schematic(path)
+    resolved = resolve_models(model)
+    parsed_targets = [MetricTarget.model_validate(t) for t in targets]
+    probe_nodes = sorted({t.node for t in parsed_targets if t.node})
+    req = _build_simulation_request(
+        model,
+        sim_type=sim_type,
+        stimuli=stimuli,
+        probe_nodes=probe_nodes or None,
+    )
+    sim_runner = NgspiceRunner()
+    sim_res = sim_runner.run_schematic(model, resolved, req)
+    metrics = evaluate_targets(sim_res, parsed_targets)
+    sensitivity = (
+        rank_sensitivity(model, resolved, req, parsed_targets[0], sim_runner)
+        if parsed_targets and sim_res.ok
+        else []
+    )
+    soa_checks = check_soa_derating(model, sim_res) if sim_res.ok else []
+    topology_findings = diagnose_topology(model, sim_result=sim_res, supply_v=supply_v)
+
+    return {
+        "ok": sim_res.ok,
+        "error": sim_res.error,
+        "metrics": [m.model_dump(mode="json") for m in metrics],
+        "sensitivity": [s.model_dump(mode="json") for s in sensitivity],
+        "soa_checks": [s.model_dump(mode="json") for s in soa_checks],
+        "topology_findings": [f.model_dump(mode="json") for f in topology_findings],
+        "model_confidences": {m.designator: m.confidence for m in resolved.models},
+        "convergence_attempts": [a.model_dump(mode="json") for a in sim_res.convergence_attempts],
+    }
+
+
+@mcp.tool()
+def optimize_circuit(
+    path: str,
+    targets: list[dict[str, Any]],
+    tunable_designators: list[str],
+    sim_type: str = "ac",
+    stimuli: list[dict[str, Any]] | None = None,
+    series: str = "E24",
+    include_embedded: bool = False,
+) -> dict[str, Any]:
+    """Optimize tunable passive values in log-space, snap to E12/E24/E96, and verify with ngspice."""
+    model = _load_schematic(path)
+    resolved = resolve_models(model)
+    parsed_targets = [MetricTarget.model_validate(t) for t in targets]
+    probe_nodes = sorted({t.node for t in parsed_targets if t.node})
+    req = _build_simulation_request(
+        model,
+        sim_type=sim_type,
+        stimuli=stimuli,
+        probe_nodes=probe_nodes or None,
+    )
+    typed_series: Literal["E12", "E24", "E96"] = series  # type: ignore[assignment]
+    opt_res = optimize_parameters(
+        schematic=model,
+        resolved=resolved,
+        request=req,
+        targets=parsed_targets,
+        tunable_designators=tunable_designators,
+        runner=NgspiceRunner(),
+        series=typed_series,
+    )
+    payload = opt_res.model_dump(mode="json")
+    if include_embedded:
+        first_target = parsed_targets[0] if parsed_targets else None
+        r_src = _estimate_source_impedance(
+            model,
+            opt_res.tuned_values,
+            target_node=first_target.node if first_target else None,
+        )
+        target_fc = (
+            first_target.target_value
+            if first_target and "cutoff" in first_target.name.lower()
+            else None
+        )
+        emb = derive_firmware_recommendations(
+            source_impedance_ohm=r_src,
+            target_cutoff_hz=target_fc,
+        )
+        payload["embedded"] = emb.model_dump(mode="json")
+    return payload
+
+
+@mcp.tool()
+def apply_eco_and_verify(
+    path: str,
+    updates: dict[str, str],
+    targets: list[dict[str, Any]] | None = None,
+    sim_type: str = "ac",
+    stimuli: list[dict[str, Any]] | None = None,
+    backup: bool = True,
+) -> dict[str, Any]:
+    """Apply ECO parameter updates to .eprj3/.esch2, re-parse from disk, and re-simulate to verify."""
+    target_path = Path(path)
+    eco_report = apply_parameter_updates(target_path, updates, backup=backup)
+    reloaded = _load_schematic(target_path)
+    resolved = resolve_models(reloaded)
+
+    parsed_targets = [MetricTarget.model_validate(t) for t in (targets or [])]
+    probe_nodes = sorted({t.node for t in parsed_targets if t.node})
+    req = _build_simulation_request(
+        reloaded,
+        sim_type=sim_type,
+        stimuli=stimuli,
+        probe_nodes=probe_nodes or None,
+    )
+    sim_res = NgspiceRunner().run_schematic(reloaded, resolved, req)
+    metrics = evaluate_targets(sim_res, parsed_targets) if parsed_targets else []
+
+    format_validation: dict[str, Any] | None = None
+    eda_install = detect_eda_cli()
+    if eda_install is not None and eda_install.executable is not None and eco_report.files_modified:
+        try:
+            client = EdaCliClient(eda_install.executable)
+            format_validation = client.format_validate(eco_report.files_modified[0])
+        except (EdaCliError, OSError) as exc:
+            format_validation = {"ok": False, "error": str(exc)}
+
+    verified = (
+        eco_report.success
+        and sim_res.ok
+        and (all(m.passed for m in metrics) if metrics else True)
+    )
+    return {
+        "verified": verified,
+        "eco_report": eco_report.model_dump(mode="json"),
+        "simulation_ok": sim_res.ok,
+        "simulation_error": sim_res.error,
+        "metrics": [m.model_dump(mode="json") for m in metrics],
+        "format_validation": format_validation,
+    }
+
+
+@mcp.tool()
+def generate_diagnostic_report(
+    report_data: dict[str, Any],
+    output_path: str,
+) -> dict[str, Any]:
+    """Render and write a single-file offline interactive HTML diagnostic report."""
+    data = DiagnosticReportData.model_validate(report_data)
+    written = write_html_report(data, Path(output_path))
+    return {
+        "ok": True,
+        "output_path": written.as_posix(),
+        "bytes": written.stat().st_size,
+    }
 
 
 def main() -> None:
