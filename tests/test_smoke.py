@@ -1,6 +1,7 @@
 """Smoke tests for QingPingDiao package, config, CLI, and MCP tools."""
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 
@@ -9,9 +10,11 @@ from typer.testing import CliRunner
 from qingpingdiao import __version__
 from qingpingdiao.cli import app
 from qingpingdiao.config import load_config
-from qingpingdiao.eda import apply_parameter_updates
+from qingpingdiao.eda import apply_parameter_updates, parse_eprj3_project
 from qingpingdiao.mcp_server import (
+    _SESSION_CACHE,
     apply_eco_and_verify,
+    apply_topology_patch_and_verify,
     check_environment,
     diagnose_root_cause,
     generate_diagnostic_report,
@@ -207,3 +210,80 @@ def test_phase5_bench_dry_run_cli(tmp_path: Path) -> None:
     assert "12/12" in res.stdout
     assert (out_dir / "SUMMARY.md").is_file()
     assert (out_dir / "summary.json").is_file()
+
+
+def test_mcp_apply_topology_patch_and_verify_safe_and_fatal_refusal(tmp_path: Path) -> None:
+    # 1. Safe decoupling cap write-back on a tmp_path copy of rc_filter_demo
+    proj_copy = tmp_path / "rc_filter_demo"
+    shutil.copytree(REPO_ROOT / "samples" / "rc_filter_demo", proj_copy)
+    eprj_path = proj_copy / "rc_filter_demo.eprj3"
+
+    _SESSION_CACHE.clear()
+    res = apply_topology_patch_and_verify(
+        str(eprj_path),
+        actions=[
+            {
+                "kind": "decoupling_cap",
+                "target_net": "VOUT",
+                "return_net": "GND",
+                "values": {"C": "10nF"},
+                "reason": "Add high-frequency shunt cap on VOUT",
+            }
+        ],
+        sim_type="ac",
+        backup=True,
+    )
+    assert res["ok"] is True
+    assert res["refused"] is False
+    assert res["verified"] is True
+    assert res["simulation_ok"] is True
+    assert res["topology_write_result"]["added_designators"] == ["C_DEC1"]
+    assert "after_waveform" in _SESSION_CACHE
+    assert any(c["designator"] == "C_DEC1" for c in _SESSION_CACHE.get("eco_changes", []))
+
+    reloaded = parse_eprj3_project(eprj_path)
+    c_dec = reloaded.get_component("C_DEC1")
+    assert c_dec is not None
+    assert {p.net_name for p in c_dec.pins} == {"VOUT", "GND"}
+
+    # 2. Fatal topology defect (POWER_GND_SHORT) MUST be refused without modifying disk
+    def _rec(head: dict, body: dict | None = None) -> str:
+        hs = json.dumps(head, separators=(",", ":"))
+        if body is None:
+            return f"{hs}|||"
+        return f"{hs}||{json.dumps(body, separators=(',', ':'))}|"
+
+    short_esch2 = tmp_path / "power_short.esch2"
+    short_esch2.write_text(
+        "\n".join(
+            [
+                _rec({"type": "DOCHEAD", "ticket": 1}, {"docType": "SYMBOL", "uuid": "sym_pwr"}),
+                _rec({"type": "META", "ticket": 1, "id": "META"}, {"title": "PWR", "docType": 18}),
+                _rec({"type": "PIN", "ticket": 2, "id": "p1"}, {"x": 0, "y": 0, "rotation": 0}),
+                _rec({"type": "DOCHEAD", "ticket": 1}, {"docType": "SCH_PAGE", "uuid": "pg1"}),
+                _rec({"type": "META", "ticket": 1, "id": "META"}, {"title": "P1"}),
+                _rec({"type": "COMPONENT", "ticket": 2, "id": "c_vcc"}, {"x": 100, "y": 100, "rotation": 0}),
+                _rec({"type": "ATTR", "ticket": 3, "id": "a1"}, {"parentId": "c_vcc", "key": "Symbol", "value": "sym_pwr"}),
+                _rec({"type": "ATTR", "ticket": 4, "id": "a2"}, {"parentId": "c_vcc", "key": "Global Net Name", "value": "3V3"}),
+                _rec({"type": "COMPONENT", "ticket": 5, "id": "c_gnd"}, {"x": 200, "y": 100, "rotation": 0}),
+                _rec({"type": "ATTR", "ticket": 6, "id": "a3"}, {"parentId": "c_gnd", "key": "Symbol", "value": "sym_pwr"}),
+                _rec({"type": "ATTR", "ticket": 7, "id": "a4"}, {"parentId": "c_gnd", "key": "Global Net Name", "value": "GND"}),
+                _rec({"type": "WIRE", "ticket": 8, "id": "w1"}, {"zIndex": 1}),
+                _rec({"type": "LINE", "ticket": 9, "id": "l1"}, {"startX": 100, "startY": 100, "endX": 200, "endY": 100, "lineGroup": "w1"}),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    original_bytes = short_esch2.read_bytes()
+
+    refused = apply_topology_patch_and_verify(
+        str(short_esch2),
+        actions=[{"kind": "decoupling_cap", "target_net": "3V3", "return_net": "GND"}],
+    )
+    assert refused["ok"] is False
+    assert refused["refused"] is True
+    assert refused["verified"] is False
+    assert any(f["code"] == "POWER_GND_SHORT" for f in refused["fatal_findings"])
+    # Disk must remain untouched on fatal refusal
+    assert short_esch2.read_bytes() == original_bytes

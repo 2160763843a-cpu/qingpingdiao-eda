@@ -1,6 +1,7 @@
 """Standard-series value snapping, SOA derating checks, and closed-loop parameter optimization."""
 from __future__ import annotations
 
+import itertools
 import math
 import re
 from typing import Literal
@@ -10,6 +11,7 @@ from scipy.optimize import minimize
 
 from qingpingdiao.analysis.metrics import evaluate_targets
 from qingpingdiao.analysis.schemas import (
+    MetricEvaluation,
     MetricTarget,
     OptimizationResult,
     SoaCheckItem,
@@ -132,6 +134,141 @@ def snap_standard_value(
 
     snapped = float(f"{best_val:.4g}")
     return snapped, _format_standard_value(snapped, kind)
+
+
+def _e_series_neighbors(
+    value: float,
+    kind: Literal["R", "C", "L"],
+    series: Literal["E12", "E24", "E96"] = "E24",
+) -> list[tuple[float, str]]:
+    """Return ``[prev, nearest, next]`` standard E-series values around ``value``."""
+    if value <= 0 or math.isnan(value) or math.isinf(value):
+        raise ValueError(f"Component value must be positive and finite, got {value!r}")
+
+    mantissas = _SERIES_MAP.get(series)
+    if mantissas is None:
+        raise ValueError(f"Unsupported standard series: {series!r}. Expected E12, E24, or E96.")
+
+    decade = math.floor(math.log10(value))
+    grid: list[float] = []
+    for exp in (decade - 1, decade, decade + 1):
+        scale = 10.0 ** exp
+        for m in mantissas:
+            grid.append(float(f"{m * scale:.4g}"))
+
+    grid = sorted(set(grid))
+    log_target = math.log10(value)
+    nearest_idx = min(range(len(grid)), key=lambda i: abs(math.log10(grid[i]) - log_target))
+
+    indices: list[int] = []
+    for idx in (nearest_idx - 1, nearest_idx, nearest_idx + 1):
+        if 0 <= idx < len(grid) and idx not in indices:
+            indices.append(idx)
+
+    return [(grid[i], _format_standard_value(grid[i], kind)) for i in indices]
+
+
+def _generate_lhs_log_samples(
+    u0: np.ndarray,
+    n_samples: int,
+    half_width_decades: float = 1.5,
+    seed: int = 42,
+) -> list[np.ndarray]:
+    """Generate deterministic Latin Hypercube samples in log10 space around ``u0``."""
+    n_dim = len(u0)
+    if n_samples <= 0 or n_dim == 0:
+        return []
+
+    rng = np.random.default_rng(seed)
+    strata = np.zeros((n_samples, n_dim), dtype=float)
+    for d in range(n_dim):
+        perm = rng.permutation(n_samples)
+        u_rand = rng.uniform(0.0, 1.0, size=n_samples)
+        # Map each stratum in [0, 1] -> [-half_width_decades, +half_width_decades]
+        unit_pts = (perm + u_rand) / float(n_samples)
+        strata[:, d] = float(u0[d]) + (2.0 * unit_pts - 1.0) * half_width_decades
+
+    return [strata[i].copy() for i in range(n_samples)]
+
+
+def _compute_multi_target_loss(
+    targets: list[MetricTarget],
+    evals: list[MetricEvaluation],
+) -> float:
+    """Compute weighted multi-objective loss including min/max/tolerance penalties."""
+    loss = 0.0
+    for target, ev in zip(targets, evals):
+        if math.isnan(ev.measured):
+            loss += 1e4
+            continue
+
+        if target.min_value is not None and ev.measured < target.min_value:
+            scale = max(abs(target.min_value), abs(target.target_value), 1.0 if target.min_value == 0 else 1e-12)
+            loss += 20.0 * ((target.min_value - ev.measured) / scale) ** 2
+
+        if target.max_value is not None and ev.measured > target.max_value:
+            scale = max(abs(target.max_value), abs(target.target_value), 1.0 if target.max_value == 0 else 1e-12)
+            loss += 20.0 * ((ev.measured - target.max_value) / scale) ** 2
+
+        if target.tolerance_pct is not None:
+            tol_frac = max(target.tolerance_pct / 100.0, 1e-6)
+            if abs(target.target_value) > 1e-12:
+                rel_err = abs(ev.measured - target.target_value) / abs(target.target_value)
+                loss += (rel_err / tol_frac) ** 2
+                if rel_err > tol_frac:
+                    loss += 10.0 * ((rel_err - tol_frac) / tol_frac) ** 2
+            else:
+                abs_err = abs(ev.measured - target.target_value)
+                loss += (abs_err / tol_frac) ** 2
+                if abs_err > tol_frac:
+                    loss += 10.0 * ((abs_err - tol_frac) / tol_frac) ** 2
+        elif target.min_value is None and target.max_value is None:
+            if abs(target.target_value) > 1e-12:
+                loss += ((ev.measured - target.target_value) / abs(target.target_value)) ** 2
+            else:
+                loss += (ev.measured - target.target_value) ** 2
+
+    return loss
+
+
+def _compute_min_margin(
+    targets: list[MetricTarget],
+    evals: list[MetricEvaluation],
+) -> float:
+    """Compute normalized worst-case safety margin across all targets (higher is better)."""
+    margins: list[float] = []
+    for target, ev in zip(targets, evals):
+        if math.isnan(ev.measured):
+            return -1e6
+
+        target_margins: list[float] = []
+        if target.tolerance_pct is not None:
+            tol_frac = max(target.tolerance_pct / 100.0, 1e-6)
+            if abs(target.target_value) > 1e-12:
+                rel_err = abs(ev.measured - target.target_value) / abs(target.target_value)
+                target_margins.append((tol_frac - rel_err) / tol_frac)
+            else:
+                abs_err = abs(ev.measured - target.target_value)
+                target_margins.append((tol_frac - abs_err) / tol_frac)
+
+        if target.min_value is not None:
+            scale = max(abs(target.min_value), abs(target.target_value), 1.0)
+            target_margins.append((ev.measured - target.min_value) / scale)
+
+        if target.max_value is not None:
+            scale = max(abs(target.max_value), abs(target.target_value), 1.0)
+            target_margins.append((target.max_value - ev.measured) / scale)
+
+        if not target_margins:
+            if abs(target.target_value) > 1e-12:
+                rel_err = abs(ev.measured - target.target_value) / abs(target.target_value)
+                target_margins.append((0.05 - rel_err) / 0.05)
+            else:
+                target_margins.append(-abs(ev.measured - target.target_value))
+
+        margins.append(min(target_margins))
+
+    return min(margins) if margins else 0.0
 
 
 def _infer_category(designator: str) -> str:
@@ -288,8 +425,15 @@ def optimize_parameters(
     tunable_designators: list[str],
     runner: NgspiceRunner,
     series: Literal["E12", "E24", "E96"] = "E24",
+    use_lhs: bool = True,
+    lhs_samples: int = 12,
+    joint_discrete_search: bool = True,
 ) -> OptimizationResult:
-    """Optimize passive component values in log-space, snap to E12/E24/E96, and verify with ngspice."""
+    """Two-stage hybrid multi-parameter coupled optimizer in log-space with discrete E-series verification.
+
+    Stage 1: Deterministic Latin Hypercube multi-start in log10-space + Powell multi-objective refinement.
+    Stage 2: Joint E12/E24/E96 discrete neighborhood verification picking the highest-margin SOA-passing combo.
+    """
     before_sim = runner.run_schematic(schematic, resolved, request)
     before_metrics = evaluate_targets(before_sim, targets)
 
@@ -331,10 +475,11 @@ def optimize_parameters(
     bounds = [(float(u) - 3.0, float(u) + 3.0) for u in u0]
     eval_count = 0
     best_loss = float("inf")
+    best_u = u0.copy()
     best_vals = list(init_vals)
 
     def _objective(u_vec: np.ndarray) -> float:
-        nonlocal eval_count, best_loss, best_vals
+        nonlocal eval_count, best_loss, best_u, best_vals
         eval_count += 1
         cand_vals = [float(10.0 ** float(u)) for u in u_vec]
         overrides = {
@@ -346,54 +491,127 @@ def optimize_parameters(
             return 1e6
 
         evals = evaluate_targets(sim, targets)
-        loss = 0.0
-        for target, ev in zip(targets, evals):
-            if math.isnan(ev.measured):
-                loss += 1e4
-                continue
-            if target.min_value is not None and ev.measured < target.min_value:
-                scale = max(abs(target.min_value), 1e-12)
-                loss += 10.0 * ((target.min_value - ev.measured) / scale) ** 2
-            if target.max_value is not None and ev.measured > target.max_value:
-                scale = max(abs(target.max_value), 1e-12)
-                loss += 10.0 * ((ev.measured - target.max_value) / scale) ** 2
-            if abs(target.target_value) > 1e-12 and (
-                target.tolerance_pct is not None
-                or (target.min_value is None and target.max_value is None)
-            ):
-                loss += ((ev.measured - target.target_value) / abs(target.target_value)) ** 2
-
+        loss = _compute_multi_target_loss(targets, evals)
         if loss < best_loss:
             best_loss = loss
+            best_u = np.asarray(u_vec, dtype=float).copy()
             best_vals = cand_vals
         return loss
 
-    minimize(
-        _objective,
-        u0,
-        method="Powell",
-        bounds=bounds,
-        options={"xtol": 1e-3, "ftol": 1e-6, "maxfev": 60},
-    )
-
-    ideal_values: dict[str, float] = {}
-    tuned_values: dict[str, str] = {}
-    for des, ideal_v, kind in zip(valid_designators, best_vals, kinds):
-        ideal_values[des] = float(f"{ideal_v:.6g}")
-        snapped_v, formatted = snap_standard_value(ideal_v, kind, series=series)
-        tuned_values[des] = formatted
+    # Stage 1: Deterministic LHS multi-start in log10-space + Powell local refinement
+    _objective(u0)
+    if use_lhs and lhs_samples > 0:
+        lhs_pts = _generate_lhs_log_samples(u0, n_samples=lhs_samples, half_width_decades=1.5, seed=42)
+        for pt in lhs_pts:
+            _objective(pt)
         notes.append(
-            f"{des}: ideal={ideal_v:.4g} -> {series} snapped={formatted} ({snapped_v:.4g})"
+            f"Stage 1 LHS evaluated {len(lhs_pts)} log-space candidates (best initial loss={best_loss:.4g})."
         )
 
-    after_sim = runner.run_schematic(
-        schematic,
-        resolved,
-        request,
-        param_overrides=tuned_values,
+    maxfev = 60 if len(valid_designators) == 1 else min(150, 50 * len(valid_designators))
+    minimize(
+        _objective,
+        best_u,
+        method="Powell",
+        bounds=bounds,
+        options={"xtol": 1e-3, "ftol": 1e-6, "maxfev": maxfev},
     )
-    after_metrics = evaluate_targets(after_sim, targets)
-    soa_checks = check_soa_derating(schematic, after_sim) if after_sim.ok else []
+
+    ideal_values: dict[str, float] = {
+        des: float(f"{ideal_v:.6g}") for des, ideal_v in zip(valid_designators, best_vals)
+    }
+
+    # Stage 2: Discrete E-series joint neighborhood verification
+    discrete_cache: dict[
+        tuple[str, ...],
+        tuple[SimulationResult, list[MetricEvaluation], list[SoaCheckItem], tuple[int, int, int, float, float]],
+    ] = {}
+
+    def _eval_discrete_combo(
+        combo: tuple[tuple[float, str], ...],
+    ) -> tuple[SimulationResult, list[MetricEvaluation], list[SoaCheckItem], tuple[int, int, int, float, float]]:
+        nonlocal eval_count
+        key = tuple(fmt for _, fmt in combo)
+        if key in discrete_cache:
+            return discrete_cache[key]
+
+        eval_count += 1
+        overrides = {des: fmt for des, (_, fmt) in zip(valid_designators, combo)}
+        sim = runner.run_schematic(schematic, resolved, request, param_overrides=overrides)
+        evals = evaluate_targets(sim, targets)
+        soa = check_soa_derating(schematic, sim) if sim.ok else []
+        loss = _compute_multi_target_loss(targets, evals) if sim.ok else 1e6
+        all_passed = sim.ok and all(m.passed for m in evals)
+        soa_ok = sim.ok and all(s.status != "FAIL" for s in soa)
+        soa_clean = sim.ok and all(s.status == "PASS" for s in soa)
+        min_margin = _compute_min_margin(targets, evals) if sim.ok else -1e6
+        rank = (
+            int(all_passed and soa_ok),
+            int(soa_clean),
+            int(all_passed),
+            min_margin,
+            -loss,
+        )
+        entry = (sim, evals, soa, rank)
+        discrete_cache[key] = entry
+        return entry
+
+    if not joint_discrete_search:
+        best_combo = tuple(
+            snap_standard_value(ideal_v, kind, series=series)
+            for ideal_v, kind in zip(best_vals, kinds)
+        )
+        after_sim, after_metrics, soa_checks, _ = _eval_discrete_combo(best_combo)
+    else:
+        neighbors_per_param = [
+            _e_series_neighbors(ideal_v, kind, series=series)
+            for ideal_v, kind in zip(best_vals, kinds)
+        ]
+
+        if len(valid_designators) <= 3:
+            combos = list(itertools.product(*neighbors_per_param))
+            best_combo = combos[0]
+            after_sim, after_metrics, soa_checks, best_rank = _eval_discrete_combo(best_combo)
+            for combo in combos[1:]:
+                sim, evals, soa, rank = _eval_discrete_combo(combo)
+                if rank > best_rank:
+                    best_combo = combo
+                    after_sim, after_metrics, soa_checks, best_rank = sim, evals, soa, rank
+            notes.append(
+                f"Stage 2 discrete grid verified {len(combos)} {series} combinations."
+            )
+        else:
+            # Greedy coordinate discrete refinement around nearest E-series point for >=4 params
+            current = [
+                snap_standard_value(ideal_v, kind, series=series)
+                for ideal_v, kind in zip(best_vals, kinds)
+            ]
+            best_combo = tuple(current)
+            after_sim, after_metrics, soa_checks, best_rank = _eval_discrete_combo(best_combo)
+            for _ in range(2):
+                improved = False
+                for idx in range(len(valid_designators)):
+                    for cand in neighbors_per_param[idx]:
+                        trial = list(best_combo)
+                        trial[idx] = cand
+                        trial_tuple = tuple(trial)
+                        sim, evals, soa, rank = _eval_discrete_combo(trial_tuple)
+                        if rank > best_rank:
+                            best_combo = trial_tuple
+                            after_sim, after_metrics, soa_checks, best_rank = sim, evals, soa, rank
+                            improved = True
+                if not improved:
+                    break
+            notes.append(
+                f"Stage 2 greedy coordinate refinement verified {len(discrete_cache)} {series} combinations."
+            )
+
+    tuned_values: dict[str, str] = {}
+    for des, ideal_v, (snapped_v, formatted) in zip(valid_designators, best_vals, best_combo):
+        tuned_values[des] = formatted
+        notes.append(
+            f"{des}: ideal={ideal_v:.4g} -> {series} selected={formatted} ({snapped_v:.4g})"
+        )
 
     if any(s.status == "FAIL" for s in soa_checks):
         notes.append("SOA derating FAIL detected; review footprint upgrade recommendations.")

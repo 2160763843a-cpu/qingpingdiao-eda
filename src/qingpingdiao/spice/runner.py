@@ -15,6 +15,7 @@ from qingpingdiao.spice.convergence import (
     detect_convergence_failure,
     inject_convergence_options,
 )
+from qingpingdiao.spice.parasitics import ParasiticConfig, emit_passive_with_parasitics
 from qingpingdiao.spice.provisioner import find_ngspice
 from qingpingdiao.spice.schemas import (
     BranchStress,
@@ -571,7 +572,21 @@ class NgspiceRunner:
                     val_str = format_spice_value(comp.numeric_value)
                 else:
                     val_str = _normalize_override_value(comp.value) or "1k"
-                lines.append(f"{inst_name} {' '.join(nodes)} {val_str}")
+                if len(nodes) == 2 and prefix in _PASSIVE_PREFIXES:
+                    p_cfg = ParasiticConfig(enabled=request.include_parasitics)
+                    fp = comp.footprint or comp.attributes.get("Footprint", "")
+                    lines.extend(
+                        emit_passive_with_parasitics(
+                            inst_name,
+                            nodes[0],
+                            nodes[1],
+                            val_str,
+                            footprint=fp,
+                            cfg=p_cfg,
+                        )
+                    )
+                else:
+                    lines.append(f"{inst_name} {' '.join(nodes)} {val_str}")
             elif rm is not None and rm.model_name:
                 if ".subckt" in rm.subckt_or_model_card.lower() and not inst_name.upper().startswith("X"):
                     inst_name = f"X_{des_clean}"

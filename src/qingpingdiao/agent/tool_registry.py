@@ -42,6 +42,9 @@ _PRIORITY_KEYS = frozenset(
         "ideal_values",
         "standard_series",
         "eco_report",
+        "topology_write_result",
+        "refused",
+        "fatal_findings",
         "topology_findings",
         "sensitivity",
         "soa_checks",
@@ -353,6 +356,85 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         func=mcp_server.apply_eco_and_verify,
     ),
     ToolSpec(
+        name="apply_topology_patch_and_verify",
+        description=(
+            "Insert real schematic-level topology patches (decoupling_cap, rc_snubber, "
+            "bias_divider, series_damping) into an .eprj3/.esch2 file, re-parse from disk, "
+            "and re-simulate to verify. Refuses write-back if any fatal topology defect exists."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to .eprj3 project or .esch2 sheet.",
+                },
+                "actions": {
+                    "type": "array",
+                    "description": "List of topology patch actions to insert into the schematic.",
+                    "items": {
+                        "type": "object",
+                        "properties": {
+                            "kind": {
+                                "type": "string",
+                                "enum": [
+                                    "decoupling_cap",
+                                    "rc_snubber",
+                                    "bias_divider",
+                                    "series_damping",
+                                ],
+                                "description": "Topology patch kind.",
+                            },
+                            "target_net": {
+                                "type": "string",
+                                "description": "Target net name to attach the patch to (e.g. 'VCC', 'VOUT').",
+                            },
+                            "return_net": {
+                                "type": "string",
+                                "description": "Return reference net name (default 'GND').",
+                            },
+                            "values": {
+                                "type": "object",
+                                "description": "Optional component values dict (e.g. {'C': '100nF'} or {'R': '22', 'C': '1nF'}).",
+                                "additionalProperties": {"type": "string"},
+                            },
+                            "designator_prefix": {
+                                "type": "string",
+                                "description": "Optional designator prefix override.",
+                            },
+                            "reason": {
+                                "type": "string",
+                                "description": "Engineering justification for the topology patch.",
+                            },
+                        },
+                        "required": ["kind", "target_net"],
+                    },
+                },
+                "targets": {
+                    "type": "array",
+                    "items": _METRIC_TARGET_SCHEMA,
+                    "description": "Optional metric targets to verify after topology write-back.",
+                },
+                "sim_type": {
+                    "type": "string",
+                    "enum": ["op", "tran", "ac", "dc", "temp_sweep", "monte_carlo"],
+                    "description": "Simulation type for verification (default 'ac').",
+                },
+                "stimuli": {
+                    "type": "array",
+                    "items": _STIMULUS_SCHEMA,
+                    "description": "Optional explicit stimuli.",
+                },
+                "backup": {
+                    "type": "boolean",
+                    "description": "Whether to save a .bak backup before editing (default true).",
+                },
+            },
+            "required": ["path", "actions"],
+        },
+        func=mcp_server.apply_topology_patch_and_verify,
+    ),
+    ToolSpec(
         name="generate_diagnostic_report",
         description=(
             "Render and write a single-file offline interactive HTML diagnostic report "
@@ -392,7 +474,7 @@ TOOL_DISPATCH: dict[str, ToolSpec] = {spec.name: spec for spec in TOOL_SPECS}
 
 
 def get_openai_tools() -> list[dict[str, Any]]:
-    """Return all 8 QingPingDiao tools formatted for OpenAI-compatible chat completions."""
+    """Return all 9 QingPingDiao tools formatted for OpenAI-compatible chat completions."""
     return [
         {
             "type": "function",
@@ -407,7 +489,7 @@ def get_openai_tools() -> list[dict[str, Any]]:
 
 
 def get_anthropic_tools() -> list[dict[str, Any]]:
-    """Return all 8 QingPingDiao tools formatted for Anthropic Messages API."""
+    """Return all 9 QingPingDiao tools formatted for Anthropic Messages API."""
     return [
         {
             "name": spec.name,

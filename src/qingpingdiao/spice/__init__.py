@@ -14,6 +14,12 @@ from qingpingdiao.spice.convergence import (
     inject_convergence_options,
 )
 from qingpingdiao.spice.models import resolve_models
+from qingpingdiao.spice.parasitics import (
+    ParasiticConfig,
+    emit_passive_with_parasitics,
+    estimate_cap_esr,
+    estimate_ind_dcr,
+)
 from qingpingdiao.spice.provisioner import (
     NgspiceInfo,
     find_ltspice,
@@ -47,6 +53,7 @@ __all__ = [
     "ModelResolutionReport",
     "NgspiceInfo",
     "NgspiceRunner",
+    "ParasiticConfig",
     "ResolvedModel",
     "SimulationRequest",
     "SimulationResult",
@@ -54,6 +61,9 @@ __all__ = [
     "StimulusKind",
     "StimulusSpec",
     "detect_convergence_failure",
+    "emit_passive_with_parasitics",
+    "estimate_cap_esr",
+    "estimate_ind_dcr",
     "find_ltspice",
     "find_ngspice",
     "get_builtin_model",

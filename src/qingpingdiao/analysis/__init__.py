@@ -10,6 +10,7 @@ from qingpingdiao.analysis.embedded import (
 from qingpingdiao.analysis.metrics import (
     evaluate_targets,
     extract_ac_cutoff_hz,
+    extract_ac_peaking_db,
     extract_ac_phase_margin_deg,
     extract_tran_droop_and_overshoot,
     extract_tran_ringing,
@@ -68,6 +69,7 @@ __all__ = [
     "diagnose_topology",
     "evaluate_targets",
     "extract_ac_cutoff_hz",
+    "extract_ac_peaking_db",
     "extract_ac_phase_margin_deg",
     "extract_tran_droop_and_overshoot",
     "extract_tran_ringing",

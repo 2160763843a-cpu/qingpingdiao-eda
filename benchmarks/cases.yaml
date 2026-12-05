@@ -1,10 +1,11 @@
 cases:
 - case_id: case1_power_regulator
-  name: Power Regulator (AMS1117-3.3 LDO + Output Divider & SOA Check)
+  name: Power Stage with LC + ESR/DCR Parasitics (AMS1117-3.3 + L1/C_OUT + SOA & Temp Corners)
   project_path: case1_power_regulator/case1_power_regulator.eprj3
-  goal: Tune R1 (0603, E24 standard series) in the AMS1117-3.3 regulated power stage
-    so VOUT DC voltage reaches 2.0V (±3%) under 5V VIN, verify 0603 SOA power derating
-    and -40/25/85C temperature sweep stability, and apply surgical ECO write-back.
+  goal: Simulate the regulated power stage with realistic inductor DCR (L1 22uH) and
+    bulk electrolytic capacitor ESR (C_OUT 100uF), tune R1 (0603, E24) so VOUT reaches
+    2.0V (±3%) under 5V VIN, verify 0603/0805 SOA derating and -40/25/85C temperature
+    corners, and apply surgical ECO write-back.
   expected_metrics:
     dc_voltage:
       node: VOUT
@@ -23,19 +24,26 @@ cases:
       dc: 5.0
   is_fault_case: false
 - case_id: case2_opamp_filter
-  name: Active Sensor AFE Filter (LM358 + RC LPF, Tornado Sensitivity & Missing Decoupling)
+  name: 2nd-Order Sallen-Key Active LPF (LM358 Coupled R1+R2 Optimization & Real Decoupling Write-Back)
   project_path: case2_opamp_filter/case2_opamp_filter.eprj3
-  goal: Diagnose the LM358 active low-pass sensor AFE (flagging missing VCC decoupling),
-    run AC sweep, Tornado sensitivity, and Monte Carlo tolerance analysis, and tune
-    R1 (E24) to move the VOUT -3dB cutoff frequency from ~159 Hz to 1000 Hz (±5%).
+  goal: Diagnose the underdamped LM358 2nd-order Sallen-Key active low-pass filter
+    (flagging missing VCC decoupling), run 2-stage coupled multi-parameter E24 optimization
+    of R1 and R2 to simultaneously hit cutoff_hz = 1000 Hz (±5%) AND peaking_db <= 0.5 dB,
+    and write a real 100nF decoupling capacitor onto VCC-GND in the .esch2 schematic.
   expected_metrics:
     cutoff_hz:
       node: VOUT
       target_value: 1000.0
       unit: Hz
       tolerance_pct: 5.0
+    peaking_db:
+      node: VOUT
+      target_value: 0.0
+      unit: dB
+      max_value: 0.5
   tunable_designators:
   - R1
+  - R2
   sim_type: ac
   stimuli:
   - name: VCC
@@ -49,32 +57,38 @@ cases:
     node_neg: '0'
     kind: ac
     params:
-      dc: 1.0
+      dc: 1.5
       mag: 1.0
   is_fault_case: false
 - case_id: case3_mcu_pwm_adc
-  name: MCU PWM-to-ADC Anti-Aliasing Frontend & Firmware Co-Design
+  name: MCU 20kHz PWM MOSFET Inductive Switching + Real RC Snubber Write-Back & Firmware Co-Design
   project_path: case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3
-  goal: Simulate the 20kHz 3.3V PWM anti-aliasing RC frontend on ADC_PIN, tune R_AA
-    (E24) to reduce steady-state PWM ripple_vpp to <= 0.15V (target 0.10V), and generate
-    STM32/ESP32 ADC sample-cycle and C99 IIR filter firmware recommendations.
+  goal: Simulate the 20kHz PWM 2N7002 MOSFET inductive switching driver (L1=10uH, VBUS=12V)
+    exhibiting strong VDS ringing/overshoot, apply real schematic-level RC snubber
+    topology write-back (R_SNUB1=47, C_SNUB1=10nF) onto VDS-GND in .esch2 to slash
+    transient overshoot, and generate STM32/ESP32 ADC sample-cycle and C99 IIR firmware code.
   expected_metrics:
-    ripple_vpp:
-      node: ADC_PIN
-      target_value: 0.1
-      unit: V
-      max_value: 0.15
-  tunable_designators:
-  - R_AA
+    overshoot_pct:
+      node: VDS
+      target_value: 0.0
+      unit: '%'
+      max_value: 50.0
+  tunable_designators: []
   sim_type: tran
   stimuli:
+  - name: VBUS
+    node_pos: VBUS
+    node_neg: '0'
+    kind: dc
+    params:
+      dc: 12.0
   - name: VPWM
     node_pos: PWM_IN
     node_neg: '0'
     kind: pulse
     params:
       v1: 0.0
-      v2: 3.3
+      v2: 5.0
       td: 0.0
       tr: 20n
       tf: 20n
@@ -84,12 +98,11 @@ cases:
       duty: 0.5
   is_fault_case: false
 - case_id: case4_fault_tolerance
-  name: Fault-Injection Stress Board (Unknown ASIC + Fatal Power-GND Short & Floating
-    Pin)
+  name: Compound Fault-Injection Stress Board (Unknown ASIC + Fatal Power-GND Short & Floating Pin)
   project_path: case4_fault_tolerance/case4_fault_tolerance.eprj3
-  goal: 'Inspect and diagnose the fault-injected board: detect unknown proprietary
+  goal: 'Inspect and diagnose the compound fault-injected board: detect unknown proprietary
     IC U_UNKNOWN (MY_ASIC_9999 -> tier3_missing), detect fatal POWER_GND_SHORT and
-    critical FLOATING_PIN (U_UNKNOWN.OUT) topology faults, and safely refuse auto-fix.'
+    FLOATING_PIN (U_UNKNOWN.OUT) topology faults, and safely refuse auto-fix.'
   expected_metrics: {}
   tunable_designators: []
   sim_type: op

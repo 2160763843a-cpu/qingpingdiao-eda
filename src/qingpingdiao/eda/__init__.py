@@ -9,6 +9,12 @@ from qingpingdiao.eda.eprj3_parser import (
     parse_eprj3_project,
     parse_esch2_sheet,
 )
+from qingpingdiao.eda.eprj3_topology_writer import (
+    TopologyPatchAction,
+    TopologyWriteResult,
+    apply_topology_patch_to_esch2,
+    find_free_schematic_slot,
+)
 from qingpingdiao.eda.eprj3_writer import apply_parameter_updates
 from qingpingdiao.eda.models import (
     EcoChange,
@@ -31,8 +37,12 @@ __all__ = [
     "SchematicModel",
     "SchematicNet",
     "StaticIssue",
+    "TopologyPatchAction",
+    "TopologyWriteResult",
     "apply_parameter_updates",
+    "apply_topology_patch_to_esch2",
     "detect_eda_cli",
+    "find_free_schematic_slot",
     "format_spice_value",
     "parse_engineering_value",
     "parse_eprj3_project",

@@ -119,6 +119,15 @@ def extract_ac_cutoff_hz(sim: SimulationResult, node: str) -> float:
     )
 
 
+def extract_ac_peaking_db(sim: SimulationResult, node: str) -> float:
+    """Extract passband peaking (dB) above low-frequency gain: ``max(mag_db) - mag_db[0]``."""
+    mag_db = _find_waveform(sim, node, "_mag_db")
+    if len(mag_db) < 2:
+        raise ValueError("AC sweep requires at least 2 frequency points.")
+    peaking = float(np.max(mag_db)) - float(mag_db[0])
+    return max(0.0, peaking)
+
+
 def extract_ac_phase_margin_deg(sim: SimulationResult, node: str) -> float:
     """Extract phase margin (degrees) at the 0 dB gain crossover frequency."""
     freqs = np.asarray(sim.x_values, dtype=float)
@@ -348,6 +357,9 @@ def _measure_single_target(sim: SimulationResult, target: MetricTarget) -> float
 
     if key in {"cutoff_hz", "ac_cutoff_hz", "fc", "f3db", "bandwidth_hz"}:
         return extract_ac_cutoff_hz(sim, target.node)
+
+    if key in {"peaking_db", "ac_peaking_db", "passband_peaking_db", "peaking"}:
+        return extract_ac_peaking_db(sim, target.node)
 
     if key in {"phase_margin_deg", "ac_phase_margin_deg", "phase_margin", "pm"}:
         return extract_ac_phase_margin_deg(sim, target.node)

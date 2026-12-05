@@ -27,7 +27,9 @@ from qingpingdiao.eda import (
     EdaCliClient,
     EdaCliError,
     SchematicModel,
+    TopologyPatchAction,
     apply_parameter_updates,
+    apply_topology_patch_to_esch2,
     detect_eda_cli,
     parse_engineering_value,
     parse_eprj3_project,
@@ -412,6 +414,109 @@ def apply_eco_and_verify(
         "simulation_ok": sim_res.ok,
         "simulation_error": sim_res.error,
         "metrics": [m.model_dump(mode="json") for m in metrics],
+        "format_validation": format_validation,
+    }
+
+
+@mcp.tool()
+def apply_topology_patch_and_verify(
+    path: str,
+    actions: list[dict[str, Any]],
+    targets: list[dict[str, Any]] | None = None,
+    sim_type: str = "ac",
+    stimuli: list[dict[str, Any]] | None = None,
+    backup: bool = True,
+) -> dict[str, Any]:
+    """Apply real schematic-level topology patches to .eprj3/.esch2, re-parse, and re-simulate.
+
+    Refuses to write if `diagnose_topology` detects any fatal (`safe_to_auto_fix=False`) defect.
+    """
+    target_path = Path(path)
+    initial_model = _load_schematic(target_path)
+    pre_findings = diagnose_topology(initial_model)
+    fatal_findings = [f for f in pre_findings if f.severity == "fatal" and not f.safe_to_auto_fix]
+    if fatal_findings:
+        _SESSION_CACHE["topology_findings"] = [f.model_dump(mode="json") for f in pre_findings]
+        return {
+            "ok": False,
+            "refused": True,
+            "verified": False,
+            "error": (
+                f"Refused topology write-back: {len(fatal_findings)} fatal defect(s) detected "
+                f"({', '.join(f.code for f in fatal_findings)})."
+            ),
+            "fatal_findings": [f.model_dump(mode="json") for f in fatal_findings],
+            "topology_findings": [f.model_dump(mode="json") for f in pre_findings],
+        }
+
+    parsed_actions = [TopologyPatchAction.model_validate(item) for item in actions]
+    write_result = apply_topology_patch_to_esch2(target_path, parsed_actions, backup=backup)
+
+    reloaded = _load_schematic(target_path)
+    resolved = resolve_models(reloaded)
+    parsed_targets = [MetricTarget.model_validate(t) for t in (targets or [])]
+    probe_nodes = sorted({t.node for t in parsed_targets if t.node})
+    req = _build_simulation_request(
+        reloaded,
+        sim_type=sim_type,
+        stimuli=stimuli,
+        probe_nodes=probe_nodes or None,
+    )
+    sim_runner = NgspiceRunner()
+    sim_res = sim_runner.run_schematic(reloaded, resolved, req)
+    metrics = evaluate_targets(sim_res, parsed_targets) if parsed_targets else []
+    post_findings = diagnose_topology(reloaded, sim_result=sim_res)
+
+    format_validation: dict[str, Any] | None = None
+    eda_install = detect_eda_cli()
+    if eda_install is not None and eda_install.executable is not None and write_result.file_modified:
+        try:
+            client = EdaCliClient(eda_install.executable)
+            format_validation = client.format_validate(write_result.file_modified)
+        except (EdaCliError, OSError) as exc:
+            format_validation = {"ok": False, "error": str(exc)}
+
+    verified = (
+        write_result.ok
+        and sim_res.ok
+        and (all(m.passed for m in metrics) if metrics else True)
+    )
+
+    _SESSION_CACHE["after_waveform"] = dict(sim_res.waveforms)
+    if metrics:
+        _SESSION_CACHE["after_metrics"] = [m.model_dump(mode="json") for m in metrics]
+    if sim_res.x_values and not _SESSION_CACHE.get("x_values"):
+        _SESSION_CACHE["x_values"] = list(sim_res.x_values)
+        _SESSION_CACHE["x_name"] = sim_res.x_name or ("freq" if sim_type == "ac" else "time")
+    _SESSION_CACHE["topology_findings"] = [f.model_dump(mode="json") for f in post_findings]
+
+    existing_eco = list(_SESSION_CACHE.get("eco_changes") or [])
+    for des in write_result.added_designators:
+        comp = reloaded.get_component(des)
+        existing_eco.append(
+            {
+                "designator": des,
+                "attribute_key": "Topology",
+                "old_value": "(absent)",
+                "new_value": comp.value if comp is not None else "added",
+                "file_path": write_result.file_modified,
+                "line_index": 0,
+            }
+        )
+    if existing_eco:
+        _SESSION_CACHE["eco_changes"] = existing_eco
+    if sim_res.convergence_attempts:
+        _SESSION_CACHE["convergence_summary"] = _format_convergence_summary(sim_res.convergence_attempts)
+
+    return {
+        "ok": write_result.ok and sim_res.ok,
+        "refused": False,
+        "verified": verified,
+        "topology_write_result": write_result.model_dump(mode="json"),
+        "simulation_ok": sim_res.ok,
+        "simulation_error": sim_res.error,
+        "metrics": [m.model_dump(mode="json") for m in metrics],
+        "topology_findings": [f.model_dump(mode="json") for f in post_findings],
         "format_validation": format_validation,
     }
 

@@ -43,12 +43,13 @@ flowchart TB
 1. **双通道深度接入嘉立创 EDA**：
    - **离线通道**：纯 Python 精确解析与外科手术式回写 `.eprj3` / `.esch2` 工程，保留原理图坐标、属性与网络，无需 GUI 即可在 CI/跨平台环境 100% 复现。
    - **在线 CLI 通道**：自动探测并驱动 `lceda-pro` Headless CLI（`getSimulationNetlistFile('Ngspice')`、`SCH_Drc.check`、`format validate`），实现原理图双向热同步与 DRC 闭环复验。
-2. **开箱即用的内置 `ngspice` 仿真插件与收敛自愈**：
+2. **开箱即用的内置 `ngspice` 仿真内核、真实寄生建模与收敛自愈（v0.2）**：
    - 支持 `qpd setup-ngspice` 一键配置官方稳定版 `ngspice-47`，支持 `.op` / `.tran` / `.ac` / 极限温度扫描（`-40°C / 25°C / 85°C`）/ 蒙特卡洛容差分析 / 嵌入式混合信号激励。
+   - **真实无源寄生参数建模（`parasitics.py`）**：按封装与容值自动注入电容 ESR（MLCC `~0.02Ω`、大容量电解电容 `~0.15Ω`）与功率电感 DCR（`~0.05Ω`），真实还原电源纹波与阻尼特性，支持 `include_parasitics` 一键开关对比。
    - 内置**三级 SPICE 模型补全**（Tier-1 标准库 → Tier-2 参数化行为级宏模型并标注置信度 → Tier-3 缺失安全告警）与多级不收敛自动自愈引擎（GMIN stepping / source stepping / UIC / gear 积分回退）。
-3. **真实工程约束与四大拓展能力**：
-   - **E12/E24/E96 标准件对齐 + SOA 降额校验**：自动吸附真实可采购阻容标称值，校验 0402/0603/0805 等封装功耗与安全工作区。
-   - **拓扑级缺陷诊断与局部修补**：自动识别运放削波、缺去耦电容、过度振铃；对电源-地短路与关键引脚悬空等 `fatal` 故障严格执行**安全拒改（`safe_to_auto_fix=False`）**。
+3. **两阶段耦合多参数优化与真实原理图拓扑回写（v0.2）**：
+   - **两阶段混合多参数耦合优化器（LHS + Powell + E12/E24/E96 离散联合寻优）**：Stage 1 在对数空间执行确定性拉丁超立方多起点搜索与 Powell 多目标优化；Stage 2 在 E12/E24/E96 邻域联合网格/坐标精修并校验 0402/0603/0805 SOA 降额，选出安全裕度最高的真实可采购器件组合。
+   - **真实原理图级拓扑回写（`eprj3_topology_writer.py`）**：支持向 `.esch2` 自动寻位（无重叠 10-grid 槽位）插入真实器件、符号库、导线与网络标签（`decoupling_cap` 去耦电容、`rc_snubber` 吸收网络、`bias_divider` 偏置分压、`series_damping` 串联阻尼），并支持 `lceda-pro` 在线 CLI 写回；对电源-地短路与悬空引脚等 `fatal` 故障严格执行**安全拒改（`safe_to_auto_fix=False`）**。
    - **嵌入式/混合信号激励协同**：支持 MCU PWM / 阶跃负载瞬态激励，根据调优后的前端阻抗自动反推 STM32/ESP32 ADC 采样周期、IIR/滑动平均系数并生成可直接粘贴的 C99 头文件。
    - **单文件离线交互式 HTML 诊断报告**：内嵌调优前后波形叠加、Tornado 灵敏度排序、SOA 降额表、ECO 变更记录与固件代码片段，零外部 CDN 依赖。
 4. **“一核双端”多模型高兼容架构**：
@@ -105,16 +106,16 @@ uv run ruff check src tests
 
 ---
 
-## 4 个可运行测试案例说明表
+## 4 个工业级可运行测试案例说明表（v0.2）
 
-项目在 `benchmarks/` 目录下内置 4 套开箱即用的标准嘉立创 `.eprj3` 黄金标杆工程（清单见 [`benchmarks/cases.yaml`](benchmarks/cases.yaml)），覆盖电源、模拟运放、嵌入式混合信号与异常容错四大典型场景：
+项目在 `benchmarks/` 目录下内置 4 套开箱即用的工业级标准嘉立创 `.eprj3` 黄金标杆工程（清单见 [`benchmarks/cases.yaml`](benchmarks/cases.yaml)），所有器件均具备清晰 `POLY` 外框可在 JLCEDA Pro GUI 中直接打开渲染，全面覆盖电源寄生建模、二阶耦合有源滤波、MOSFET 感性开关吸收网络回写与异常容错四大典型场景：
 
-| 案例 ID | 场景与核心器件 | 验证重点 | 一键复现命令 | 调优/诊断前 (Baseline) | 调优/诊断后 (Expected) |
+| 案例 ID | 工业级场景与核心器件 | v0.2 验证重点 | 一键复现命令 | 调优/修补前 (Baseline) | 调优/修补后 (Expected) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`case1_power_regulator`** | **LDO 电源稳压与分压基准**<br>`AMS1117-3.3` + `R1(1.5k)`/`R2(1k)` + `C1/C2/C3` | OP 直流稳态、0603 SOA 降额校验、`-40/25/85°C` 温度扫描、E24 对齐与 ECO 回写 | `uv run qpd inspect benchmarks/case1_power_regulator/case1_power_regulator.eprj3`<br>`uv run pytest tests/test_benchmarks_e2e.py -k case1 -v` | `VOUT = 1.32 V` (**FAIL**, 目标 `2.0V ±3%`) | E24 调优 `R1: 1.5k → 680`；`VOUT = 1.964 V` (**PASS**, `-1.79%`)；0603 SOA PASS；三温扫描正常；ECO 回写复验 PASS |
-| **`case2_opamp_filter`** | **LM358 有源低通滤波前端**<br>`LM358` + `R1(10k)`/`C1(100nF)` + 2x 反馈网络 | AC 扫频、Tornado 灵敏度根因排序、蒙特卡洛容差、缺去耦电容拓扑诊断、HTML 报告 | `uv run qpd tune benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3 --target-fc 1000 --tunable R1 --series E24 --report case2.html` | `fc = 159.7 Hz` (**FAIL**, 目标 `1000 Hz ±5%`)；检出 `MISSING_DECOUPLING` 告警；Tornado 锁定 `R1/C1` | E24 调优 `R1: 10k → 1.6k`；`fc = 994.6 Hz` (**PASS**, `-0.54%`)；输出含波形叠加与 Tornado 图的离线 HTML 报告 |
-| **`case3_mcu_pwm_adc`** | **MCU 20kHz PWM→ADC 抗混叠前端**<br>`R_AA(100Ω)` + `C_AA(100nF)` + `R_PULL(100k)` | 20kHz/3.3V PWM 瞬态仿真、纹波压制、STM32/ESP32 ADC 采样周期与 C99 IIR 固件协同 | `uv run pytest tests/test_benchmarks_e2e.py -k case3 -v` | `ADC_PIN ripple_vpp = 2.798 V` (**FAIL**, 上限 `≤ 0.15 V`) | E24 调优 `R_AA: 100 → 3.9k`；`ripple_vpp = 0.1078 V` (**PASS**)；生成 `sample_cycles=15`、`iir_alpha=0.38587` 及 `QPD_ADC_FILTER_H` C99 代码 |
-| **`case4_fault_tolerance`** | **异常容错压力板**<br>未知私有芯片 `U_UNKNOWN (MY_ASIC_9999)` + 电源地短路 + 悬空输出 | Tier-3 缺失模型识别、`fatal` 级 `POWER_GND_SHORT` & `FLOATING_PIN` 诊断与安全拒改 | `uv run qpd inspect benchmarks/case4_fault_tolerance/case4_fault_tolerance.eprj3`<br>`uv run pytest tests/test_benchmarks_e2e.py -k case4 -v` | 含未知芯片、VCC-GND 短路与 `U_UNKNOWN.OUT` 悬空 | `resolve_models()` 标记 `tier3_missing`；`diagnose_topology()` 报 `fatal` 且 `safe_to_auto_fix=False`；`apply_topology_patch_to_netlist()` 返回 `REFUSED (fatal)`，零误改 |
+| **`case1_power_regulator`** | **含真实 LC + ESR/DCR 寄生的稳压电源级**<br>`AMS1117-3.3` + `L1(22uH, DCR)` + `C_OUT(100uF, ESR)` + `R_LOAD(100Ω)` + `R1(1.5k)`/`R2(1k)` | 真实电容 ESR / 电感 DCR 寄生注入、OP 稳态、0603/0805 SOA 降额、`-40/25/85°C` 三温扫描、E24 调优与 ECO 回写 | `uv run pytest tests/test_benchmarks_e2e.py -k case1 -v` | `VOUT = 1.319 V` (**FAIL**, 目标 `2.0V ±3%`)；网表自动注入 `R_DCR_L1` 与 `R_ESR_C_OUT` | E24 调优 `R1: 1.5k → 680`；`VOUT ≈ 1.96 V` (**PASS**, 误差 `<2%`)；SOA 与三温扫描 PASS；ECO 落盘复验 PASS |
+| **`case2_opamp_filter`** | **二阶 Sallen-Key 有源低通滤波器**<br>`LM358` + `R1(10k)`/`R2(10k)` + `C1(100nF)`/`C2(10nF)`（缺 `VCC` 去耦电容） | **两阶段耦合多参数优化（`R1`+`R2`）** 同时满足截止频率与通带峰化约束 + **真实 `.esch2` 去耦电容拓扑回写** + Tornado & 蒙特卡洛 | `uv run pytest tests/test_benchmarks_e2e.py -k case2 -v` | `fc ≈ 595 Hz` (**FAIL**, 目标 `1000Hz ±5%`)；`peaking_db ≈ 4.43 dB` (**FAIL**, 上限 `≤ 0.5 dB`)；检出 `MISSING_DECOUPLING` | LHS+Powell+E24 联合调优 `R1`+`R2` 同时命中 `fc = 1000Hz ±5%` 与 `peaking_db ≤ 0.5 dB`；真实写入 `100nF` 去耦电容至 `.esch2` 并复验 PASS |
+| **`case3_mcu_pwm_adc`** | **MCU 20kHz PWM MOSFET 感性开关与 RC 吸收网络回写**<br>`2N7002` + `L1(10uH)` + `R_LOAD(50Ω)` + `C_PAR(1nF)` + `R_SENSE(10k)`/`C_ADC` | 20kHz PWM 感性关断尖峰振铃仿真、**真实 `.esch2` `rc_snubber`（`R_SNUB1`+`C_SNUB1`）拓扑回写**、重载复验过冲骤降 + STM32/ESP32 C99 固件协同 | `uv run pytest tests/test_benchmarks_e2e.py -k case3 -v` | `VDS` 关断振铃峰值 `≈ 26.2 V`（12V 母线过冲 `> 118%`，振铃 `≈ 1.53 MHz`） | 真实向 `.esch2` 写入 `47Ω + 10nF` RC 吸收网络并重载复验：`VDS` 峰值与过冲显著压降；自动生成 ADC 采样周期与 `QPD_ADC_FILTER_H` C99 代码 |
+| **`case4_fault_tolerance`** | **复合异常容错压力板**<br>未知私有芯片 `U_UNKNOWN (MY_ASIC_9999)` + 电源地短路 + 悬空输出 | Tier-3 缺失模型识别、`fatal` 级 `POWER_GND_SHORT` & `FLOATING_PIN` 诊断与安全拒改 | `uv run pytest tests/test_benchmarks_e2e.py -k case4 -v` | 含未知芯片、VCC-GND 短路与 `U_UNKNOWN.OUT` 悬空 | `resolve_models()` 标记 `tier3_missing`；`diagnose_topology()` 报 `fatal` 且 `safe_to_auto_fix=False`；拓扑修补返回 `REFUSED (fatal)`，零误改 |
 
 ---
 
@@ -158,9 +159,9 @@ uv run qpd bench \
 }
 ```
 
-暴露的标准 MCP 工具集（8 个闭环工具）：
+暴露的标准 MCP 工具集（9 个闭环工具）：
 - `check_environment` · `inspect_eprj3` · `resolve_spice_models` · `run_circuit_simulation`
-- `diagnose_root_cause` · `optimize_circuit` · `apply_eco_and_verify` · `generate_diagnostic_report`
+- `diagnose_root_cause` · `optimize_circuit` · `apply_eco_and_verify` · `apply_topology_patch_and_verify` · `generate_diagnostic_report`
 
 ### 配合 Agent Skill 使用
 

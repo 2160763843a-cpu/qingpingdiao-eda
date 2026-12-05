@@ -65,6 +65,7 @@ class SimulationRequest(BaseModel):
     mc_tolerance: float = 0.05
     mc_seed: int = 42
     timeout_s: int = 30
+    include_parasitics: bool = True
 
 
 class ConvergenceAttempt(BaseModel):

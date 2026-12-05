@@ -321,6 +321,61 @@ class EdaCliClient:
             },
         )
 
+    def add_schematic_component_and_wires(
+        self,
+        session_id: str,
+        project_id: str,
+        schematic_name: str,
+        page_name: str,
+        components: list[dict[str, Any]],
+        wires: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Add schematic components and wires via Source API and await persistence barriers."""
+        code = (
+            "const { projectId, schematicName, pageName, components, wires } = __CLI__.args;\n"
+            "const addedComponents = [];\n"
+            "for (const comp of components || []) {\n"
+            "  const res = await eda.sch_SourcePrimitiveComponent.add(\n"
+            "    projectId,\n"
+            "    schematicName,\n"
+            "    pageName,\n"
+            "    comp,\n"
+            "  );\n"
+            "  addedComponents.push(res);\n"
+            "}\n"
+            "const addedWires = [];\n"
+            "for (const wire of wires || []) {\n"
+            "  const res = await eda.sch_SourcePrimitiveWire.add(\n"
+            "    projectId,\n"
+            "    schematicName,\n"
+            "    pageName,\n"
+            "    wire,\n"
+            "  );\n"
+            "  addedWires.push(res);\n"
+            "}\n"
+            "if (eda.sch_SourceDocument && "
+            "typeof eda.sch_SourceDocument.waitForPersistReady === 'function') {\n"
+            "  await eda.sch_SourceDocument.waitForPersistReady();\n"
+            "}\n"
+            "if (eda.sch_Document && "
+            "typeof eda.sch_Document.waitForAllDocsConsistent === 'function') {\n"
+            "  await eda.sch_Document.waitForAllDocsConsistent();\n"
+            "}\n"
+            "return { components: addedComponents, wires: addedWires };\n"
+        )
+        value = self.invoke_js(
+            session_id,
+            code,
+            args={
+                "projectId": project_id,
+                "schematicName": schematic_name,
+                "pageName": page_name,
+                "components": components,
+                "wires": wires,
+            },
+        )
+        return value if isinstance(value, dict) else {"value": value}
+
     def run_sch_drc(self, session_id: str) -> Any:
         """Run schematic Design Rule Check (DRC) in the active session."""
         code = "return await eda.sch_Drc.check();\n"
