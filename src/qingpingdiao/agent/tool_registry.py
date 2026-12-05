@@ -113,7 +113,10 @@ _STIMULUS_SCHEMA: dict[str, Any] = {
         },
         "params": {
             "type": "object",
-            "description": "Stimulus parameters (e.g. {'mag': 1.0} for ac, {'dc': 5.0} for dc).",
+            "description": (
+                "Stimulus parameters: use {'dc': 5.0} for dc; for ac with DC bias (required for "
+                "single-supply op-amps to avoid 0V rail clamping) use {'dc': 1.0, 'mag': 1.0}."
+            ),
             "additionalProperties": True,
         },
     },
@@ -437,8 +440,10 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         name="generate_diagnostic_report",
         description=(
-            "Render and write a single-file offline interactive HTML diagnostic report "
-            "summarizing metrics, sensitivity, SOA, topology findings, and ECO changes."
+            "Render and write a single-file offline interactive HTML diagnostic report. "
+            "Keep report_data minimal — pass ONLY project_name, goal_summary, and passed; "
+            "full waveforms, metrics, sensitivity, corners, SOA checks, topology findings, "
+            "and ECO changes are automatically hydrated from the session cache."
         ),
         parameters={
             "type": "object",

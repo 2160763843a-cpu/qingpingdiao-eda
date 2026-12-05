@@ -167,11 +167,14 @@ def _format_stimulus_line(spec: StimulusSpec) -> str:
                     "v",
                     params.get(
                         "voltage",
-                        params.get("v_dc", params.get("dc_voltage", params.get("amplitude", 0.0))),
+                        params.get("v_dc", params.get("dc_voltage", params.get("amplitude"))),
                     ),
                 ),
             ),
         )
+        if dc_val is None:
+            numeric_vals = [v for k, v in params.items() if k not in ("ac", "mag", "ac_mag", "phase") and isinstance(v, (int, float))]
+            dc_val = numeric_vals[0] if len(numeric_vals) == 1 else 0.0
         line = f"{inst} {pos} {neg} DC {dc_val}"
         ac_extra = params.get("ac", params.get("mag", params.get("ac_mag")))
         if ac_extra is not None:
@@ -181,7 +184,16 @@ def _format_stimulus_line(spec: StimulusSpec) -> str:
     if spec.kind == "ac":
         dc_val = params.get(
             "dc",
-            params.get("v_dc", params.get("dc_offset", params.get("offset", params.get("bias", 0.0)))),
+            params.get(
+                "v_dc",
+                params.get(
+                    "vdc",
+                    params.get(
+                        "dc_value",
+                        params.get("dc_voltage", params.get("dc_offset", params.get("offset", params.get("bias", 0.0)))),
+                    ),
+                ),
+            ),
         )
         ac_mag = params.get(
             "mag",

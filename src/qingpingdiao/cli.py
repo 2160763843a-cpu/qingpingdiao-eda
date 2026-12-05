@@ -1,6 +1,7 @@
 """Command-line interface (`qpd`) for QingPingDiao."""
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 from typing import Annotated, Literal
@@ -46,6 +47,22 @@ app = typer.Typer(
     no_args_is_help=True,
 )
 console = Console()
+
+
+def _load_dotenv_if_present() -> None:
+    """Load key=value pairs from local .env into os.environ without overwriting existing vars."""
+    env_path = Path(".env")
+    if not env_path.is_file():
+        return
+    for raw in env_path.read_text(encoding="utf-8", errors="ignore").splitlines():
+        line = raw.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, val = line.split("=", 1)
+        key = key.strip()
+        val = val.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = val
 
 
 def _probe_version(exe: str, args: list[str]) -> str | None:
@@ -544,6 +561,7 @@ def run(
     ] = None,
 ) -> None:
     """运行模型无关 AI Agent 编排器完成电路诊断、优化与 ECO 验证闭环。"""
+    _load_dotenv_if_present()
     if not project_path.exists():
         console.print(f"[red]路径不存在:[/red] {project_path.as_posix()}")
         raise typer.Exit(code=1)
@@ -657,6 +675,7 @@ def bench(
     ] = False,
 ) -> None:
     """运行多厂商模型兼容性批测，生成可复现证据归档与 SUMMARY.md 矩阵。"""
+    _load_dotenv_if_present()
     try:
         providers = load_provider_configs(models, only_enabled=not dry_run)
         if not providers and dry_run:
