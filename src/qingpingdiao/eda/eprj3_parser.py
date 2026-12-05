@@ -1,0 +1,923 @@
+"""Offline parser for EasyEDA Pro / JLCEDA Pro .eprj3 projects and .esch2 sheets."""
+from __future__ import annotations
+
+import json
+import math
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+from qingpingdiao.eda.models import (
+    PinConnection,
+    SchematicComponent,
+    SchematicModel,
+    SchematicNet,
+    StaticIssue,
+)
+
+# Ground net names (case-insensitive) normalized to SPICE node "0"
+GROUND_NET_NAMES: frozenset[str] = frozenset(
+    {
+        "GND",
+        "AGND",
+        "DGND",
+        "PGND",
+        "GNDA",
+        "GNDD",
+        "GND_POWER",
+        "GND_SIGNAL",
+        "VSS",
+        "0",
+    }
+)
+
+# Common power rail naming pattern (case-insensitive)
+_POWER_NET_RE = re.compile(
+    r"^("
+    r"VCC|VDD|VEE|VPP|VBUS|VBAT|VSYS|VREF|VIN|"
+    r"AVCC|DVCC|AVDD|DVDD|PVDD|VCC_\w+|VDD_\w+|"
+    r"[+-]?\d+(?:\.\d+)?V\d*|"
+    r"[+-]?\d+V\d+"
+    r")$",
+    re.IGNORECASE,
+)
+
+# Passive R/C/L designators that must carry a valid engineering value
+_RCL_DESIGNATOR_RE = re.compile(r"^([RCL])\d+", re.IGNORECASE)
+
+# Placeholders that indicate an unset component value
+_PLACEHOLDER_VALUES: frozenset[str] = frozenset(
+    {"", "?", "RES", "CAP", "IND", "R?", "C?", "L?", "TBD", "N/A", "NONE", "DNP"}
+)
+
+_SI_MULTIPLIERS: dict[str, float] = {
+    "f": 1e-15,
+    "p": 1e-12,
+    "n": 1e-9,
+    "u": 1e-6,
+    "µ": 1e-6,
+    "μ": 1e-6,
+    "m": 1e-3,
+    "": 1.0,
+    "r": 1.0,
+    "R": 1.0,
+    "k": 1e3,
+    "K": 1e3,
+    "M": 1e6,
+    "Meg": 1e6,
+    "MEG": 1e6,
+    "meg": 1e6,
+    "G": 1e9,
+}
+
+# Standard number + optional SI prefix (e.g. "10k", "1.6k", "100n", "2.2Meg")
+_STD_VAL_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)?)\s*(Meg|MEG|meg|[fpnuµμmrRkKMG]?)$")
+
+# European/SMD RKM notation (e.g. "4k7", "1R5", "2M2", "4u7", "2n2", "3p3")
+_RKM_VAL_RE = re.compile(r"^([0-9]+)(Meg|MEG|meg|[fpnuµμmrRkKMG])([0-9]+)$")
+
+# Scientific notation (e.g. "1e3", "4.7e-6")
+_SCI_VAL_RE = re.compile(r"^([0-9]+(?:\.[0-9]+)?)[eE]([+-]?[0-9]+)$")
+
+
+def _parse_single_value_token(token: str) -> float:
+    s = token.strip()
+    if not s:
+        raise ValueError("Empty value string")
+
+    # Strip common unit words/symbols (ohms, Farads, Henries)
+    s = re.sub(r"(?:ohms?|Ω)$", "", s, flags=re.IGNORECASE).strip()
+    # Strip trailing 'F' / 'H' / 'h', or lowercase 'f' when preceded by an SI prefix (e.g. "100nf")
+    if len(s) >= 2 and (
+        s[-1] in ("F", "H", "h") or (s[-1] == "f" and s[-2] in "pnuµμmkKMG")
+    ):
+        s = s[:-1].strip()
+
+    m_sci = _SCI_VAL_RE.fullmatch(s)
+    if m_sci:
+        val = float(s)
+        if val < 0:
+            raise ValueError(f"Negative engineering value: {token!r}")
+        return val
+
+    m_rkm = _RKM_VAL_RE.fullmatch(s)
+    if m_rkm:
+        int_part, prefix, frac_part = m_rkm.groups()
+        num = float(f"{int_part}.{frac_part}")
+        return num * _SI_MULTIPLIERS[prefix]
+
+    m_std = _STD_VAL_RE.fullmatch(s)
+    if m_std:
+        num = float(m_std.group(1))
+        prefix = m_std.group(2)
+        return num * _SI_MULTIPLIERS[prefix]
+
+    raise ValueError(f"Unsupported engineering value string: {token!r}")
+
+
+def parse_engineering_value(text: str) -> float:
+    """Parse an engineering value string (e.g. '10k', '100nF', '4k7', '1R5') into SI float."""
+    if not isinstance(text, str):
+        raise TypeError(f"Expected string, got {type(text).__name__}")
+    raw = text.strip()
+    if not raw:
+        raise ValueError("Empty engineering value string")
+
+    try:
+        return _parse_single_value_token(raw)
+    except ValueError:
+        # Handle annotations like "100nF 50V" or "10k 1%"
+        parts = raw.split()
+        if len(parts) > 1:
+            return _parse_single_value_token(parts[0])
+        raise
+
+
+def format_spice_value(text: str | float) -> str:
+    """Format an engineering value string or float into an ngspice-compatible value string."""
+    val = float(text) if isinstance(text, (int, float)) else parse_engineering_value(text)
+    if val < 0:
+        raise ValueError(f"SPICE passive value must be non-negative, got {val}")
+    if val == 0.0:
+        return "0"
+    if val >= 1e9:
+        return f"{val / 1e9:g}G"
+    if val >= 1e6:
+        return f"{val / 1e6:g}Meg"
+    if val >= 1e3:
+        return f"{val / 1e3:g}k"
+    if val >= 1.0:
+        return f"{val:g}"
+    if val >= 1e-3:
+        return f"{val * 1e3:g}m"
+    if val >= 1e-6:
+        return f"{val * 1e6:g}u"
+    if val >= 1e-9:
+        return f"{val * 1e9:g}n"
+    if val >= 1e-12:
+        return f"{val * 1e12:g}p"
+    return f"{val * 1e15:g}f"
+
+
+def is_ground_net(name: str) -> bool:
+    """Return True if the net name represents a ground reference domain."""
+    return name.strip().upper() in GROUND_NET_NAMES
+
+
+def is_power_net(name: str) -> bool:
+    """Return True if the net name looks like a power rail (and is not ground)."""
+    cleaned = name.strip()
+    if not cleaned or is_ground_net(cleaned):
+        return False
+    return bool(_POWER_NET_RE.fullmatch(cleaned))
+
+
+def sanitize_spice_node(name: str) -> str:
+    """Convert a net name into a SPICE-safe node identifier."""
+    if is_ground_net(name):
+        return "0"
+    return re.sub(r"\s+", "_", name.strip())
+
+
+def transform_pin_point(
+    pin_x: float,
+    pin_y: float,
+    comp_x: float,
+    comp_y: float,
+    rotation: float = 0.0,
+    is_mirror: bool = False,
+) -> tuple[int, int]:
+    """Transform a symbol-local pin coordinate into sheet world coordinates."""
+    x = -pin_x if is_mirror else pin_x
+    y = pin_y
+    rad = math.radians(rotation)
+    rx = x * math.cos(rad) - y * math.sin(rad)
+    ry = x * math.sin(rad) + y * math.cos(rad)
+    return round(comp_x) + round(rx), round(comp_y) + round(ry)
+
+
+@dataclass
+class Esch2Record:
+    """Single parsed line record from an .esch2 file."""
+
+    line_index: int
+    head: dict[str, Any]
+    body: Any
+    raw: str
+
+
+@dataclass
+class Esch2Document:
+    """Single embedded document delimited by a DOCHEAD record."""
+
+    head: dict[str, Any]
+    records: list[Esch2Record] = field(default_factory=list)
+
+
+@dataclass
+class _SymbolPin:
+    pin_id: str
+    number: str
+    name: str
+    pin_type: str
+    x: float
+    y: float
+
+
+@dataclass
+class _SymbolInfo:
+    uuid: str
+    title: str = ""
+    doc_type: int | None = None
+    pins: list[_SymbolPin] = field(default_factory=list)
+
+
+def parse_esch2_lines(path: Path) -> list[Esch2Record]:
+    """Parse all non-empty .esch2 records, splitting on ONLY the first '||'."""
+    records: list[Esch2Record] = []
+    text = path.read_text(encoding="utf-8")
+    for line_idx, raw in enumerate(text.splitlines()):
+        if not raw.strip():
+            continue
+        sep = raw.find("||")
+        if sep < 0:
+            continue
+        head = json.loads(raw[:sep])
+        rest = raw[sep + 2 :].removesuffix("|")
+        body = json.loads(rest) if rest else None
+        records.append(Esch2Record(line_index=line_idx, head=head, body=body, raw=raw))
+    return records
+
+
+def split_documents(records: list[Esch2Record]) -> list[Esch2Document]:
+    """Split a flat list of .esch2 records into DOCHEAD-delimited documents."""
+    docs: list[Esch2Document] = []
+    current: Esch2Document | None = None
+    for rec in records:
+        if rec.head.get("type") == "DOCHEAD":
+            current = Esch2Document(head=rec.body if isinstance(rec.body, dict) else {})
+            docs.append(current)
+        elif current is not None:
+            current.records.append(rec)
+    return docs
+
+
+def _point_on_segment(
+    pt: tuple[int, int], a: tuple[int, int], b: tuple[int, int]
+) -> bool:
+    """Return True if integer point pt lies collinearly on segment a-b."""
+    px, py = pt
+    ax, ay = a
+    bx, by = b
+    if px < min(ax, bx) or px > max(ax, bx) or py < min(ay, by) or py > max(ay, by):
+        return False
+    # Cross product == 0 for collinearity
+    return (bx - ax) * (py - ay) == (by - ay) * (px - ax)
+
+
+class _PointUnionFind:
+    """Disjoint-set structure over 2D integer schematic grid points."""
+
+    def __init__(self) -> None:
+        self._parent: dict[tuple[int, int], tuple[int, int]] = {}
+
+    def find(self, pt: tuple[int, int]) -> tuple[int, int]:
+        self._parent.setdefault(pt, pt)
+        while self._parent[pt] != pt:
+            self._parent[pt] = self._parent[self._parent[pt]]
+            pt = self._parent[pt]
+        return pt
+
+    def union(self, a: tuple[int, int], b: tuple[int, int]) -> None:
+        ra, rb = self.find(a), self.find(b)
+        if ra != rb:
+            # Deterministic root selection
+            if ra < rb:
+                self._parent[rb] = ra
+            else:
+                self._parent[ra] = rb
+
+    def all_points(self) -> list[tuple[int, int]]:
+        return list(self._parent.keys())
+
+
+def _extract_embedded_libraries(
+    docs: list[Esch2Document],
+) -> tuple[dict[str, _SymbolInfo], dict[str, str], dict[str, dict[str, Any]]]:
+    """Index embedded SYMBOL, FOOTPRINT, and DEVICE documents."""
+    symbols: dict[str, _SymbolInfo] = {}
+    footprints: dict[str, str] = {}
+    devices: dict[str, dict[str, Any]] = {}
+
+    for doc in docs:
+        doc_type_str = doc.head.get("docType")
+        uuid = str(doc.head.get("uuid") or "")
+        if not uuid:
+            continue
+
+        if doc_type_str == "SYMBOL":
+            info = _SymbolInfo(uuid=uuid)
+            raw_pins: dict[str, tuple[float, float]] = {}
+            pin_nums: dict[str, str] = {}
+            pin_names: dict[str, str] = {}
+            pin_types: dict[str, str] = {}
+
+            for rec in doc.records:
+                rtype = rec.head.get("type")
+                body = rec.body
+                if rtype == "META" and isinstance(body, dict):
+                    info.title = str(body.get("title") or "")
+                    dt = body.get("docType")
+                    if isinstance(dt, int):
+                        info.doc_type = dt
+                elif rtype == "PIN" and isinstance(body, dict):
+                    pid = str(rec.head.get("id") or "")
+                    raw_pins[pid] = (float(body.get("x", 0)), float(body.get("y", 0)))
+                elif rtype == "ATTR" and isinstance(body, dict):
+                    parent_id = str(body.get("parentId") or "")
+                    key = body.get("key")
+                    val = body.get("value")
+                    if parent_id and val is not None:
+                        if key == "Pin Number":
+                            pin_nums[parent_id] = str(val)
+                        elif key == "Pin Name":
+                            pin_names[parent_id] = str(val)
+                        elif key == "Pin Type":
+                            pin_types[parent_id] = str(val)
+
+            for idx, (pid, (px, py)) in enumerate(raw_pins.items(), start=1):
+                info.pins.append(
+                    _SymbolPin(
+                        pin_id=pid,
+                        number=pin_nums.get(pid, str(idx)),
+                        name=pin_names.get(pid, ""),
+                        pin_type=pin_types.get(pid, ""),
+                        x=px,
+                        y=py,
+                    )
+                )
+            symbols[uuid] = info
+
+        elif doc_type_str == "FOOTPRINT":
+            for rec in doc.records:
+                if rec.head.get("type") == "META" and isinstance(rec.body, dict):
+                    title = str(rec.body.get("title") or "")
+                    if title:
+                        footprints[uuid] = title
+                    break
+
+        elif doc_type_str == "DEVICE":
+            for rec in doc.records:
+                if rec.head.get("type") == "META" and isinstance(rec.body, dict):
+                    devices[uuid] = rec.body
+                    break
+
+    return symbols, footprints, devices
+
+
+def _resolve_footprint_name(
+    footprint_attr: str,
+    device_uuid: str,
+    footprints: dict[str, str],
+    devices: dict[str, dict[str, Any]],
+) -> str:
+    if footprint_attr and footprint_attr in footprints:
+        return footprints[footprint_attr]
+    dev = devices.get(device_uuid, {})
+    dev_attrs = dev.get("attributes") if isinstance(dev.get("attributes"), dict) else {}
+    fp_json = dev_attrs.get("FootprintName")
+    if isinstance(fp_json, str) and fp_json.strip().startswith("{"):
+        try:
+            parsed = json.loads(fp_json)
+            if isinstance(parsed, dict) and parsed.get("name"):
+                return str(parsed["name"])
+        except json.JSONDecodeError:
+            pass
+    return footprint_attr
+
+
+def _parse_single_sheet(
+    esch2_path: Path,
+    *,
+    sheet_name_override: str | None = None,
+    scope_unnamed_nets: bool = False,
+) -> tuple[SchematicModel, set[str]]:
+    """Parse a single .esch2 sheet and return (SchematicModel, explicit_net_names)."""
+    records = parse_esch2_lines(esch2_path)
+    docs = split_documents(records)
+    symbols, footprints, devices = _extract_embedded_libraries(docs)
+
+    sch_pages = [d for d in docs if d.head.get("docType") == "SCH_PAGE"]
+    if not sch_pages:
+        raise ValueError(f"No SCH_PAGE document found in {esch2_path}")
+    sch_page = sch_pages[-1]
+
+    sheet_name = sheet_name_override or esch2_path.stem
+    attrs_by_parent: dict[str, dict[str, tuple[int, dict[str, Any]]]] = {}
+    components_raw: list[tuple[str, dict[str, Any]]] = []
+    wires: dict[str, list[tuple[tuple[int, int], tuple[int, int]]]] = {}
+
+    for rec in sch_page.records:
+        rtype = rec.head.get("type")
+        body = rec.body
+        if rtype == "META" and isinstance(body, dict):
+            if not sheet_name_override and body.get("title"):
+                sheet_name = str(body["title"])
+        elif rtype == "ATTR" and isinstance(body, dict) and body.get("parentId"):
+            parent_id = str(body["parentId"])
+            key = body.get("key")
+            if isinstance(key, str) and key:
+                attrs_by_parent.setdefault(parent_id, {})[key] = (rec.line_index, body)
+        elif rtype == "COMPONENT" and isinstance(body, dict):
+            components_raw.append((str(rec.head.get("id") or ""), body))
+        elif rtype == "LINE" and isinstance(body, dict) and body.get("lineGroup"):
+            lg = str(body["lineGroup"])
+            p1 = (round(float(body["startX"])), round(float(body["startY"])))
+            p2 = (round(float(body["endX"])), round(float(body["endY"])))
+            wires.setdefault(lg, []).append((p1, p2))
+
+    uf = _PointUnionFind()
+    point_net_names: dict[tuple[int, int], set[str]] = {}
+    point_global_names: dict[tuple[int, int], set[str]] = {}
+    point_power_flag_names: dict[tuple[int, int], set[str]] = {}
+    connected_points: set[tuple[int, int]] = set()
+    all_segments: list[tuple[tuple[int, int], tuple[int, int]]] = []
+
+    # 1. Process wires & wire NET attributes
+    for wid, segs in wires.items():
+        wire_net: str | None = None
+        net_attr = attrs_by_parent.get(wid, {}).get("NET")
+        if net_attr is not None:
+            raw_val = net_attr[1].get("value")
+            if raw_val is not None and str(raw_val).strip():
+                wire_net = str(raw_val).strip()
+
+        for p1, p2 in segs:
+            uf.union(p1, p2)
+            connected_points.add(p1)
+            connected_points.add(p2)
+            all_segments.append((p1, p2))
+            if wire_net:
+                point_net_names.setdefault(p1, set()).add(wire_net)
+                point_net_names.setdefault(p2, set()).add(wire_net)
+
+    # 2. Classify components: power flags (docType 18) / net ports (docType 19) vs real parts
+    parsed_parts_raw: list[dict[str, Any]] = []
+    pin_coords_count: dict[tuple[int, int], int] = {}
+
+    for cid, cbody in components_raw:
+        cattrs = attrs_by_parent.get(cid, {})
+        sym_uuid = str(cattrs["Symbol"][1].get("value") or "") if "Symbol" in cattrs else ""
+        sym_info = symbols.get(sym_uuid)
+        sym_doc_type = sym_info.doc_type if sym_info else None
+
+        is_global_symbol = (
+            "Global Net Name" in cattrs
+            or sym_doc_type in (18, 19)
+        )
+        if is_global_symbol:
+            gname_val = None
+            if "Global Net Name" in cattrs:
+                gname_val = cattrs["Global Net Name"][1].get("value")
+            if not gname_val and "Name" in cattrs:
+                gname_val = cattrs["Name"][1].get("value")
+            gname = str(gname_val).strip() if gname_val is not None else ""
+
+            cx = float(cbody.get("x", 0.0))
+            cy = float(cbody.get("y", 0.0))
+            rot = float(cbody.get("rotation", 0.0))
+            mirror = bool(cbody.get("isMirror", False))
+
+            anchor_pts: list[tuple[int, int]] = []
+            if sym_info and sym_info.pins:
+                for p in sym_info.pins:
+                    anchor_pts.append(transform_pin_point(p.x, p.y, cx, cy, rot, mirror))
+            else:
+                anchor_pts.append((round(cx), round(cy)))
+
+            for pt in anchor_pts:
+                uf.find(pt)
+                connected_points.add(pt)
+                if gname:
+                    point_net_names.setdefault(pt, set()).add(gname)
+                    point_global_names.setdefault(pt, set()).add(gname)
+                    if sym_doc_type == 18 and not is_ground_net(gname):
+                        point_power_flag_names.setdefault(pt, set()).add(gname)
+            continue
+
+        # Skip drawing frames / title blocks without a Designator
+        if "Designator" not in cattrs:
+            continue
+        des_val = cattrs["Designator"][1].get("value")
+        designator = str(des_val).strip() if des_val is not None else ""
+        if not designator:
+            continue
+
+        # Extract Value (prefer non-empty Value ATTR, else Name ATTR)
+        value_attr_key = "Name"
+        value_attr_line_index: int | None = None
+        value_str = ""
+
+        val_entry = cattrs.get("Value")
+        name_entry = cattrs.get("Name")
+        val_text = (
+            str(val_entry[1].get("value")).strip()
+            if val_entry and val_entry[1].get("value") is not None
+            else ""
+        )
+        name_text = (
+            str(name_entry[1].get("value")).strip()
+            if name_entry and name_entry[1].get("value") is not None
+            else ""
+        )
+
+        if val_entry and val_text:
+            value_attr_key = "Value"
+            value_attr_line_index = val_entry[0]
+            value_str = val_text
+        elif name_entry:
+            value_attr_key = "Name"
+            value_attr_line_index = name_entry[0]
+            value_str = name_text
+        elif val_entry:
+            value_attr_key = "Value"
+            value_attr_line_index = val_entry[0]
+            value_str = val_text
+
+        device_uuid = str(cattrs["Device"][1].get("value") or "") if "Device" in cattrs else ""
+        fp_raw = str(cattrs["Footprint"][1].get("value") or "") if "Footprint" in cattrs else ""
+        footprint = _resolve_footprint_name(fp_raw, device_uuid, footprints, devices)
+
+        mfr_part = (
+            str(cattrs["Manufacturer Part"][1].get("value") or "")
+            if "Manufacturer Part" in cattrs
+            else ""
+        )
+        sup_part = (
+            str(cattrs["Supplier Part"][1].get("value") or "")
+            if "Supplier Part" in cattrs
+            else ""
+        )
+
+        attr_map: dict[str, str] = {}
+        for k, (_, abody) in cattrs.items():
+            v = abody.get("value")
+            if v is not None and str(v) != "":
+                attr_map[k] = str(v)
+
+        cx = float(cbody.get("x", 0.0))
+        cy = float(cbody.get("y", 0.0))
+        rot = float(cbody.get("rotation", 0.0))
+        mirror = bool(cbody.get("isMirror", False))
+
+        pins_world: list[tuple[_SymbolPin, tuple[int, int]]] = []
+        if sym_info:
+            for p in sym_info.pins:
+                wpt = transform_pin_point(p.x, p.y, cx, cy, rot, mirror)
+                uf.find(wpt)
+                pin_coords_count[wpt] = pin_coords_count.get(wpt, 0) + 1
+                pins_world.append((p, wpt))
+
+        numeric_val: float | None = None
+        spice_val: str | None = None
+        if value_str:
+            try:
+                numeric_val = parse_engineering_value(value_str)
+                spice_val = format_spice_value(numeric_val)
+            except ValueError:
+                pass
+
+        parsed_parts_raw.append(
+            {
+                "id": cid,
+                "designator": designator,
+                "value": value_str,
+                "value_attr_key": value_attr_key,
+                "value_attr_line_index": value_attr_line_index,
+                "numeric_value": numeric_val,
+                "spice_value": spice_val,
+                "footprint": footprint,
+                "symbol_uuid": sym_uuid,
+                "device_uuid": device_uuid,
+                "manufacturer_part": mfr_part,
+                "supplier_part": sup_part,
+                "position": (cx, cy),
+                "rotation": rot,
+                "is_mirror": mirror,
+                "attributes": attr_map,
+                "pins_world": pins_world,
+            }
+        )
+
+    # 3. Union T-junctions: any point landing on the interior of a wire segment
+    if all_segments:
+        for pt in uf.all_points():
+            for a, b in all_segments:
+                if pt != a and pt != b and _point_on_segment(pt, a, b):
+                    uf.union(pt, a)
+                    connected_points.add(pt)
+
+    # 4. Aggregate net names per connected island (root)
+    root_net_names: dict[tuple[int, int], set[str]] = {}
+    root_global_names: dict[tuple[int, int], set[str]] = {}
+    root_power_flag_names: dict[tuple[int, int], set[str]] = {}
+
+    for pt, names in point_net_names.items():
+        root_net_names.setdefault(uf.find(pt), set()).update(names)
+    for pt, names in point_global_names.items():
+        root_global_names.setdefault(uf.find(pt), set()).update(names)
+    for pt, names in point_power_flag_names.items():
+        root_power_flag_names.setdefault(uf.find(pt), set()).update(names)
+
+    issues: list[StaticIssue] = []
+    root_canonical_name: dict[tuple[int, int], str] = {}
+    explicit_net_names: set[str] = set()
+    net_is_global: dict[str, bool] = {}
+    net_is_power_flag: dict[str, bool] = {}
+
+    for root in sorted({uf.find(pt) for pt in uf.all_points()}):
+        names = root_net_names.get(root, set())
+        gnames = root_global_names.get(root, set())
+        pflags = root_power_flag_names.get(root, set())
+
+        # Detect direct power-to-GND short on the same electrical island
+        gnd_names = sorted(n for n in names if is_ground_net(n))
+        pwr_names = sorted(n for n in names if is_power_net(n) or n in pflags)
+        if gnd_names and pwr_names:
+            issues.append(
+                StaticIssue(
+                    severity="error",
+                    code="POWER_GND_SHORT",
+                    message=(
+                        f"Direct power-to-ground short detected between "
+                        f"{', '.join(pwr_names)} and {', '.join(gnd_names)}"
+                    ),
+                    net=f"{pwr_names[0]}/{gnd_names[0]}",
+                    sheet=sheet_name,
+                )
+            )
+
+        if gnd_names:
+            canonical = "GND" if "GND" in gnd_names else gnd_names[0]
+            explicit_net_names.add(canonical)
+        elif gnames:
+            canonical = min(gnames)
+            explicit_net_names.add(canonical)
+        elif names:
+            canonical = min(names)
+            explicit_net_names.add(canonical)
+        else:
+            prefix = f"N_{sheet_name}" if scope_unnamed_nets else "N"
+            canonical = f"{prefix}_{root[0]}_{root[1]}"
+
+        root_canonical_name[root] = canonical
+        if gnames:
+            net_is_global[canonical] = True
+        if pflags or is_power_net(canonical):
+            net_is_power_flag[canonical] = True
+
+    # 5. Build SchematicComponent and SchematicNet objects
+    components: list[SchematicComponent] = []
+    nets: dict[str, SchematicNet] = {}
+
+    for part in parsed_parts_raw:
+        pin_conns: list[PinConnection] = []
+        for sym_pin, wpt in part["pins_world"]:
+            root = uf.find(wpt)
+            net_name = root_canonical_name[root]
+            is_conn = (wpt in connected_points) or (pin_coords_count.get(wpt, 0) > 1)
+            spice_node = sanitize_spice_node(net_name)
+
+            pin_conns.append(
+                PinConnection(
+                    pin_number=sym_pin.number,
+                    pin_name=sym_pin.name,
+                    pin_type=sym_pin.pin_type,
+                    net_name=net_name,
+                    spice_node=spice_node,
+                    position=wpt,
+                    connected=is_conn,
+                )
+            )
+
+            if net_name not in nets:
+                gnd = is_ground_net(net_name)
+                nets[net_name] = SchematicNet(
+                    name=net_name,
+                    spice_node=spice_node,
+                    is_ground=gnd,
+                    normalized_ground_domain="GND" if gnd else None,
+                    is_power=(not gnd) and bool(net_is_power_flag.get(net_name, False)),
+                    is_global=bool(net_is_global.get(net_name, False)),
+                    members=[],
+                    sheets=[sheet_name],
+                )
+            member_ref = f"{part['designator']}.{sym_pin.number}"
+            if member_ref not in nets[net_name].members:
+                nets[net_name].members.append(member_ref)
+
+        # Sort pins deterministically by numeric pin number when possible
+        pin_conns.sort(
+            key=lambda p: (0, int(p.pin_number)) if p.pin_number.isdigit() else (1, p.pin_number)
+        )
+
+        comp = SchematicComponent(
+            id=part["id"],
+            designator=part["designator"],
+            value=part["value"],
+            value_attr_key=part["value_attr_key"],
+            value_attr_line_index=part["value_attr_line_index"],
+            numeric_value=part["numeric_value"],
+            spice_value=part["spice_value"],
+            footprint=part["footprint"],
+            symbol_uuid=part["symbol_uuid"],
+            device_uuid=part["device_uuid"],
+            manufacturer_part=part["manufacturer_part"],
+            supplier_part=part["supplier_part"],
+            sheet_name=sheet_name,
+            sheet_path=str(esch2_path),
+            position=part["position"],
+            rotation=part["rotation"],
+            is_mirror=part["is_mirror"],
+            pins=pin_conns,
+            attributes=part["attributes"],
+        )
+        components.append(comp)
+
+        # Static check: missing or unparseable value on passive R/C/L components
+        if _RCL_DESIGNATOR_RE.match(comp.designator) and (
+            comp.value.strip().upper() in _PLACEHOLDER_VALUES or comp.numeric_value is None
+        ):
+                issues.append(
+                    StaticIssue(
+                        severity="warning",
+                        code="MISSING_VALUE",
+                        message=(
+                            f"Passive component {comp.designator} has missing or "
+                            f"unparseable value {comp.value!r}"
+                        ),
+                        component=comp.designator,
+                        sheet=sheet_name,
+                    )
+                )
+
+    for net in nets.values():
+        net.members.sort()
+
+    # Static check: floating pins (unconnected, or dangling unnamed stub wire with 1 pin)
+    for comp in components:
+        for pin in comp.pins:
+            net_obj = nets.get(pin.net_name)
+            is_unnamed_dangling = (
+                pin.net_name not in explicit_net_names
+                and net_obj is not None
+                and len(net_obj.members) <= 1
+                and not net_obj.is_global
+            )
+            if not pin.connected or is_unnamed_dangling:
+                issues.append(
+                    StaticIssue(
+                        severity="warning",
+                        code="FLOATING_PIN",
+                        message=(
+                            f"Pin {comp.designator}.{pin.pin_number} at {pin.position} "
+                            f"is floating (unconnected)"
+                        ),
+                        component=comp.designator,
+                        pin=pin.pin_number,
+                        net=pin.net_name,
+                        sheet=sheet_name,
+                    )
+                )
+
+    model = SchematicModel(
+        project_name=sheet_name,
+        project_path=str(esch2_path),
+        sheets=[sheet_name],
+        components=components,
+        nets=nets,
+        issues=issues,
+    )
+    return model, explicit_net_names
+
+
+def parse_esch2_sheet(esch2_path: str | Path) -> SchematicModel:
+    """Parse a single EasyEDA Pro .esch2 schematic sheet into a SchematicModel."""
+    path = Path(esch2_path)
+    if not path.is_file():
+        raise FileNotFoundError(f"Schematic sheet not found: {path}")
+    model, _ = _parse_single_sheet(path, scope_unnamed_nets=False)
+    return model
+
+
+def resolve_project_sheets(project_path: str | Path) -> tuple[str, Path, list[tuple[str, Path]]]:
+    """Resolve an .eprj3 file or project directory into (project_name, eprj3_file, sheets)."""
+    p = Path(project_path)
+    if p.is_dir():
+        eprj_files = sorted(p.glob("*.eprj3"))
+        if not eprj_files:
+            raise FileNotFoundError(f"No .eprj3 file found in directory: {p}")
+        eprj_file = eprj_files[0]
+        project_dir = p
+    elif p.is_file():
+        eprj_file = p
+        project_dir = p.parent
+    else:
+        raise FileNotFoundError(f"Project path not found: {p}")
+
+    data = json.loads(eprj_file.read_text(encoding="utf-8"))
+    project_name = str(data.get("name") or eprj_file.stem)
+    profile = data.get("profile") if isinstance(data.get("profile"), dict) else {}
+    schematics = profile.get("schematics") if isinstance(profile.get("schematics"), dict) else {}
+    sheets_meta = profile.get("sheets") if isinstance(profile.get("sheets"), dict) else {}
+
+    ordered_sheets: list[tuple[str, int, str, Path]] = []
+    seen_paths: set[Path] = set()
+
+    for sheet_info in sheets_meta.values():
+        if not isinstance(sheet_info, dict):
+            continue
+        title = str(sheet_info.get("title") or "")
+        sch_uuid = str(sheet_info.get("schematic_uuid") or "")
+        z_index = int(sheet_info.get("zIndex", 0))
+        sch_info = schematics.get(sch_uuid, {})
+        sch_name = str(sch_info.get("name") or "Schematic1") if isinstance(sch_info, dict) else "Schematic1"
+        if not title:
+            continue
+        candidate = project_dir / "sch" / sch_name / f"{title}.esch2"
+        if candidate.is_file():
+            resolved = candidate.resolve()
+            if resolved not in seen_paths:
+                seen_paths.add(resolved)
+                sheet_label = f"{sch_name}/{title}" if len(schematics) > 1 else title
+                ordered_sheets.append((sch_name, z_index, sheet_label, candidate))
+
+    ordered_sheets.sort(key=lambda item: (item[0], item[1], item[2]))
+    result: list[tuple[str, Path]] = [(label, path) for _, _, label, path in ordered_sheets]
+
+    # Fallback discovery if any .esch2 files exist under sch/ not indexed in profile
+    sch_dir = project_dir / "sch"
+    if sch_dir.is_dir():
+        for cand in sorted(sch_dir.rglob("*.esch2")):
+            resolved = cand.resolve()
+            if resolved not in seen_paths:
+                seen_paths.add(resolved)
+                rel_label = cand.relative_to(sch_dir).with_suffix("").as_posix()
+                result.append((rel_label, cand))
+
+    if not result:
+        raise FileNotFoundError(f"No .esch2 schematic sheets found for project: {eprj_file}")
+
+    return project_name, eprj_file, result
+
+
+def parse_eprj3_project(project_path: str | Path) -> SchematicModel:
+    """Parse an EasyEDA Pro .eprj3 project (single- or multi-sheet) into a SchematicModel."""
+    project_name, eprj_file, sheet_entries = resolve_project_sheets(project_path)
+    multi_sheet = len(sheet_entries) > 1
+
+    all_sheets: list[str] = []
+    all_components: list[SchematicComponent] = []
+    merged_nets: dict[str, SchematicNet] = {}
+    all_issues: list[StaticIssue] = []
+
+    for sheet_label, esch2_path in sheet_entries:
+        sheet_model, _ = _parse_single_sheet(
+            esch2_path,
+            sheet_name_override=sheet_label,
+            scope_unnamed_nets=multi_sheet,
+        )
+        all_sheets.append(sheet_label)
+        all_components.extend(sheet_model.components)
+        all_issues.extend(sheet_model.issues)
+
+        for net_name, net in sheet_model.nets.items():
+            if net_name not in merged_nets:
+                merged_nets[net_name] = net.model_copy(deep=True)
+            else:
+                existing = merged_nets[net_name]
+                existing.is_global = existing.is_global or net.is_global
+                existing.is_power = existing.is_power or net.is_power
+                existing.is_ground = existing.is_ground or net.is_ground
+                if existing.is_ground:
+                    existing.normalized_ground_domain = "GND"
+                    existing.spice_node = "0"
+                for m in net.members:
+                    if m not in existing.members:
+                        existing.members.append(m)
+                for s in net.sheets:
+                    if s not in existing.sheets:
+                        existing.sheets.append(s)
+
+    for net in merged_nets.values():
+        net.members.sort()
+
+    return SchematicModel(
+        project_name=project_name,
+        project_path=str(eprj_file),
+        sheets=all_sheets,
+        components=all_components,
+        nets=merged_nets,
+        issues=all_issues,
+    )
