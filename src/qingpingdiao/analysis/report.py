@@ -349,17 +349,17 @@ def _render_topology_findings(findings: list[TopologyFinding]) -> str:
     return f'<div class="findings-list">{"".join(cards)}</div>'
 
 
-def _render_eco_table(eco_changes: list[dict[str, str]]) -> str:
+def _render_eco_table(eco_changes: list[dict[str, Any]]) -> str:
     if not eco_changes:
         return '<div class="empty-state">暂无 ECO 参数变更记录 (No ECO changes).</div>'
 
     rows: list[str] = []
     for ch in eco_changes:
-        designator = ch.get("designator") or ch.get("component") or ch.get("ref") or "—"
-        param = ch.get("field") or ch.get("param") or ch.get("property") or "Value"
-        before = ch.get("before") or ch.get("old") or ch.get("from") or "—"
-        after = ch.get("after") or ch.get("new") or ch.get("to") or "—"
-        reason = ch.get("reason") or ch.get("note") or ch.get("detail") or "—"
+        designator = str(ch.get("designator") or ch.get("component") or ch.get("ref") or "—")
+        param = str(ch.get("field") or ch.get("param") or ch.get("property") or "Value")
+        before = str(ch.get("before") or ch.get("old") or ch.get("from") or "—")
+        after = str(ch.get("after") or ch.get("new") or ch.get("to") or "—")
+        reason = str(ch.get("reason") or ch.get("note") or ch.get("detail") or "E24/E96 标准件自动调优")
         rows.append(
             "<tr>"
             f"<td class='mono strong'>{_esc(designator)}</td>"
@@ -526,6 +526,25 @@ h2 {
   margin: 6px 0 0;
   color: var(--muted);
   font-size: 14px;
+}
+.plain-summary {
+  margin-top: 16px;
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: var(--bg-soft);
+  border-left: 4px solid var(--accent);
+  font-size: 14px;
+  line-height: 1.7;
+}
+.plain-summary-title {
+  font-weight: 700;
+  margin-bottom: 4px;
+  color: var(--accent);
+}
+.section-desc {
+  margin: -6px 0 14px;
+  color: var(--muted);
+  font-size: 13px;
 }
 .hero-actions {
   display: flex;
@@ -1192,6 +1211,49 @@ _JS = r"""
 """
 
 
+def _render_plain_summary(data: DiagnosticReportData) -> str:
+    """Build a plain-Chinese executive takeaway box so any reader grasps the result in 10 seconds."""
+    bullets: list[str] = []
+    if data.eco_changes:
+        parts = []
+        for ch in data.eco_changes:
+            des = ch.get("designator") or ch.get("component") or "器件"
+            old_v = ch.get("before") or ch.get("old") or "?"
+            new_v = ch.get("after") or ch.get("new") or "?"
+            parts.append(f"将 {des} 从 {old_v} 调整为 {new_v}")
+        bullets.append("参数修改：" + "；".join(parts) + "。")
+
+    if data.before_metrics and data.after_metrics:
+        b0 = data.before_metrics[0]
+        a0 = data.after_metrics[0]
+        status_zh = "已达标" if a0.passed else "仍未达标"
+        bullets.append(
+            f"核心指标变化：{a0.name} 从 {_fmt_num(b0.measured)} {b0.unit} 优化至 "
+            f"{_fmt_num(a0.measured)} {a0.unit}（{status_zh}）。"
+        )
+    elif data.after_metrics:
+        a0 = data.after_metrics[0]
+        bullets.append(f"实测核心指标：{a0.name} = {_fmt_num(a0.measured)} {a0.unit}。")
+
+    if data.topology_findings:
+        fatal_cnt = sum(1 for f in data.topology_findings if not f.safe_to_auto_fix)
+        if fatal_cnt:
+            bullets.append(f"安全告警：检测到 {fatal_cnt} 项致命连线缺陷，已触发安全拒改，请人工检查原理图。")
+        else:
+            titles = "、".join(f.title for f in data.topology_findings[:2])
+            bullets.append(f"拓扑建议：发现 {len(data.topology_findings)} 项可优化提醒（{titles}）。")
+    else:
+        bullets.append("拓扑与安全：未发现结构缺陷或致命连线错误。")
+
+    items_html = "".join(f"<div>• {_esc(b)}</div>" for b in bullets)
+    return (
+        '<div class="plain-summary">'
+        '<div class="plain-summary-title">一分钟看懂本次结论</div>'
+        f"{items_html}"
+        "</div>"
+    )
+
+
 def render_html_report(data: DiagnosticReportData) -> str:
     """Render a 100% self-contained single-file offline interactive HTML diagnostic report."""
     active_metrics = data.after_metrics if data.after_metrics else data.before_metrics
@@ -1290,12 +1352,14 @@ def render_html_report(data: DiagnosticReportData) -> str:
       </div>
       {conf_section}
     </div>
+    {_render_plain_summary(data)}
   </header>
 
   <section class="card" id="section-metrics">
     <div class="section-head">
       <h2>2. 优化前后指标对比 (Before vs After Metrics)</h2>
     </div>
+    <p class="section-desc">对比改参前（Before）与改参后（After）的仿真目标实测值与误差，直观确认是否达标。</p>
     {_render_metrics_table(data.before_metrics, data.after_metrics)}
   </section>
 
@@ -1307,6 +1371,7 @@ def render_html_report(data: DiagnosticReportData) -> str:
         <button type="button" class="btn btn-sm" id="x-scale-log">Log X</button>
       </div>
     </div>
+    <p class="section-desc">虚线为优化前波形，实线为优化后波形；鼠标移入画布可读取任意频率/时刻的精确数值。</p>
     <div class="chart-controls">
       <div class="series-toggles" id="series-toggles"></div>
       <span class="muted">悬停查看精确坐标 · 点击图例隐藏/显示曲线</span>
@@ -1321,6 +1386,7 @@ def render_html_report(data: DiagnosticReportData) -> str:
     <div class="section-head">
       <h2>4. 参数灵敏度龙卷风图 (Parameter Sensitivity Tornado)</h2>
     </div>
+    <p class="section-desc">逐个微调无源器件 ±5% 计算其对目标指标的影响幅度；条形越长，说明该器件越是决定指标的关键根因。</p>
     {_render_sensitivity_section(data.sensitivity)}
   </section>
 
@@ -1328,6 +1394,7 @@ def render_html_report(data: DiagnosticReportData) -> str:
     <div class="section-head">
       <h2>5. 最坏情况 Corner 与 SOA 降额校核 (Worst-Case Corners &amp; SOA Derating)</h2>
     </div>
+    <p class="section-desc">检验电路在极限高低温/容差下的稳定性，并校核每个贴片器件的实际功耗与耐压是否在安全降额范围内。</p>
     <h3 class="subhead">Worst-Case Corners</h3>
     {_render_corners_table(data.corners)}
     <h3 class="subhead">SOA Power &amp; Voltage Derating</h3>
@@ -1338,6 +1405,7 @@ def render_html_report(data: DiagnosticReportData) -> str:
     <div class="section-head">
       <h2>6. 拓扑诊断与 ECO 变更清单 (Topology Diagnosis &amp; ECO Diff)</h2>
     </div>
+    <p class="section-desc">列出原理图结构缺陷建议（致命错误会安全拒绝修改）以及已写回 .eprj3 工程的具体器件变更记录。</p>
     <h3 class="subhead">Topology Findings</h3>
     {_render_topology_findings(data.topology_findings)}
     <h3 class="subhead">ECO Parameter Change Diff</h3>

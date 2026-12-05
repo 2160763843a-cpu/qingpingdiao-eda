@@ -7,6 +7,8 @@ from typing import Annotated, Literal
 
 import typer
 from rich.console import Console
+from rich.markdown import Markdown
+from rich.panel import Panel
 from rich.table import Table
 
 from qingpingdiao import __version__
@@ -620,9 +622,16 @@ def run(
     summary_table.add_row("耗时", f"{result.duration_s:.2f}s")
     if result.error:
         summary_table.add_row("[red]错误[/red]", result.error)
-    elif result.final_answer:
-        summary_table.add_row("最终结论", result.final_answer[:300])
     console.print(summary_table)
+
+    if result.final_answer:
+        console.print(
+            Panel(
+                Markdown(result.final_answer),
+                title="[bold cyan]Agent 最终工程结论[/bold cyan]",
+                border_style="cyan",
+            )
+        )
 
     if not result.passed:
         raise typer.Exit(code=1)

@@ -17,6 +17,7 @@ from qingpingdiao.analysis import (
     derive_firmware_recommendations,
     diagnose_topology,
     evaluate_targets,
+    hunt_worst_corners,
     optimize_parameters,
     rank_sensitivity,
     write_html_report,
@@ -41,6 +42,20 @@ from qingpingdiao.spice import (
 )
 
 mcp = MCPServer("qingpingdiao")
+
+# In-process session cache so `generate_diagnostic_report` automatically hydrates
+# full-resolution waveforms, corners, SOA checks, and ECO diffs without requiring
+# an LLM to copy-paste hundreds of floats through tool arguments.
+_SESSION_CACHE: dict[str, Any] = {}
+
+
+def _format_convergence_summary(attempts: list[Any]) -> str:
+    if not attempts:
+        return ""
+    last = attempts[-1]
+    stage = getattr(last, "stage", 0)
+    strategy = getattr(last, "strategy", "default")
+    return f"Stage {stage} ({strategy})"
 
 
 def _load_schematic(path: str | Path) -> SchematicModel:
@@ -214,17 +229,54 @@ def diagnose_root_cause(
         if parsed_targets and sim_res.ok
         else []
     )
-    soa_checks = check_soa_derating(model, sim_res) if sim_res.ok else []
+    soa_sim = sim_res
+    if sim_res.ok and not sim_res.branch_stresses:
+        op_req = _build_simulation_request(model, sim_type="op", stimuli=stimuli, probe_nodes=probe_nodes or None)
+        op_res = sim_runner.run_schematic(model, resolved, op_req)
+        if op_res.ok and op_res.branch_stresses:
+            soa_sim = op_res
+    soa_checks = check_soa_derating(model, soa_sim) if soa_sim.ok else []
+    corners = (
+        hunt_worst_corners(
+            model,
+            resolved,
+            req.model_copy(update={"temperatures": [-40.0, 25.0, 85.0]}),
+            parsed_targets,
+            sim_runner,
+        )
+        if parsed_targets and sim_res.ok
+        else []
+    )
     topology_findings = diagnose_topology(model, sim_result=sim_res, supply_v=supply_v)
+
+    model_conf = {m.designator: m.confidence for m in resolved.models}
+    conv_summary = _format_convergence_summary(sim_res.convergence_attempts)
+
+    _SESSION_CACHE.clear()
+    _SESSION_CACHE.update(
+        {
+            "before_metrics": [m.model_dump(mode="json") for m in metrics],
+            "before_waveform": dict(sim_res.waveforms),
+            "x_name": sim_res.x_name or ("freq" if sim_type == "ac" else "time"),
+            "x_values": list(sim_res.x_values),
+            "sensitivity": [s.model_dump(mode="json") for s in sensitivity],
+            "corners": [c.model_dump(mode="json") for c in corners],
+            "soa_checks": [s.model_dump(mode="json") for s in soa_checks],
+            "topology_findings": [f.model_dump(mode="json") for f in topology_findings],
+            "model_confidences": model_conf,
+            "convergence_summary": conv_summary,
+        }
+    )
 
     return {
         "ok": sim_res.ok,
         "error": sim_res.error,
         "metrics": [m.model_dump(mode="json") for m in metrics],
         "sensitivity": [s.model_dump(mode="json") for s in sensitivity],
+        "corners": [c.model_dump(mode="json") for c in corners],
         "soa_checks": [s.model_dump(mode="json") for s in soa_checks],
         "topology_findings": [f.model_dump(mode="json") for f in topology_findings],
-        "model_confidences": {m.designator: m.confidence for m in resolved.models},
+        "model_confidences": model_conf,
         "convergence_attempts": [a.model_dump(mode="json") for a in sim_res.convergence_attempts],
     }
 
@@ -278,6 +330,9 @@ def optimize_circuit(
             target_cutoff_hz=target_fc,
         )
         payload["embedded"] = emb.model_dump(mode="json")
+        _SESSION_CACHE["embedded"] = payload["embedded"]
+    if opt_res.soa_checks:
+        _SESSION_CACHE["soa_checks"] = [s.model_dump(mode="json") for s in opt_res.soa_checks]
     return payload
 
 
@@ -321,6 +376,17 @@ def apply_eco_and_verify(
         and sim_res.ok
         and (all(m.passed for m in metrics) if metrics else True)
     )
+    _SESSION_CACHE["after_waveform"] = dict(sim_res.waveforms)
+    if metrics:
+        _SESSION_CACHE["after_metrics"] = [m.model_dump(mode="json") for m in metrics]
+    if sim_res.x_values and not _SESSION_CACHE.get("x_values"):
+        _SESSION_CACHE["x_values"] = list(sim_res.x_values)
+        _SESSION_CACHE["x_name"] = sim_res.x_name or ("freq" if sim_type == "ac" else "time")
+    if eco_report.changes:
+        _SESSION_CACHE["eco_changes"] = [c.model_dump(mode="json") for c in eco_report.changes]
+    if sim_res.convergence_attempts:
+        _SESSION_CACHE["convergence_summary"] = _format_convergence_summary(sim_res.convergence_attempts)
+
     return {
         "verified": verified,
         "eco_report": eco_report.model_dump(mode="json"),
@@ -336,8 +402,33 @@ def generate_diagnostic_report(
     report_data: dict[str, Any],
     output_path: str,
 ) -> dict[str, Any]:
-    """Render and write a single-file offline interactive HTML diagnostic report."""
-    data = DiagnosticReportData.model_validate(report_data)
+    """Render and write a single-file offline interactive HTML diagnostic report.
+
+    Automatically hydrates full-resolution waveforms, corners, SOA checks, sensitivity,
+    topology findings, and ECO changes from the current session cache when omitted.
+    """
+    merged = dict(report_data)
+    for key in (
+        "before_metrics",
+        "after_metrics",
+        "before_waveform",
+        "after_waveform",
+        "x_values",
+        "sensitivity",
+        "corners",
+        "soa_checks",
+        "topology_findings",
+        "eco_changes",
+        "model_confidences",
+        "convergence_summary",
+        "embedded",
+    ):
+        if not merged.get(key) and _SESSION_CACHE.get(key):
+            merged[key] = _SESSION_CACHE[key]
+    if not merged.get("x_name") and _SESSION_CACHE.get("x_name"):
+        merged["x_name"] = _SESSION_CACHE["x_name"]
+
+    data = DiagnosticReportData.model_validate(merged)
     written = write_html_report(data, Path(output_path))
     return {
         "ok": True,

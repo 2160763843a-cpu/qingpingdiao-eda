@@ -1,7 +1,7 @@
 """Pydantic v2 schemas for circuit analysis, diagnosis, optimization, and reporting."""
 from __future__ import annotations
 
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -125,7 +125,7 @@ class DiagnosticReportData(BaseModel):
     corners: list[CornerResult] = Field(default_factory=list)
     soa_checks: list[SoaCheckItem] = Field(default_factory=list)
     topology_findings: list[TopologyFinding] = Field(default_factory=list)
-    eco_changes: list[dict[str, str]] = Field(default_factory=list)
+    eco_changes: list[dict[str, Any]] = Field(default_factory=list)
     model_confidences: dict[str, str] = Field(default_factory=dict)
     convergence_summary: str = ""
     embedded: EmbeddedRecommendation | None = None
