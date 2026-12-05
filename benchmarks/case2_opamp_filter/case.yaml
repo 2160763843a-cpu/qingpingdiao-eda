@@ -1,0 +1,30 @@
+case_id: case2_opamp_filter
+name: Active Sensor AFE Filter (LM358 + RC LPF, Tornado Sensitivity & Missing Decoupling)
+project_path: case2_opamp_filter.eprj3
+goal: Diagnose the LM358 active low-pass sensor AFE (flagging missing VCC decoupling),
+  run AC sweep, Tornado sensitivity, and Monte Carlo tolerance analysis, and tune
+  R1 (E24) to move the VOUT -3dB cutoff frequency from ~159 Hz to 1000 Hz (±5%).
+expected_metrics:
+  cutoff_hz:
+    node: VOUT
+    target_value: 1000.0
+    unit: Hz
+    tolerance_pct: 5.0
+tunable_designators:
+- R1
+sim_type: ac
+stimuli:
+- name: VCC
+  node_pos: VCC
+  node_neg: '0'
+  kind: dc
+  params:
+    dc: 5.0
+- name: VIN
+  node_pos: VIN
+  node_neg: '0'
+  kind: ac
+  params:
+    dc: 1.0
+    mag: 1.0
+is_fault_case: false

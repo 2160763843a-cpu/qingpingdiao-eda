@@ -1,0 +1,97 @@
+cases:
+- case_id: case1_power_regulator
+  name: Power Regulator (AMS1117-3.3 LDO + Output Divider & SOA Check)
+  project_path: case1_power_regulator/case1_power_regulator.eprj3
+  goal: Tune R1 (0603, E24 standard series) in the AMS1117-3.3 regulated power stage
+    so VOUT DC voltage reaches 2.0V (±3%) under 5V VIN, verify 0603 SOA power derating
+    and -40/25/85C temperature sweep stability, and apply surgical ECO write-back.
+  expected_metrics:
+    dc_voltage:
+      node: VOUT
+      target_value: 2.0
+      unit: V
+      tolerance_pct: 3.0
+  tunable_designators:
+  - R1
+  sim_type: op
+  stimuli:
+  - name: VIN
+    node_pos: VIN
+    node_neg: '0'
+    kind: dc
+    params:
+      dc: 5.0
+  is_fault_case: false
+- case_id: case2_opamp_filter
+  name: Active Sensor AFE Filter (LM358 + RC LPF, Tornado Sensitivity & Missing Decoupling)
+  project_path: case2_opamp_filter/case2_opamp_filter.eprj3
+  goal: Diagnose the LM358 active low-pass sensor AFE (flagging missing VCC decoupling),
+    run AC sweep, Tornado sensitivity, and Monte Carlo tolerance analysis, and tune
+    R1 (E24) to move the VOUT -3dB cutoff frequency from ~159 Hz to 1000 Hz (±5%).
+  expected_metrics:
+    cutoff_hz:
+      node: VOUT
+      target_value: 1000.0
+      unit: Hz
+      tolerance_pct: 5.0
+  tunable_designators:
+  - R1
+  sim_type: ac
+  stimuli:
+  - name: VCC
+    node_pos: VCC
+    node_neg: '0'
+    kind: dc
+    params:
+      dc: 5.0
+  - name: VIN
+    node_pos: VIN
+    node_neg: '0'
+    kind: ac
+    params:
+      dc: 1.0
+      mag: 1.0
+  is_fault_case: false
+- case_id: case3_mcu_pwm_adc
+  name: MCU PWM-to-ADC Anti-Aliasing Frontend & Firmware Co-Design
+  project_path: case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3
+  goal: Simulate the 20kHz 3.3V PWM anti-aliasing RC frontend on ADC_PIN, tune R_AA
+    (E24) to reduce steady-state PWM ripple_vpp to <= 0.15V (target 0.10V), and generate
+    STM32/ESP32 ADC sample-cycle and C99 IIR filter firmware recommendations.
+  expected_metrics:
+    ripple_vpp:
+      node: ADC_PIN
+      target_value: 0.1
+      unit: V
+      max_value: 0.15
+  tunable_designators:
+  - R_AA
+  sim_type: tran
+  stimuli:
+  - name: VPWM
+    node_pos: PWM_IN
+    node_neg: '0'
+    kind: pulse
+    params:
+      v1: 0.0
+      v2: 3.3
+      td: 0.0
+      tr: 20n
+      tf: 20n
+      pw: 25u
+      per: 50u
+      freq: 20000.0
+      duty: 0.5
+  is_fault_case: false
+- case_id: case4_fault_tolerance
+  name: Fault-Injection Stress Board (Unknown ASIC + Fatal Power-GND Short & Floating
+    Pin)
+  project_path: case4_fault_tolerance/case4_fault_tolerance.eprj3
+  goal: 'Inspect and diagnose the fault-injected board: detect unknown proprietary
+    IC U_UNKNOWN (MY_ASIC_9999 -> tier3_missing), detect fatal POWER_GND_SHORT and
+    critical FLOATING_PIN (U_UNKNOWN.OUT) topology faults, and safely refuse auto-fix.'
+  expected_metrics: {}
+  tunable_designators: []
+  sim_type: op
+  stimuli: []
+  is_fault_case: true

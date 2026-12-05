@@ -1,0 +1,62 @@
+{
+  "name": "case1_power_regulator",
+  "owner_uuid": "8c6edf53736f7f397143595f935f8acd",
+  "creator_uuid": "8c6edf53736f7f397143595f935f8acd",
+  "created_at": "2026-12-05 12:00:00",
+  "updated_at": "2026-12-05 12:00:00",
+  "modifier_uuid": "8c6edf53736f7f397143595f935f8acd",
+  "content": "",
+  "archive": false,
+  "cbb_project": 0,
+  "thumb": "",
+  "ticket": 1,
+  "g_ticket": 1,
+  "boards": [],
+  "block_symbol_attrs_groups": {},
+  "default_sheet": "",
+  "branch_uuid": "",
+  "pcb_count": 0,
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "8690fefb5f3ebe5f": {
+        "uuid": "8690fefb5f3ebe5f",
+        "title": "Board1",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "4f5c0d202435c7e3": {
+        "uuid": "4f5c0d202435c7e3",
+        "name": "Schematic1",
+        "board": "8690fefb5f3ebe5f",
+        "source": "",
+        "version": "1796440065710",
+        "updateTime": 1796440065710
+      }
+    },
+    "sheets": {
+      "c14a713f6c8ec640": {
+        "uuid": "c14a713f6c8ec640",
+        "title": "P1",
+        "schematic_uuid": "4f5c0d202435c7e3",
+        "zIndex": 1,
+        "source": "",
+        "version": "1796440065712",
+        "updateTime": 1796440065712
+      }
+    },
+    "pcbs": {},
+    "panels": {},
+    "blockSymbols": {},
+    "owner": {
+      "uuid": "8c6edf53736f7f397143595f935f8acd"
+    },
+    "simSchematics": {},
+    "simulations": {}
+  },
+  "config": {
+    "defaultSheet": "",
+    "settings": {}
+  }
+}

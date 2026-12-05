@@ -1,0 +1,23 @@
+case_id: case1_power_regulator
+name: Power Regulator (AMS1117-3.3 LDO + Output Divider & SOA Check)
+project_path: case1_power_regulator.eprj3
+goal: Tune R1 (0603, E24 standard series) in the AMS1117-3.3 regulated power stage
+  so VOUT DC voltage reaches 2.0V (±3%) under 5V VIN, verify 0603 SOA power derating
+  and -40/25/85C temperature sweep stability, and apply surgical ECO write-back.
+expected_metrics:
+  dc_voltage:
+    node: VOUT
+    target_value: 2.0
+    unit: V
+    tolerance_pct: 3.0
+tunable_designators:
+- R1
+sim_type: op
+stimuli:
+- name: VIN
+  node_pos: VIN
+  node_neg: '0'
+  kind: dc
+  params:
+    dc: 5.0
+is_fault_case: false

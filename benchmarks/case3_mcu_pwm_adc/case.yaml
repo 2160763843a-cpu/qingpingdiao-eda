@@ -1,0 +1,31 @@
+case_id: case3_mcu_pwm_adc
+name: MCU PWM-to-ADC Anti-Aliasing Frontend & Firmware Co-Design
+project_path: case3_mcu_pwm_adc.eprj3
+goal: Simulate the 20kHz 3.3V PWM anti-aliasing RC frontend on ADC_PIN, tune R_AA
+  (E24) to reduce steady-state PWM ripple_vpp to <= 0.15V (target 0.10V), and generate
+  STM32/ESP32 ADC sample-cycle and C99 IIR filter firmware recommendations.
+expected_metrics:
+  ripple_vpp:
+    node: ADC_PIN
+    target_value: 0.1
+    unit: V
+    max_value: 0.15
+tunable_designators:
+- R_AA
+sim_type: tran
+stimuli:
+- name: VPWM
+  node_pos: PWM_IN
+  node_neg: '0'
+  kind: pulse
+  params:
+    v1: 0.0
+    v2: 3.3
+    td: 0.0
+    tr: 20n
+    tf: 20n
+    pw: 25u
+    per: 50u
+    freq: 20000.0
+    duty: 0.5
+is_fault_case: false
