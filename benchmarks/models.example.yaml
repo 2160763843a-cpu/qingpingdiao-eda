@@ -1,0 +1,81 @@
+# 清平调 (QingPingDiao) 多厂商模型兼容性批测配置模板
+# 复制本文件为 benchmarks/models.yaml，并填入对应环境变量中的 API Key 即可运行 `qpd bench`
+
+defaults:
+  temperature: 0.1
+  max_turns: 16
+  timeout_seconds: 180
+
+providers:
+  - name: openai
+    model: gpt-4.1
+    base_url: https://api.openai.com/v1
+    api_key_env: OPENAI_API_KEY
+    enabled: false
+
+  - name: anthropic
+    model: claude-sonnet-4-20250514
+    protocol: anthropic
+    base_url: https://api.anthropic.com
+    api_key_env: ANTHROPIC_API_KEY
+    enabled: false
+
+  - name: google_gemini
+    model: gemini-2.5-pro
+    base_url: https://generativelanguage.googleapis.com/v1beta/openai
+    api_key_env: GEMINI_API_KEY
+    enabled: false
+
+  - name: deepseek
+    model: deepseek-chat
+    base_url: https://api.deepseek.com/v1
+    api_key_env: DEEPSEEK_API_KEY
+    enabled: false
+
+  - name: qwen_dashscope
+    model: qwen-max
+    base_url: https://dashscope.aliyuncs.com/compatible-mode/v1
+    api_key_env: DASHSCOPE_API_KEY
+    enabled: false
+
+  - name: zhipu_glm
+    model: glm-4-plus
+    base_url: https://open.bigmodel.cn/api/paas/v4
+    api_key_env: ZHIPU_API_KEY
+    enabled: false
+
+  - name: moonshot_kimi
+    model: moonshot-v1-auto
+    base_url: https://api.moonshot.cn/v1
+    api_key_env: MOONSHOT_API_KEY
+    enabled: false
+
+  - name: minimax
+    model: MiniMax-M1
+    base_url: https://api.minimax.chat/v1
+    api_key_env: MINIMAX_API_KEY
+    enabled: false
+
+  - name: volcengine_doubao
+    model: doubao-1-5-pro-32k-250115
+    base_url: https://ark.cn-beijing.volces.com/api/v3
+    api_key_env: ARK_API_KEY
+    enabled: false
+
+  - name: xai_grok
+    model: grok-3
+    base_url: https://api.x.ai/v1
+    api_key_env: XAI_API_KEY
+    enabled: false
+
+  - name: mistral
+    model: mistral-large-latest
+    base_url: https://api.mistral.ai/v1
+    api_key_env: MISTRAL_API_KEY
+    enabled: false
+
+  - name: local_ollama
+    model: qwen2.5:14b
+    base_url: http://localhost:11434/v1
+    api_key_env: OLLAMA_API_KEY
+    enabled: false

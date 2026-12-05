@@ -1,0 +1,34 @@
+# Python / uv
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+
+# Local tools & binaries (provisioned via `qpd setup-ngspice`)
+.tools/
+*.7z
+*.zip
+
+# Secrets & local configs
+.env
+.env.local
+benchmarks/models.yaml
+
+# Temporary simulation & benchmark outputs
+runs/
+tmp/
+*.raw
+*.log
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
