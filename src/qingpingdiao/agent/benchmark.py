@@ -200,6 +200,10 @@ def _prepare_sandbox(source_project: Path, sandbox_dir: Path) -> Path:
         shutil.copytree(source_project, sandbox_dir)
         return sandbox_dir
 
+    if source_project.is_file() and source_project.suffix.lower() == ".eprj3":
+        shutil.copytree(source_project.parent, sandbox_dir)
+        return sandbox_dir / source_project.name
+
     sandbox_dir.mkdir(parents=True, exist_ok=True)
     dest_file = sandbox_dir / source_project.name
     shutil.copy2(source_project, dest_file)

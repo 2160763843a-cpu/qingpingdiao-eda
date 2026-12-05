@@ -41,8 +41,8 @@ flowchart TB
 ## 核心特性
 
 1. **双通道深度接入嘉立创 EDA**：
-   - **离线通道**：纯 Python 精确解析与外科手术式回写 `.eprj3` / `.esch2` 工程，保留原理图坐标、属性与网络，无需 GUI 即可在 CI/跨平台环境 100% 复现。
-   - **在线 CLI 通道**：自动探测并驱动 `lceda-pro` Headless CLI（`getSimulationNetlistFile('Ngspice')`、`SCH_Drc.check`、`format validate`），实现原理图双向热同步与 DRC 闭环复验。
+   - **离线通道**：纯 Python 精确解析与外科手术式回写 `.eprj3` / `.esch2` 工程（`eprj3_parser.py` / `eprj3_writer.py` / `eprj3_topology_writer.py`），保留原理图坐标、属性与网络，无需 GUI 即可在 CI/跨平台环境 100% 复现。
+   - **在线 CLI 通道**：自动探测并驱动 `lceda-pro` Headless CLI（`EdaCliClient` 支持 `format validate` 格式校验、`SCH_Drc` 电气规则检查、`add_schematic_component_and_wires` 实时原理图器件/导线写入与 `getSimulationNetlistFile('Ngspice')`），CLI 离线或不可用时自动无感降级至离线 `.esch2` 通道。
 2. **开箱即用的内置 `ngspice` 仿真内核、真实寄生建模与收敛自愈（v0.2）**：
    - 支持 `qpd setup-ngspice` 一键配置官方稳定版 `ngspice-47`，支持 `.op` / `.tran` / `.ac` / 极限温度扫描（`-40°C / 25°C / 85°C`）/ 蒙特卡洛容差分析 / 嵌入式混合信号激励。
    - **真实无源寄生参数建模（`parasitics.py`）**：按封装与容值自动注入电容 ESR（MLCC `~0.02Ω`、大容量电解电容 `~0.15Ω`）与功率电感 DCR（`~0.05Ω`），真实还原电源纹波与阻尼特性，支持 `include_parasitics` 一键开关对比。
@@ -169,16 +169,16 @@ uv run qpd bench \
 
 ---
 
-## 目标验收表（全阶段交付追踪）
+## 目标验收表（竞赛评审标准 1-to-1 映射）
 
-| 阶段 | 核心交付 | 状态 |
-| :--- | :--- | :--- |
-| **Phase 1** | 项目骨架、`uv`/Python 3.11 环境、`qpd` CLI 基础框架、`SKILL.md` 与多模型配置模板 | 已完成 |
-| **Phase 2** | 增强版 `lceda-pro` 探测器、Headless CLI 桥接器、离线 `.eprj3`/`.esch2` 解析与回写引擎 | 已完成 |
-| **Phase 3** | 内置 `ngspice` 自动配置插件、多工况仿真运行器、三级模型补全、多级收敛自愈引擎 | 已完成 |
-| **Phase 4** | 极限边界搜寻、Tornado 根因定位、E24/E96 + SOA 降额、拓扑修补、嵌入式协同、离线 HTML 报告 | 已完成 |
-| **Phase 5** | `FastMCP` 服务端 (`qpd-mcp`)、OpenAI/Anthropic 编排器、多模型兼容批测运行器 (`qpd bench`) | 已完成 |
-| **Phase 6** | 4 场景黄金标杆 `.eprj3` 工程（电源稳压 / 运放滤波 / MCU PWM+ADC / 异常容错压力板）、E2E 回归套件与竞赛级文档 | 已完成 |
+| 评审维度 | 核心模块与实现路径 | 可复现验证命令 | 实测验收指标（v0.2.0） |
+| :--- | :--- | :--- | :--- |
+| **1. 嘉立创 EDA 双通道深度接入与双向 ECO 闭环** | 离线通道：`eda/eprj3_parser.py`、`eprj3_writer.py`、`eprj3_topology_writer.py`（`.eprj3`/`.esch2` 无损解析、参数 ECO 回写、无重叠 10-grid 拓扑元件/导线插入）<br>在线通道：`eda/cli_client.py` + `eda/detector.py`（`lceda-pro` Headless CLI：`format validate`、`SCH_Drc`、`add_schematic_component_and_wires`），离线优雅降级 | `uv run qpd inspect benchmarks/case1_power_regulator/case1_power_regulator.eprj3`<br>`uv run pytest tests/test_eprj3_offline.py tests/test_topo_writeback.py tests/test_eda_cli.py -v` | 4 套黄金 `.eprj3` 工程 100% 解析；参数 ECO 与拓扑回写落盘后二次重载复验 **PASS**；`lceda-pro` 在线 CLI 路由与离线降级全覆盖 |
+| **2. 内置 SPICE 仿真内核、真实寄生与收敛自愈** | `spice/ngspice_setup.py`、`spice/runner.py`、`spice/parasitics.py`、`spice/model_resolver.py`、`spice/convergence.py` | `uv run qpd setup-ngspice`<br>`uv run pytest tests/test_spice_runner.py tests/test_parasitics.py -v` | 内置 `ngspice-47`；支持 `.op` / `.dc` / `.ac` / `.tran` / 三温（`-40/25/85°C`）/ 蒙特卡洛；自动注入电感 DCR 与电容 ESR；三级模型补全（Tier-1/2/3）与多级收敛自愈 |
+| **3. 根因定位、极限边界搜寻与参数/拓扑自动调优** | `analysis/root_cause.py`（Tornado 灵敏度 + 温度/容差/轻重载极限 Corner）、`analysis/optimizer.py`（LHS + Powell + E12/E24/E96 联合寻优）、`analysis/soa.py`（0402/0603/0805 降额）、`analysis/topology_advisor.py`（`fatal` 安全拒改） | `uv run pytest tests/test_diagnosis_opt.py tests/test_benchmarks_e2e.py -v` | Case 1 `VOUT: 1.319V → ~1.96V`（误差 `<2%`）；Case 2 耦合调优 `R1+R2` 同时命中 `fc=1000Hz±5%` & `peaking≤0.5dB` 并回写 `100nF` 去耦电容；Case 3 写入 `47Ω+10nF` RC 吸收网络使 `VDS` 过冲骤降 `>35%`；Case 4 检出 `tier3_missing` + `POWER_GND_SHORT`/`FLOATING_PIN` 并严格拒改 |
+| **4. 嵌入式软硬件协同与可复现交付物** | `analysis/embedded_bridge.py`（PWM/阶跃激励 + STM32/ESP32 ADC 采样周期与 C99 IIR 代码生成）、`analysis/report.py`（单文件离线交互式 HTML 报告 + 同名 `.cir` SPICE 网表导出） | `uv run pytest tests/test_report.py tests/test_benchmarks_e2e.py -k case3 -v` | 自动生成可直接编译的 `QPD_ADC_FILTER_H` C99 头文件；零 CDN 单文件 HTML 报告内嵌调优前后波形叠加、Tornado 图、Corner/SOA 表与 `.cir` 网表链接 |
+| **5. “一核双端”架构与多模型高兼容批测** | `mcp_server.py`（`FastMCP` 9 闭环工具 + 按工程路径隔离的会话缓存）、`skills/qingpingdiao/SKILL.md`、`cli.py`（`qpd`）、`agent/orchestrator.py`（OpenAI & Anthropic 双协议）、`agent/benchmark.py`（完整工程树沙箱隔离 + 密钥零泄露脱敏） | `uv run qpd bench --models benchmarks/models.example.yaml --cases benchmarks/cases.yaml --out benchmarks/results_dry_run --dry-run`<br>`uv run pytest tests/test_agent_orchestrator.py tests/test_benchmark.py tests/test_smoke.py -v` | 预置 12 家主流模型厂商模板；完整 `.eprj3` + `.esch2` 独立沙箱隔离；支持 `apply_eco_and_verify` 与 `apply_topology_patch_and_verify` 双路径闭环评分；自动输出脱敏 `SUMMARY.md` / `trace.json` / `command.txt` |
+| **6. 工程质量与一键复现保障** | 全量自动化测试（`tests/`）+ 静态代码检查（`ruff`）+ `benchmarks/cases.yaml` 与各 `case.yaml` 一致性校验 | `uv run pytest -v`<br>`uv run ruff check src tests` | 全量单测与 4 案例 E2E 回归 **100% PASS**；`ruff check src tests` 零告警；`v0.2.0` 版本元数据全仓一致 |
 
 ---
 

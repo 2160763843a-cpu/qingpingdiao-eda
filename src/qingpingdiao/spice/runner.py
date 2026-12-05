@@ -31,6 +31,14 @@ from qingpingdiao.spice.schemas import (
 _GROUND_ALIASES = frozenset({"0", "gnd", "agnd", "dgnd", "pgnd", "vss", "gnd_earth", "earth"})
 _WRDATA_FILE_RE = re.compile(r"^\s*wrdata\s+(\S+)", re.IGNORECASE | re.MULTILINE)
 _CONTROL_BLOCK_RE = re.compile(r"^\s*\.control\b", re.IGNORECASE | re.MULTILINE)
+_DC_CARD_RE = re.compile(
+    r"^\s*\.dc\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)",
+    re.IGNORECASE | re.MULTILINE,
+)
+_VSOURCE_LINE_RE = re.compile(
+    r"^\s*(V[A-Za-z0-9_]*)\s+\S+\s+\S+(?:\s+DC)?\s+([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?[a-zA-Z]*)",
+    re.IGNORECASE | re.MULTILINE,
+)
 _END_LINE_RE = re.compile(r"^\s*\.end\b", re.IGNORECASE)
 _OP_PRINT_LINE_RE = re.compile(
     r"^\s*([a-zA-Z0-9_@#().\[\]\-]+)\s*=\s*([+-]?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)\s*$"
@@ -492,6 +500,88 @@ def _compute_branch_stresses(
     return stresses
 
 
+def _parse_float_param(val: object) -> float | None:
+    """Parse a float or engineering-notation string into a float, or return None."""
+    if val is None:
+        return None
+    if isinstance(val, (int, float)):
+        return float(val)
+    parsed = parse_engineering_value(str(val).strip())
+    if parsed is not None:
+        return float(parsed)
+    try:
+        return float(str(val).strip())
+    except ValueError:
+        return None
+
+
+def _resolve_dc_sweep_params(
+    request: SimulationRequest,
+    netlist: str | None = None,
+) -> tuple[str, float, float, float] | None:
+    """Resolve ``(source_name, start, stop, step)`` for a ``.dc`` sweep, or None if unavailable."""
+    # 1. Honor explicit .dc card in raw netlist if present
+    if netlist:
+        dc_match = _DC_CARD_RE.search(netlist)
+        if dc_match:
+            src = dc_match.group(1)
+            start = _parse_float_param(dc_match.group(2))
+            stop = _parse_float_param(dc_match.group(3))
+            step = _parse_float_param(dc_match.group(4))
+            if start is not None and stop is not None and step is not None and step != 0.0:
+                return src, start, stop, step
+
+    # 2. Check explicit attributes on request (if set dynamically)
+    req_src = getattr(request, "dc_source", None)
+    req_start = _parse_float_param(getattr(request, "dc_start", None))
+    req_stop = _parse_float_param(getattr(request, "dc_stop", None))
+    req_step = _parse_float_param(getattr(request, "dc_step", None))
+    if req_src and req_start is not None and req_stop is not None and req_step:
+        return str(req_src), req_start, req_stop, req_step
+
+    # 3. Inspect stimuli (prefer kind == "dc", fallback to any voltage source)
+    v_stimuli = [s for s in request.stimuli if s.kind == "dc"] or [
+        s for s in request.stimuli if s.kind != "load_step"
+    ]
+    if v_stimuli:
+        spec = v_stimuli[0]
+        params = {k.lower(): v for k, v in spec.params.items()}
+        raw_name = re.sub(r"[^A-Za-z0-9_]", "_", spec.name.strip()) or "VIN"
+        default_inst = raw_name if raw_name[0].upper() == "V" else f"V_{raw_name}"
+        src = str(params.get("dc_source") or params.get("source") or default_inst)
+
+        start = _parse_float_param(params.get("dc_start", params.get("start")))
+        stop = _parse_float_param(params.get("dc_stop", params.get("stop")))
+        step = _parse_float_param(params.get("dc_step", params.get("step")))
+        if start is not None and stop is not None:
+            if step is None or step == 0.0:
+                span = abs(stop - start)
+                step = (span / 20.0) if span > 1e-12 else 0.1
+            return src, start, stop, step
+
+        # Auto-sweep fallback: 0 to nominal in 20 steps
+        v_nom = _parse_float_param(params.get("dc", params.get("value", params.get("v"))))
+        if v_nom is None or abs(v_nom) < 1e-12:
+            return src, 0.0, 5.0, 0.25
+        if v_nom > 0.0:
+            return src, 0.0, v_nom, v_nom / 20.0
+        return src, v_nom, 0.0, abs(v_nom) / 20.0
+
+    # 4. Fallback: scan raw netlist for primary voltage source card
+    if netlist:
+        vmatch = _VSOURCE_LINE_RE.search(netlist)
+        if vmatch:
+            src = vmatch.group(1)
+            v_nom = _parse_float_param(vmatch.group(2))
+            if v_nom is None or abs(v_nom) < 1e-12:
+                return src, 0.0, 5.0, 0.25
+            if v_nom > 0.0:
+                return src, 0.0, v_nom, v_nom / 20.0
+            return src, v_nom, 0.0, abs(v_nom) / 20.0
+
+    return None
+
+
 def _ensure_control_block(netlist: str, request: SimulationRequest) -> tuple[str, str | None]:
     """Ensure a netlist has a ``.control`` block so ngspice writes parseable output.
 
@@ -534,17 +624,34 @@ def _ensure_control_block(netlist: str, request: SimulationRequest) -> tuple[str
                 "quit",
             ]
         )
+    elif base_type == "dc":
+        dc_params = _resolve_dc_sweep_params(request, netlist=netlist)
+        if dc_params is not None:
+            dc_src, dc_start, dc_stop, dc_step = dc_params
+            wr_file = _DEFAULT_WRDATA_FILE
+            ctrl_lines.extend(
+                [
+                    "set wr_vecnames",
+                    "set wr_singlescale",
+                    "option numdgt=7",
+                    f"dc {dc_src} {dc_start:g} {dc_stop:g} {dc_step:g}",
+                    f"wrdata {wr_file} {probe_expr}",
+                    "quit",
+                ]
+            )
+        else:
+            ctrl_lines.extend(["op", "print all", "quit"])
     else:
         ctrl_lines.extend(["op", "print all", "quit"])
 
     ctrl_lines.append(".endc")
 
-    # Comment out standalone .op/.tran/.ac dot-cards when wrapping in .control to avoid double run
+    # Comment out standalone .op/.tran/.ac/.dc dot-cards when wrapping in .control to avoid double run
     cleaned_lines: list[str] = []
     inserted = False
     for line in netlist.splitlines():
         low = line.strip().lower()
-        if low.startswith((".op", ".tran", ".ac")) and not low.startswith(".options"):
+        if low.startswith((".op", ".tran", ".ac", ".dc")) and not low.startswith(".options"):
             cleaned_lines.append(f"* [moved to .control] {line}")
             continue
         if _END_LINE_RE.match(line) and not inserted:
@@ -729,6 +836,23 @@ class NgspiceRunner:
                     "quit",
                 ]
             )
+        elif base_type == "dc":
+            dc_params = _resolve_dc_sweep_params(request)
+            if dc_params is not None:
+                dc_src, dc_start, dc_stop, dc_step = dc_params
+                target_str = " ".join(probe_vectors) if probe_vectors else "all"
+                lines.extend(
+                    [
+                        "set wr_vecnames",
+                        "set wr_singlescale",
+                        "option numdgt=7",
+                        f"dc {dc_src} {dc_start:g} {dc_stop:g} {dc_step:g}",
+                        f"wrdata {_DEFAULT_WRDATA_FILE} {target_str}",
+                        "quit",
+                    ]
+                )
+            else:
+                lines.extend(["op", "print all", "quit"])
         else:
             lines.extend(["op", "print all", "quit"])
         lines.append(".endc")
@@ -806,14 +930,15 @@ class NgspiceRunner:
                 op_voltages: dict[str, float] = {}
                 op_branch_currents: dict[str, float] = {}
 
-                if base_type == "op":
+                is_op_run = base_type == "op" or (base_type == "dc" and wr_file is None)
+                if is_op_run:
                     op_voltages, op_branch_currents = _parse_op_output(proc.stdout)
                 if wr_file is not None:
                     x_name, x_values, waveforms = _parse_wrdata_file(tmp_path / wr_file, is_ac=is_ac)
 
                 # Verify that expected data was actually produced
                 missing_data = (
-                    (base_type == "op" and not op_voltages and proc.returncode != 0)
+                    (is_op_run and not op_voltages and proc.returncode != 0)
                     or (wr_file is not None and not x_values)
                 )
                 if missing_data or proc.returncode != 0:

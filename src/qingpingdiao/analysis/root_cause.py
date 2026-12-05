@@ -19,6 +19,45 @@ from qingpingdiao.spice.schemas import (
 )
 
 _PASSIVE_PREFIXES = frozenset({"R", "C", "L"})
+_GROUND_NET_NAMES = frozenset({"0", "gnd", "agnd", "dgnd", "pgnd", "vss", "earth"})
+_LOAD_DESIGNATOR_EXACT = frozenset({"R_LOAD", "RLOAD", "RL"})
+_OUTPUT_NET_PREFIXES = ("vout", "vreg", "vfilt", "v_out", "vload")
+
+
+def _detect_load_resistors(
+    schematic: SchematicModel,
+    resolved_prefix: dict[str, str],
+) -> list[tuple[str, float]]:
+    """Detect load resistor(s) for Load_Light / Load_Heavy boundary corner sweeps.
+
+    Prefers explicit load designators (``R_LOAD``, ``RL``, ``RLOAD``); if none exist,
+    falls back to resistors connected directly between an output/regulator rail
+    (``VOUT``/``VREG``/``VFILT``) and ``GND``.
+    """
+    explicit: list[tuple[str, float]] = []
+    rail_to_gnd: list[tuple[str, float]] = []
+
+    for comp in schematic.components:
+        if _passive_prefix(comp, resolved_prefix) != "R":
+            continue
+        nom = _component_nominal_value(comp)
+        if nom is None:
+            continue
+        des_up = comp.designator.strip().upper()
+        if des_up in _LOAD_DESIGNATOR_EXACT or des_up.startswith(("R_LOAD", "RLOAD")):
+            explicit.append((comp.designator, nom))
+            continue
+
+        nets_low = [n.lower() for n in _component_nets(comp)]
+        if len(nets_low) == 2:
+            has_gnd = any(n in _GROUND_NET_NAMES for n in nets_low)
+            has_out = any(
+                n == "out" or n.startswith(_OUTPUT_NET_PREFIXES) for n in nets_low
+            )
+            if has_gnd and has_out:
+                rail_to_gnd.append((comp.designator, nom))
+
+    return explicit if explicit else rail_to_gnd
 
 
 def _passive_prefix(comp: SchematicComponent, resolved_map: dict[str, str]) -> str | None:
@@ -255,6 +294,16 @@ def hunt_worst_corners(
                     for des, nom in passives
                 }
                 params: dict[str, str | float] = {"scale": round(scale, 4), **overrides}
+                results.append(_run_corner(label, params, overrides=overrides))
+
+        load_resistors = _detect_load_resistors(schematic, resolved_prefix)
+        if load_resistors:
+            for label, scale in (("Load_Light", 2.0), ("Load_Heavy", 0.5)):
+                overrides = {
+                    des: format_spice_value(max(nom * scale, 1e-18))
+                    for des, nom in load_resistors
+                }
+                params = {"load_scale": scale, **overrides}
                 results.append(_run_corner(label, params, overrides=overrides))
 
     results.sort(key=_corner_sort_key)

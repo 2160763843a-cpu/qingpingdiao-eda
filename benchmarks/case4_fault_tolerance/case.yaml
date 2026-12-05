@@ -1,9 +1,8 @@
 case_id: case4_fault_tolerance
-name: Fault-Injection Stress Board (Unknown ASIC + Fatal Power-GND Short & Floating
-  Pin)
+name: Compound Fault-Injection Stress Board (Unknown ASIC + Fatal Power-GND Short & Floating Pin)
 project_path: case4_fault_tolerance.eprj3
-goal: 'Inspect and diagnose the fault-injected board: detect unknown proprietary IC
-  U_UNKNOWN (MY_ASIC_9999 -> tier3_missing), detect fatal POWER_GND_SHORT and critical
+goal: 'Inspect and diagnose the compound fault-injected board: detect unknown proprietary
+  IC U_UNKNOWN (MY_ASIC_9999 -> tier3_missing), detect fatal POWER_GND_SHORT and
   FLOATING_PIN (U_UNKNOWN.OUT) topology faults, and safely refuse auto-fix.'
 expected_metrics: {}
 tunable_designators: []

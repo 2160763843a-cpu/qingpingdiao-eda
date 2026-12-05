@@ -1,9 +1,10 @@
 case_id: case1_power_regulator
-name: Power Regulator (AMS1117-3.3 LDO + Output Divider & SOA Check)
+name: Power Stage with LC + ESR/DCR Parasitics (AMS1117-3.3 + L1/C_OUT + SOA & Temp Corners)
 project_path: case1_power_regulator.eprj3
-goal: Tune R1 (0603, E24 standard series) in the AMS1117-3.3 regulated power stage
-  so VOUT DC voltage reaches 2.0V (±3%) under 5V VIN, verify 0603 SOA power derating
-  and -40/25/85C temperature sweep stability, and apply surgical ECO write-back.
+goal: Simulate the regulated power stage with realistic inductor DCR (L1 22uH) and
+  bulk electrolytic capacitor ESR (C_OUT 100uF), tune R1 (0603, E24) so VOUT reaches
+  2.0V (±3%) under 5V VIN, verify 0603/0805 SOA derating and -40/25/85C temperature
+  corners, and apply surgical ECO write-back.
 expected_metrics:
   dc_voltage:
     node: VOUT

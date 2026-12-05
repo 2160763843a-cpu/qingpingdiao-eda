@@ -363,3 +363,43 @@ def test_convergence_self_healing_floating_node(runner: NgspiceRunner) -> None:
     assert "v(vmid)" in res.waveforms
     # Capacitive divider 100n / 100n divides 5V pulse to ~2.5V
     assert max(res.waveforms["v(vmid)"]) > 2.0
+
+
+def test_dc_sweep_explicit_and_auto_fallback(runner: NgspiceRunner) -> None:
+    divider_netlist = (
+        "* DC sweep divider\n"
+        "V1 vin 0 DC 10\n"
+        "R1 vin vmid 1k\n"
+        "R2 vmid 0 1k\n"
+        ".end\n"
+    )
+    # 1. Auto-sweep fallback on V1 (0 -> 10V in 20 steps -> 21 points)
+    req_auto = SimulationRequest(sim_type="dc", probe_nodes=["vin", "vmid"])
+    res_auto = runner.run_netlist(divider_netlist, req_auto)
+    assert res_auto.ok is True, res_auto.error
+    assert "dc V1 0 10 0.5" in res_auto.netlist
+    assert len(res_auto.x_values) == 21
+    assert "v(vmid)" in res_auto.waveforms
+    assert res_auto.waveforms["v(vmid)"][0] == pytest.approx(0.0, abs=1e-4)
+    assert res_auto.waveforms["v(vmid)"][-1] == pytest.approx(5.0, abs=1e-4)
+
+    # 2. Explicit dc_start/dc_stop/dc_step via StimulusSpec params
+    req_explicit = SimulationRequest(
+        sim_type="dc",
+        stimuli=[
+            StimulusSpec(
+                name="V1",
+                node_pos="vin",
+                node_neg="0",
+                kind="dc",
+                params={"dc": 10.0, "dc_start": 2.0, "dc_stop": 6.0, "dc_step": 1.0},
+            )
+        ],
+        probe_nodes=["vmid"],
+    )
+    res_exp = runner.run_netlist(divider_netlist, req_explicit)
+    assert res_exp.ok is True, res_exp.error
+    assert "dc V1 2 6 1" in res_exp.netlist
+    assert len(res_exp.x_values) == 5
+    assert res_exp.waveforms["v(vmid)"][0] == pytest.approx(1.0, abs=1e-4)
+    assert res_exp.waveforms["v(vmid)"][-1] == pytest.approx(3.0, abs=1e-4)

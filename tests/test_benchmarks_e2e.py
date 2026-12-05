@@ -99,6 +99,21 @@ def test_load_all_four_benchmark_cases() -> None:
         assert case.goal.strip()
 
 
+def test_individual_case_yamls_match_cases_manifest() -> None:
+    """Consistency test (P0-5): each benchmarks/case*/case.yaml matches benchmarks/cases.yaml 100%."""
+    manifest_cases = load_benchmark_cases(CASES_YAML)
+    assert len(manifest_cases) == 4
+
+    for manifest_case in manifest_cases:
+        case_yaml = BENCHMARKS_DIR / manifest_case.case_id / "case.yaml"
+        assert case_yaml.is_file(), f"Missing individual case.yaml: {case_yaml.as_posix()}"
+        loaded = load_benchmark_cases(case_yaml)
+        assert len(loaded) == 1
+        assert loaded[0].model_dump() == manifest_case.model_dump(), (
+            f"{case_yaml.as_posix()} diverged from benchmarks/cases.yaml"
+        )
+
+
 def test_case1_power_regulator_e2e(tmp_path: Path) -> None:
     """Case 1: LC + ESR/DCR parasitics -> OP -> SOA + temp corners -> E24 opt -> ECO -> PASS -> HTML."""
     case = _load_case_map()["case1_power_regulator"]

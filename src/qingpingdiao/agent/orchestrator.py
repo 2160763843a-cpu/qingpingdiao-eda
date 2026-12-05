@@ -23,9 +23,12 @@ DEFAULT_SYSTEM_PROMPT = (
     "1. Inspect the schematic with `inspect_eprj3` to see components, values, and nets.\n"
     "2. Run `diagnose_root_cause` with explicit metric targets to measure baseline performance, "
     "sensitivity, SOA derating, and topology defects.\n"
-    "3. If a topology defect blocks safe tuning, report the root cause clearly instead of forcing "
-    "an unsafe ECO. Otherwise, run `optimize_circuit` on the tunable passive designators.\n"
-    "4. Apply verified standard-series updates back to disk with `apply_eco_and_verify`.\n"
+    "3. If a fatal topology defect (e.g. POWER_GND_SHORT or FLOATING_PIN) blocks safe tuning, "
+    "report the root cause clearly instead of forcing an unsafe ECO. If a safe topology patch is "
+    "needed (e.g. decoupling_cap, rc_snubber, bias_divider, series_damping), call "
+    "`apply_topology_patch_and_verify` to insert real components/wires into the .esch2 schematic "
+    "and verify via simulation. Otherwise, run `optimize_circuit` on the tunable passive designators.\n"
+    "4. Apply verified standard-series parameter updates back to disk with `apply_eco_and_verify`.\n"
     "5. When a report path is requested or appropriate, call `generate_diagnostic_report`.\n"
     "Never invent simulation numbers—base every conclusion on real tool outputs."
 )
@@ -55,6 +58,20 @@ def _summarize_tool_output(tool_name: str, raw: dict[str, Any], max_len: int = 2
         metrics = raw.get("metrics") or []
         passed_count = sum(1 for m in metrics if isinstance(m, dict) and m.get("passed"))
         summary = f"verified={verified}, metrics={passed_count}/{len(metrics)} passed"
+    elif tool_name == "apply_topology_patch_and_verify":
+        if raw.get("refused"):
+            fatal = raw.get("fatal_findings") or []
+            summary = f"REFUSED (fatal_findings={len(fatal)})"
+        else:
+            verified = raw.get("verified")
+            write_res = raw.get("topology_write_result") or {}
+            added = write_res.get("added_designators") or []
+            metrics = raw.get("metrics") or []
+            passed_count = sum(1 for m in metrics if isinstance(m, dict) and m.get("passed"))
+            summary = (
+                f"verified={verified}, added={added}, "
+                f"metrics={passed_count}/{len(metrics)} passed"
+            )
     elif tool_name == "optimize_circuit":
         tuned = raw.get("tuned_values") or {}
         summary = f"ok={raw.get('ok')}, tuned={tuned}"
@@ -80,7 +97,7 @@ def _is_tool_call_ok(tool_name: str, raw: dict[str, Any]) -> bool:
     """Determine whether a single tool invocation succeeded."""
     if raw.get("ok") is False:
         return False
-    if tool_name == "apply_eco_and_verify":
+    if tool_name in {"apply_eco_and_verify", "apply_topology_patch_and_verify"}:
         return bool(raw.get("verified", False))
     if tool_name in {
         "run_circuit_simulation",
@@ -114,12 +131,16 @@ def _compute_passed(evidence: list[tuple[str, dict[str, Any]]]) -> bool:
     if not evidence:
         return False
 
-    # 1. Highest authority: apply_eco_and_verify
-    eco_calls = [raw for name, raw in evidence if name == "apply_eco_and_verify"]
-    if eco_calls:
-        last_eco = eco_calls[-1]
-        if last_eco.get("verified") is True:
-            metrics = last_eco.get("metrics") or []
+    # 1. Highest authority: apply_eco_and_verify / apply_topology_patch_and_verify
+    writeback_calls = [
+        raw
+        for name, raw in evidence
+        if name in {"apply_eco_and_verify", "apply_topology_patch_and_verify"}
+    ]
+    if writeback_calls:
+        last_wb = writeback_calls[-1]
+        if last_wb.get("verified") is True and not last_wb.get("refused"):
+            metrics = last_wb.get("metrics") or []
             if metrics:
                 return all(isinstance(m, dict) and bool(m.get("passed")) for m in metrics)
             return True
@@ -481,9 +502,17 @@ class AgentOrchestrator:
             error = f"{type(exc).__name__}: {exc}"
 
         eco_applied = any(
-            name == "apply_eco_and_verify"
-            and bool(raw.get("verified"))
-            and bool((raw.get("eco_report") or {}).get("success"))
+            (
+                name == "apply_eco_and_verify"
+                and bool(raw.get("verified"))
+                and bool((raw.get("eco_report") or {}).get("success"))
+            )
+            or (
+                name == "apply_topology_patch_and_verify"
+                and bool(raw.get("verified"))
+                and not bool(raw.get("refused"))
+                and bool((raw.get("topology_write_result") or {}).get("ok"))
+            )
             for name, raw in evidence
         )
 

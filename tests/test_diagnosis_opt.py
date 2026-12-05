@@ -24,8 +24,10 @@ from qingpingdiao.analysis.optimizer import (
 from qingpingdiao.analysis.root_cause import hunt_worst_corners, rank_sensitivity
 from qingpingdiao.analysis.schemas import MetricTarget
 from qingpingdiao.eda import (
+    PinConnection,
     SchematicComponent,
     SchematicModel,
+    SchematicNet,
     parse_eprj3_project,
 )
 from qingpingdiao.spice import (
@@ -317,3 +319,60 @@ def test_live_ngspice_rc_filter_sensitivity_corners_and_optimization() -> None:
     assert opt.tuned_values["R1"] == "1.6k"
     assert abs(opt.after_metrics[0].measured - 1000.0) < 50.0
     assert opt.iterations > 0
+
+
+def test_hunt_worst_corners_includes_load_boundary_corners() -> None:
+    runner = NgspiceRunner()
+    if not runner.ready:
+        pytest.skip("ngspice executable not available in environment")
+
+    schematic = SchematicModel(
+        project_name="load_corner_test",
+        components=[
+            SchematicComponent(
+                id="r_ser",
+                designator="R1",
+                value="100",
+                numeric_value=100.0,
+                spice_value="100",
+                pins=[
+                    PinConnection(pin_number="1", pin_name="1", net_name="VIN", spice_node="VIN", position=(0, 0)),
+                    PinConnection(pin_number="2", pin_name="2", net_name="VOUT", spice_node="VOUT", position=(10, 0)),
+                ],
+            ),
+            SchematicComponent(
+                id="r_load",
+                designator="R_LOAD",
+                value="100",
+                numeric_value=100.0,
+                spice_value="100",
+                pins=[
+                    PinConnection(pin_number="1", pin_name="1", net_name="VOUT", spice_node="VOUT", position=(10, 0)),
+                    PinConnection(pin_number="2", pin_name="2", net_name="GND", spice_node="0", position=(10, -10)),
+                ],
+            ),
+        ],
+        nets={
+            "VIN": SchematicNet(name="VIN", spice_node="VIN"),
+            "VOUT": SchematicNet(name="VOUT", spice_node="VOUT"),
+            "GND": SchematicNet(name="GND", spice_node="0", is_ground=True),
+        },
+    )
+    resolved = resolve_models(schematic)
+    op_req = SimulationRequest(
+        sim_type="op",
+        stimuli=[StimulusSpec(name="VIN", node_pos="VIN", node_neg="0", kind="dc", params={"dc": 10.0})],
+        probe_nodes=["VOUT"],
+    )
+    target = MetricTarget(name="dc_voltage", node="VOUT", target_value=5.0, unit="V", tolerance_pct=10.0)
+
+    corners = hunt_worst_corners(schematic, resolved, op_req, [target], runner)
+    by_name = {c.corner_name: c for c in corners}
+
+    assert "Load_Light" in by_name
+    assert "Load_Heavy" in by_name
+    # R1=100, R_LOAD=200 -> VOUT = 6.667V; R1=100, R_LOAD=50 -> VOUT = 3.333V
+    assert by_name["Load_Light"].metrics[0].measured == pytest.approx(10.0 * 200.0 / 300.0, rel=1e-2)
+    assert by_name["Load_Heavy"].metrics[0].measured == pytest.approx(10.0 * 50.0 / 150.0, rel=1e-2)
+    assert by_name["Load_Light"].passed is False
+    assert by_name["Load_Heavy"].passed is False

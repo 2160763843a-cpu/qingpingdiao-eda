@@ -30,7 +30,14 @@ from qingpingdiao.analysis import (
     write_html_report,
 )
 from qingpingdiao.config import load_config
-from qingpingdiao.eda import apply_parameter_updates, parse_eprj3_project, parse_esch2_sheet
+from qingpingdiao.eda import (
+    EdaCliClient,
+    EdaCliError,
+    apply_parameter_updates,
+    detect_eda_cli,
+    parse_eprj3_project,
+    parse_esch2_sheet,
+)
 from qingpingdiao.spice import (
     NgspiceRunner,
     SimulationRequest,
@@ -121,6 +128,10 @@ def doctor() -> None:
 @app.command()
 def inspect(
     path: Annotated[Path, typer.Argument(help="工程目录、.eprj3 或 .esch2 文件路径")],
+    online: Annotated[
+        bool,
+        typer.Option("--online", help="通过本地 JLCEDA Pro CLI 执行在线原理图 DRC 检查"),
+    ] = False,
 ) -> None:
     """离线解析 .eprj3 / .esch2 原理图并输出器件、网络与静态规则检查摘要。"""
     if not path.exists():
@@ -166,6 +177,27 @@ def inspect(
     else:
         issue_table.add_row("[green]OK[/green]", "-", "未发现静态电气异常")
     console.print(issue_table)
+
+    if online:
+        install = detect_eda_cli()
+        if install is None or install.executable is None:
+            console.print("[yellow]在线 DRC 不可用: 未检测到本地 JLCEDA Pro CLI。[/yellow]")
+            return
+        try:
+            client = EdaCliClient(install.executable)
+            with client.session_context(project_path=path, headless=True) as sid:
+                drc_res = client.run_sch_drc(sid)
+            drc_table = Table(title="在线 JLCEDA Pro DRC 摘要")
+            drc_table.add_column("项目", style="cyan", no_wrap=True)
+            drc_table.add_column("结果")
+            if isinstance(drc_res, dict):
+                for k, v in drc_res.items():
+                    drc_table.add_row(str(k), str(v))
+            else:
+                drc_table.add_row("DRC Result", str(drc_res))
+            console.print(drc_table)
+        except (EdaCliError, OSError, RuntimeError) as exc:
+            console.print(f"[yellow]在线 DRC 执行失败（已保留离线解析结果）:[/yellow] {exc}")
 
 
 @app.command(name="setup-ngspice")

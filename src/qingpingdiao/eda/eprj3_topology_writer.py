@@ -11,12 +11,15 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
+from qingpingdiao.eda.cli_client import EdaCliClient, EdaCliError
+from qingpingdiao.eda.detector import detect_eda_cli
 from qingpingdiao.eda.eprj3_parser import (
     Esch2Document,
     Esch2Record,
     is_ground_net,
     parse_esch2_lines,
     parse_esch2_sheet,
+    resolve_project_sheets,
     split_documents,
     transform_pin_point,
 )
@@ -1542,16 +1545,207 @@ def _scan_page_counters(
     return max_ticket, max_z, max_gge, used_ids, part_id
 
 
+def _build_online_cli_payloads(
+    sheet_path: Path,
+    actions: list[TopologyPatchAction],
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[str], list[str]]:
+    """Build Source API component & wire dicts for online CLI topology write-back."""
+    existing_model = parse_esch2_sheet(sheet_path)
+    used_designators = {c.designator for c in existing_model.components}
+    existing_nets = set(existing_model.nets.keys())
+    all_nets_seen = set(existing_nets)
+    obstacles, bounds = _collect_sheet_obstacles(sheet_path)
+
+    comp_payloads: list[dict[str, Any]] = []
+    wire_payloads: list[dict[str, Any]] = []
+    added_designators: list[str] = []
+    touched_nets: list[str] = []
+
+    def _rec_net(name: str) -> None:
+        if name and name not in touched_nets:
+            touched_nets.append(name)
+
+    for act in actions:
+        slot_w, slot_h = 160, 120
+        sx, sy = _find_free_slot_from_obstacles(obstacles, bounds, width=slot_w, height=slot_h)
+        obstacles.append((sx, sy, sx + slot_w, sy + slot_h))
+
+        target_net = act.target_net.strip()
+        return_net = act.return_net.strip() or "GND"
+
+        if act.kind == "decoupling_cap":
+            prefix = act.designator_prefix.strip() or "C_DEC"
+            cap_des = _allocate_designator(prefix, used_designators)
+            cap_val = act.values.get("C", "100nF")
+            cx, cy = sx + 60, sy + 60
+            comp_payloads.append(
+                {"type": "CAP", "designator": cap_des, "value": cap_val, "x": cx, "y": cy, "rotation": 270}
+            )
+            wire_payloads.append({"net": target_net, "points": [[cx, cy + 20], [cx, cy + 40]]})
+            wire_payloads.append({"net": return_net, "points": [[cx, cy - 20], [cx, cy - 40]]})
+            added_designators.append(cap_des)
+            _rec_net(target_net)
+            _rec_net(return_net)
+
+        elif act.kind == "rc_snubber":
+            r_prefix = f"R_{act.designator_prefix.strip()}" if act.designator_prefix.strip() else "R_SNUB"
+            c_prefix = f"C_{act.designator_prefix.strip()}" if act.designator_prefix.strip() else "C_SNUB"
+            idx = _allocate_pair_index(
+                r_prefix, c_prefix, used_designators, used_nets=all_nets_seen, net_prefix="SNUB_"
+            )
+            r_des, c_des, snub_net = f"{r_prefix}{idx}", f"{c_prefix}{idx}", f"SNUB_{idx}"
+            rx, ry = sx + 50, sy + 90
+            cx, cy = sx + 100, sy + 50
+            comp_payloads.append(
+                {"type": "RES", "designator": r_des, "value": act.values.get("R", "22"), "x": rx, "y": ry, "rotation": 0}
+            )
+            comp_payloads.append(
+                {"type": "CAP", "designator": c_des, "value": act.values.get("C", "1nF"), "x": cx, "y": cy, "rotation": 270}
+            )
+            wire_payloads.append({"net": target_net, "points": [[rx - 40, ry], [rx - 20, ry]]})
+            wire_payloads.append({"net": snub_net, "points": [[rx + 20, ry], [cx, ry], [cx, cy + 20]]})
+            wire_payloads.append({"net": return_net, "points": [[cx, cy - 20], [cx, cy - 40]]})
+            added_designators.extend([r_des, c_des])
+            _rec_net(target_net)
+            _rec_net(snub_net)
+            _rec_net(return_net)
+
+        elif act.kind == "bias_divider":
+            if act.designator_prefix.strip():
+                top_prefix = f"R_{act.designator_prefix.strip()}_TOP"
+                bot_prefix = f"R_{act.designator_prefix.strip()}_BOT"
+            else:
+                top_prefix = "R_BIAS_TOP"
+                bot_prefix = "R_BIAS_BOT"
+            idx = _allocate_pair_index(top_prefix, bot_prefix, used_designators)
+            r_top_des, r_bot_des = f"{top_prefix}{idx}", f"{bot_prefix}{idx}"
+            supply_net = act.values.get("supply_net", "VCC").strip() or "VCC"
+            col_x = sx + 60
+            comp_payloads.append(
+                {"type": "RES", "designator": r_top_des, "value": act.values.get("R_top", "10k"), "x": col_x, "y": sy + 90, "rotation": 270}
+            )
+            comp_payloads.append(
+                {"type": "RES", "designator": r_bot_des, "value": act.values.get("R_bot", "10k"), "x": col_x, "y": sy + 40, "rotation": 270}
+            )
+            wire_payloads.append({"net": supply_net, "points": [[col_x, sy + 110], [col_x, sy + 120]]})
+            wire_payloads.append({"net": target_net, "points": [[col_x, sy + 70], [col_x, sy + 60], [col_x + 40, sy + 60]]})
+            wire_payloads.append({"net": return_net, "points": [[col_x, sy + 20], [col_x, sy + 10]]})
+            added_designators.extend([r_top_des, r_bot_des])
+            _rec_net(supply_net)
+            _rec_net(target_net)
+            _rec_net(return_net)
+
+        elif act.kind == "series_damping":
+            prefix = act.designator_prefix.strip() or "R_DAMP"
+            r_des = _allocate_designator(prefix, used_designators)
+            out_net = act.values.get("out_net", f"{target_net}_DAMP").strip() or f"{target_net}_DAMP"
+            rx, ry = sx + 80, sy + 60
+            comp_payloads.append(
+                {"type": "RES", "designator": r_des, "value": act.values.get("R", "10"), "x": rx, "y": ry, "rotation": 0}
+            )
+            wire_payloads.append({"net": target_net, "points": [[rx - 60, ry], [rx - 20, ry]]})
+            wire_payloads.append({"net": out_net, "points": [[rx + 20, ry], [rx + 60, ry]]})
+            added_designators.append(r_des)
+            _rec_net(target_net)
+            _rec_net(out_net)
+
+    added_nets = [n for n in touched_nets if n not in existing_nets]
+    return comp_payloads, wire_payloads, added_designators, added_nets
+
+
+def _try_online_cli_writeback(
+    target: Path,
+    sheet_path: Path,
+    actions: list[TopologyPatchAction],
+) -> tuple[TopologyWriteResult | None, str | None]:
+    """Attempt online topology write-back via local JLCEDA Pro CLI; return (result, warning)."""
+    install = detect_eda_cli()
+    if install is None or install.executable is None:
+        return None, "Online lceda-pro CLI not detected; falling back to offline_esch2."
+
+    try:
+        client = EdaCliClient(executable=install.executable)
+        doctor_info = client.doctor()
+        is_connected = bool(
+            isinstance(doctor_info, dict)
+            and (
+                doctor_info.get("connected") is True
+                or doctor_info.get("ok") is True
+                or doctor_info.get("ready") is True
+            )
+        )
+        if not is_connected:
+            return None, "Online lceda-pro CLI bridge not connected; falling back to offline_esch2."
+
+        project_target = target
+        project_id = target.stem
+        if not (target.is_file() and target.suffix.lower() == ".esch2"):
+            try:
+                proj_name, eprj_file, _ = resolve_project_sheets(target)
+                project_target = eprj_file
+                project_id = proj_name
+            except (OSError, ValueError):
+                pass
+
+        schematic_name = sheet_path.parent.name or "Schematic1"
+        page_name = sheet_path.stem or "P1"
+        comp_payloads, wire_payloads, added_designators, added_nets = _build_online_cli_payloads(
+            sheet_path, actions
+        )
+
+        with client.session_context(project_path=project_target, headless=True) as session_id:
+            resp = client.add_schematic_component_and_wires(
+                session_id=session_id,
+                project_id=project_id,
+                schematic_name=schematic_name,
+                page_name=page_name,
+                components=comp_payloads,
+                wires=wire_payloads,
+            )
+
+        if isinstance(resp, dict) and resp.get("ok") is False:
+            return None, f"Online CLI returned failure ({resp.get('error')}); falling back to offline_esch2."
+
+        summary = (
+            f"Applied {len(actions)} topology patch(es) via online JLCEDA Pro CLI to {sheet_path.name}: "
+            f"added {', '.join(added_designators)}"
+            + (f" and new net(s) {', '.join(added_nets)}" if added_nets else "")
+            + "."
+        )
+        return (
+            TopologyWriteResult(
+                ok=True,
+                channel="online_cli",
+                added_designators=added_designators,
+                added_nets=added_nets,
+                file_modified=str(sheet_path),
+                backup_path=None,
+                summary=summary,
+                warnings=[],
+            ),
+            None,
+        )
+    except (EdaCliError, OSError, RuntimeError) as exc:
+        return None, f"Online lceda-pro CLI failed ({exc}); falling back to offline_esch2."
+
+
 def apply_topology_patch_to_esch2(
     project_or_esch2_path: Path | str,
     actions: list[TopologyPatchAction],
     backup: bool = True,
+    *,
+    prefer_online_cli: bool = False,
 ) -> TopologyWriteResult:
     """Apply real schematic-level topology patches to an .esch2 sheet (or project's first sheet).
 
-    Inserts embedded `SYMBOL`/`DEVICE` docs if absent, allocates collision-free A4 sheet slots,
-    appends `COMPONENT` + `ATTR` + `WIRE` + `LINE` + `NET` records (and `GND` power flags) with
-    strictly increasing ticket numbers and unique 16-hex IDs, and writes atomically.
+    When ``prefer_online_cli=True``, probes ``EdaCliClient`` (``doctor`` connected) and invokes
+    ``add_schematic_component_and_wires(...)`` (``channel="online_cli"``), cleanly falling back
+    to ``"offline_esch2"`` if the CLI is unavailable or returns a failure.
+
+    In offline mode, inserts embedded ``SYMBOL``/``DEVICE`` docs if absent, allocates
+    collision-free A4 sheet slots, appends ``COMPONENT`` + ``ATTR`` + ``WIRE`` + ``LINE`` +
+    ``NET`` records (and ``GND`` power flags) with strictly increasing ticket numbers and unique
+    16-hex IDs, and writes atomically.
     """
     target = Path(project_or_esch2_path)
     sheet_paths = _resolve_target_sheets(target)
@@ -1564,6 +1758,14 @@ def apply_topology_patch_to_esch2(
             file_modified=str(sheet_path),
             summary="No topology actions requested.",
         )
+
+    fallback_warnings: list[str] = []
+    if prefer_online_cli:
+        online_res, warn = _try_online_cli_writeback(target, sheet_path, actions)
+        if online_res is not None:
+            return online_res
+        if warn:
+            fallback_warnings.append(warn)
 
     raw_text = sheet_path.read_bytes().decode("utf-8")
     raw_lines = raw_text.splitlines(keepends=True)
@@ -1619,7 +1821,7 @@ def apply_topology_patch_to_esch2(
 
     added_designators: list[str] = []
     touched_nets: list[str] = []
-    warnings: list[str] = []
+    warnings: list[str] = list(fallback_warnings)
 
     def _record_net(name: str) -> None:
         if name and name not in touched_nets:
@@ -1829,3 +2031,7 @@ def apply_topology_patch_to_esch2(
         summary=summary,
         warnings=warnings,
     )
+
+
+# Convenience alias supporting dual-channel (online_cli / offline_esch2) invocation
+apply_topology_patch = apply_topology_patch_to_esch2

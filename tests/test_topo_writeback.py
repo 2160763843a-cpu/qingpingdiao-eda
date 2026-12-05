@@ -5,11 +5,13 @@ import json
 import shutil
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
 
-from qingpingdiao.eda.cli_client import EdaCliClient
+from qingpingdiao import mcp_server
+from qingpingdiao.eda.cli_client import EdaCliClient, EdaCliError
+from qingpingdiao.eda.detector import EdaInstallation
 from qingpingdiao.eda.eprj3_parser import (
     parse_eprj3_project,
     parse_esch2_lines,
@@ -19,6 +21,7 @@ from qingpingdiao.eda.eprj3_parser import (
 from qingpingdiao.eda.eprj3_topology_writer import (
     TopologyPatchAction,
     TopologyWriteResult,
+    apply_topology_patch,
     apply_topology_patch_to_esch2,
     find_free_schematic_slot,
 )
@@ -368,3 +371,119 @@ def test_cli_client_add_schematic_component_and_wires_mock() -> None:
     }
     assert out["components"][0]["designator"] == "C_DEC1"
     assert len(out["wires"]) == 2
+
+
+def test_apply_topology_patch_online_cli_routing_and_fallback(tmp_path: Path) -> None:
+    proj_copy = tmp_path / "rc_filter_demo"
+    shutil.copytree(RC_DEMO_DIR, proj_copy)
+    eprj3_path = proj_copy / "rc_filter_demo.eprj3"
+
+    fake_install = EdaInstallation(
+        executable=Path("D:/lceda-pro/lceda-pro.exe"),
+        edition="JLCEDA Pro",
+        version="4.1.126",
+        source_api_supported=True,
+        wait_barriers_supported=True,
+    )
+    action = TopologyPatchAction(
+        kind="decoupling_cap",
+        target_net="VCC",
+        return_net="GND",
+        values={"C": "100nF"},
+    )
+
+    # 1. Online CLI connected -> routes to channel="online_cli"
+    mock_client = MagicMock()
+    mock_client.doctor.return_value = {"connected": True}
+    mock_client.session_context.return_value.__enter__.return_value = "sess-online-1"
+    mock_client.session_context.return_value.__exit__.return_value = None
+    mock_client.add_schematic_component_and_wires.return_value = {
+        "components": [{"id": "c1", "designator": "C_DEC1"}],
+        "wires": [{"id": "w1"}, {"id": "w2"}],
+    }
+
+    with (
+        patch("qingpingdiao.eda.eprj3_topology_writer.detect_eda_cli", return_value=fake_install),
+        patch("qingpingdiao.eda.eprj3_topology_writer.EdaCliClient", return_value=mock_client),
+    ):
+        online_res = apply_topology_patch(eprj3_path, [action], prefer_online_cli=True)
+
+    assert online_res.ok is True
+    assert online_res.channel == "online_cli"
+    assert online_res.added_designators == ["C_DEC1"]
+    assert online_res.warnings == []
+    mock_client.doctor.assert_called_once()
+    mock_client.add_schematic_component_and_wires.assert_called_once()
+
+    # 2. Online CLI error -> gracefully falls back to channel="offline_esch2" and patches disk
+    failing_client = MagicMock()
+    failing_client.doctor.return_value = {"connected": True}
+    failing_client.session_context.return_value.__enter__.return_value = "sess-online-2"
+    failing_client.session_context.return_value.__exit__.return_value = None
+    failing_client.add_schematic_component_and_wires.side_effect = EdaCliError(
+        code="BRIDGE_ERROR", message="timeout"
+    )
+
+    with (
+        patch("qingpingdiao.eda.eprj3_topology_writer.detect_eda_cli", return_value=fake_install),
+        patch("qingpingdiao.eda.eprj3_topology_writer.EdaCliClient", return_value=failing_client),
+    ):
+        fallback_res = apply_topology_patch(eprj3_path, [action], backup=True, prefer_online_cli=True)
+
+    assert fallback_res.ok is True
+    assert fallback_res.channel == "offline_esch2"
+    assert fallback_res.added_designators == ["C_DEC1"]
+    assert len(fallback_res.warnings) == 1
+    assert "offline_esch2" in fallback_res.warnings[0]
+
+    reloaded = parse_eprj3_project(eprj3_path)
+    assert reloaded.get_component("C_DEC1") is not None
+
+
+def test_mcp_session_cache_per_project_isolation_and_cir_export(tmp_path: Path) -> None:
+    proj_a = tmp_path / "proj_a"
+    proj_b = tmp_path / "proj_b"
+    shutil.copytree(RC_DEMO_DIR, proj_a)
+    shutil.copytree(CASE2_OPAMP_DIR, proj_b)
+    eprj_a = proj_a / "rc_filter_demo.eprj3"
+    eprj_b = proj_b / "case2_opamp_filter.eprj3"
+
+    mcp_server._PROJECT_SESSION_CACHES.clear()
+    mcp_server._SESSION_CACHE.clear()
+    mcp_server._LAST_PROJECT_KEY = None
+
+    targets = [{"name": "cutoff_hz", "node": "VOUT", "target_value": 1000.0, "unit": "Hz", "tolerance_pct": 5.0}]
+    diag_a = mcp_server.diagnose_root_cause(str(eprj_a), targets=targets, sim_type="ac")
+    diag_b = mcp_server.diagnose_root_cause(str(eprj_b), targets=targets, sim_type="ac")
+    assert diag_a["ok"] is True
+    assert diag_b["ok"] is True
+
+    key_a = mcp_server._project_cache_key(eprj_a)
+    key_b = mcp_server._project_cache_key(eprj_b)
+    assert key_a != key_b
+    assert key_a in mcp_server._PROJECT_SESSION_CACHES
+    assert key_b in mcp_server._PROJECT_SESSION_CACHES
+    # Project A cache has only R1/C1 confidences; Project B has U1 (LM358) — no cross-contamination!
+    assert "U1" not in mcp_server._PROJECT_SESSION_CACHES[key_a]["model_confidences"]
+    assert "U1" in mcp_server._PROJECT_SESSION_CACHES[key_b]["model_confidences"]
+    assert mcp_server._PROJECT_SESSION_CACHES[key_a].get("netlist_text")
+    assert mcp_server._PROJECT_SESSION_CACHES[key_b].get("netlist_text")
+
+    # Generating report for Project A after running Project B must hydrate Project A's netlist/cache
+    report_a_path = tmp_path / "report_a.html"
+    rep_a = mcp_server.generate_diagnostic_report(
+        report_data={
+            "project_name": "proj_a",
+            "goal_summary": "Verify Project A isolation",
+            "passed": True,
+        },
+        output_path=str(report_a_path),
+        project_path=str(eprj_a),
+    )
+    assert rep_a["ok"] is True
+    assert report_a_path.is_file()
+    cir_a_path = report_a_path.with_suffix(".cir")
+    assert cir_a_path.is_file()
+    cir_text = cir_a_path.read_text(encoding="utf-8")
+    assert "LM358" not in cir_text
+    assert "R1" in cir_text

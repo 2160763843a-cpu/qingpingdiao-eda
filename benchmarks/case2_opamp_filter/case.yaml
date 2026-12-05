@@ -1,17 +1,24 @@
 case_id: case2_opamp_filter
-name: Active Sensor AFE Filter (LM358 + RC LPF, Tornado Sensitivity & Missing Decoupling)
+name: 2nd-Order Sallen-Key Active LPF (LM358 Coupled R1+R2 Optimization & Real Decoupling Write-Back)
 project_path: case2_opamp_filter.eprj3
-goal: Diagnose the LM358 active low-pass sensor AFE (flagging missing VCC decoupling),
-  run AC sweep, Tornado sensitivity, and Monte Carlo tolerance analysis, and tune
-  R1 (E24) to move the VOUT -3dB cutoff frequency from ~159 Hz to 1000 Hz (±5%).
+goal: Diagnose the underdamped LM358 2nd-order Sallen-Key active low-pass filter
+  (flagging missing VCC decoupling), run 2-stage coupled multi-parameter E24 optimization
+  of R1 and R2 to simultaneously hit cutoff_hz = 1000 Hz (±5%) AND peaking_db <= 0.5 dB,
+  and write a real 100nF decoupling capacitor onto VCC-GND in the .esch2 schematic.
 expected_metrics:
   cutoff_hz:
     node: VOUT
     target_value: 1000.0
     unit: Hz
     tolerance_pct: 5.0
+  peaking_db:
+    node: VOUT
+    target_value: 0.0
+    unit: dB
+    max_value: 0.5
 tunable_designators:
 - R1
+- R2
 sim_type: ac
 stimuli:
 - name: VCC
@@ -25,6 +32,6 @@ stimuli:
   node_neg: '0'
   kind: ac
   params:
-    dc: 1.0
+    dc: 1.5
     mag: 1.0
 is_fault_case: false

@@ -9,6 +9,7 @@ import pytest
 import yaml
 
 from qingpingdiao.agent.benchmark import (
+    _prepare_sandbox,
     load_benchmark_cases,
     load_provider_configs,
     run_multi_model_benchmark,
@@ -19,6 +20,7 @@ from qingpingdiao.agent.schemas import (
     ProviderConfig,
     ToolCallRecord,
 )
+from qingpingdiao.eda import parse_eprj3_project
 
 
 def _create_dummy_eprj3_fixture(root: Path, name: str = "rc_filter.eprj3") -> Path:
@@ -489,3 +491,47 @@ def test_dry_run_mode_validates_without_calling_llm(tmp_path: Path) -> None:
     assert missing_summary.passed_providers == 0
     assert missing_summary.rows[0].passed is False
     assert missing_summary.rows[0].error is not None
+
+
+def test_prepare_sandbox_preserves_esch2_for_eprj3_file(tmp_path: Path) -> None:
+    """Regression test (P0-1): copying an .eprj3 file must copy its parent tree including .esch2."""
+    repo_root = Path(__file__).resolve().parents[1]
+    real_eprj3 = repo_root / "benchmarks" / "case1_power_regulator" / "case1_power_regulator.eprj3"
+    assert real_eprj3.is_file()
+
+    sandbox_dir = tmp_path / "sandbox_case1"
+    sandbox_target = _prepare_sandbox(real_eprj3, sandbox_dir)
+
+    assert sandbox_target == sandbox_dir / real_eprj3.name
+    assert sandbox_target.is_file()
+    esch2_files = list(sandbox_dir.rglob("*.esch2"))
+    assert esch2_files, "Expected .esch2 schematic files to be copied into sandbox"
+    assert (sandbox_dir / "sch" / "Schematic1" / "P1.esch2").is_file()
+
+    parsed = parse_eprj3_project(sandbox_target)
+    assert len(parsed.components) >= 2
+
+    # Also verify via run_multi_model_benchmark dry_run with .eprj3 file path
+    provider = ProviderConfig(
+        name="mock_vendor",
+        model="mock-model",
+        base_url="https://api.mock.local/v1",
+        api_key_env="MOCK_API_KEY",
+    )
+    case = BenchmarkCase(
+        case_id="case1_eprj3_file",
+        name="Case 1 File Path",
+        project_path=real_eprj3.as_posix(),
+        goal="Verify sandbox preserves .esch2",
+    )
+    out_dir = tmp_path / "bench_eprj3_file"
+    summary = run_multi_model_benchmark(
+        providers=[provider],
+        cases=[case],
+        output_dir=out_dir,
+        dry_run=True,
+    )
+    assert summary.passed_providers == 1
+    ev_project = out_dir / "mock_vendor_mock-model" / "case1_eprj3_file" / "project"
+    assert (ev_project / real_eprj3.name).is_file()
+    assert list(ev_project.rglob("*.esch2")), "Expected .esch2 inside benchmark evidence sandbox"

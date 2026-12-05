@@ -8,7 +8,13 @@ from typing import Any
 
 import httpx
 
-from qingpingdiao.agent.orchestrator import AgentOrchestrator
+from qingpingdiao.agent.orchestrator import (
+    DEFAULT_SYSTEM_PROMPT,
+    AgentOrchestrator,
+    _compute_passed,
+    _is_tool_call_ok,
+    _summarize_tool_output,
+)
 from qingpingdiao.agent.schemas import ProviderConfig
 from qingpingdiao.agent.tool_registry import (
     TOOL_DISPATCH,
@@ -630,3 +636,171 @@ def test_api_key_redaction_in_errors_and_answers() -> None:
     assert secret_key not in ok_result.final_answer
     assert secret_key not in ok_result.model_dump_json()
     assert "[REDACTED]" in ok_result.final_answer
+
+
+def test_topology_patch_orchestrator_helpers_and_prompt() -> None:
+    """Unit tests (P0-2) for apply_topology_patch_and_verify wiring in orchestrator helpers."""
+    assert "apply_topology_patch_and_verify" in DEFAULT_SYSTEM_PROMPT
+
+    verified_pass = {
+        "ok": True,
+        "refused": False,
+        "verified": True,
+        "topology_write_result": {"ok": True, "added_designators": ["R_SNUB1", "C_SNUB1"]},
+        "metrics": [{"name": "overshoot_pct", "passed": True}],
+    }
+    verified_fail_metric = {
+        "ok": True,
+        "refused": False,
+        "verified": False,
+        "topology_write_result": {"ok": True, "added_designators": ["R_SNUB1", "C_SNUB1"]},
+        "metrics": [{"name": "overshoot_pct", "passed": False}],
+    }
+    refused_fatal = {
+        "ok": False,
+        "refused": True,
+        "verified": False,
+        "fatal_findings": [{"code": "POWER_GND_SHORT", "severity": "fatal"}],
+    }
+
+    summary_ok = _summarize_tool_output("apply_topology_patch_and_verify", verified_pass)
+    assert "verified=True" in summary_ok
+    assert "R_SNUB1" in summary_ok
+    assert "1/1 passed" in summary_ok
+
+    summary_refused = _summarize_tool_output("apply_topology_patch_and_verify", refused_fatal)
+    assert "REFUSED" in summary_refused
+    assert "fatal_findings=1" in summary_refused
+
+    assert _is_tool_call_ok("apply_topology_patch_and_verify", verified_pass) is True
+    assert _is_tool_call_ok("apply_topology_patch_and_verify", verified_fail_metric) is False
+    assert _is_tool_call_ok("apply_topology_patch_and_verify", refused_fatal) is False
+
+    assert _compute_passed([("apply_topology_patch_and_verify", verified_pass)]) is True
+    assert (
+        _compute_passed(
+            [
+                (
+                    "apply_topology_patch_and_verify",
+                    {"ok": True, "refused": False, "verified": True, "metrics": []},
+                )
+            ]
+        )
+        is True
+    )
+    assert _compute_passed([("apply_topology_patch_and_verify", verified_fail_metric)]) is False
+    assert _compute_passed([("apply_topology_patch_and_verify", refused_fatal)]) is False
+
+
+def test_openai_topology_patch_only_scores_passed_and_eco_applied(tmp_path: Path) -> None:
+    """End-to-end (P0-2): verified topology-patch-only session (no R/C tuning) scores passed & eco_applied."""
+    case3_src = REPO_ROOT / "benchmarks" / "case3_mcu_pwm_adc"
+    project_copy = tmp_path / "case3_mcu_pwm_adc"
+    shutil.copytree(case3_src, project_copy)
+    eprj_path = project_copy / "case3_mcu_pwm_adc.eprj3"
+
+    turn_state = {"call": 0}
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        turn_state["call"] += 1
+        step = turn_state["call"]
+        if step == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": None,
+                                "tool_calls": [
+                                    {
+                                        "id": "call_topo_1",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "apply_topology_patch_and_verify",
+                                            "arguments": json.dumps(
+                                                {
+                                                    "path": str(eprj_path),
+                                                    "actions": [
+                                                        {
+                                                            "kind": "rc_snubber",
+                                                            "target_net": "VDS",
+                                                            "return_net": "GND",
+                                                            "values": {"R": "47", "C": "10nF"},
+                                                            "reason": "Damp VDS inductive ringing",
+                                                        }
+                                                    ],
+                                                    "sim_type": "tran",
+                                                    "stimuli": [
+                                                        {
+                                                            "name": "VBUS",
+                                                            "node_pos": "VBUS",
+                                                            "node_neg": "0",
+                                                            "kind": "dc",
+                                                            "params": {"dc": 12.0},
+                                                        },
+                                                        {
+                                                            "name": "VPWM",
+                                                            "node_pos": "PWM_IN",
+                                                            "node_neg": "0",
+                                                            "kind": "pulse",
+                                                            "params": {
+                                                                "v1": 0.0,
+                                                                "v2": 5.0,
+                                                                "td": 0.0,
+                                                                "tr": "20n",
+                                                                "tf": "20n",
+                                                                "pw": "25u",
+                                                                "per": "50u",
+                                                            },
+                                                        },
+                                                    ],
+                                                    "backup": True,
+                                                }
+                                            ),
+                                        },
+                                    }
+                                ],
+                            }
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "Applied RC snubber topology patch and verified in ngspice.",
+                        }
+                    }
+                ]
+            },
+        )
+
+    provider = ProviderConfig(
+        name="mock-openai",
+        model="gpt-4o-mini",
+        base_url="https://api.mock.local/v1",
+        api_key_env="MOCK_OPENAI_KEY",
+        protocol="openai",
+    )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        orchestrator = AgentOrchestrator(provider, api_key="sk-mock-key", http_client=client)
+        result = orchestrator.run(
+            str(eprj_path),
+            "Add RC snubber onto VDS-GND to damp inductive switching ringing.",
+        )
+
+    assert result.ok is True
+    assert result.passed is True
+    assert result.eco_applied is True
+    assert result.turns == 2
+    assert len(result.tool_calls) == 1
+    assert result.tool_calls[0].tool_name == "apply_topology_patch_and_verify"
+    assert result.tool_calls[0].ok is True
+    assert "R_SNUB1" in result.tool_calls[0].result_summary

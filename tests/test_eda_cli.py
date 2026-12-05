@@ -5,10 +5,13 @@ import json
 import subprocess
 from pathlib import Path
 from typing import Any
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import pytest
+from typer.testing import CliRunner
 
+from qingpingdiao import mcp_server
+from qingpingdiao.cli import app as cli_app
 from qingpingdiao.eda.cli_client import EdaCliClient, EdaCliError
 from qingpingdiao.eda.detector import (
     EdaInstallation,
@@ -355,3 +358,77 @@ def test_live_eda_cli_detect_mode_and_format_validate() -> None:
     assert isinstance(validation, dict)
     assert "input" in validation
     assert "docs" in validation
+
+
+# ---------------------------------------------------------------------------
+# Online DRC wiring tests (MCP inspect_eprj3 & CLI `qpd inspect --online`)
+# ---------------------------------------------------------------------------
+
+
+def test_mcp_inspect_eprj3_online_drc_and_offline_degradation() -> None:
+    sample_project = REPO_ROOT / "samples" / "rc_filter_demo" / "rc_filter_demo.eprj3"
+    fake_install = EdaInstallation(
+        executable=Path("D:/lceda-pro/lceda-pro.exe"),
+        edition="JLCEDA Pro",
+        version="4.1.126",
+        source_api_supported=True,
+        wait_barriers_supported=True,
+    )
+
+    mock_client = MagicMock()
+    mock_client.doctor.return_value = {"connected": True}
+    mock_client.session_context.return_value.__enter__.return_value = "sess-drc-1"
+    mock_client.session_context.return_value.__exit__.return_value = None
+    mock_client.run_sch_drc.return_value = {"passed": True, "errors": 0, "warnings": 0}
+
+    with (
+        patch("qingpingdiao.mcp_server.detect_eda_cli", return_value=fake_install),
+        patch("qingpingdiao.mcp_server.EdaCliClient", return_value=mock_client),
+    ):
+        res = mcp_server.inspect_eprj3(str(sample_project), run_online_drc=True)
+
+    assert res["online_drc"]["ok"] is True
+    assert res["online_drc"]["available"] is True
+    assert res["online_drc"]["result"]["errors"] == 0
+    mock_client.run_sch_drc.assert_called_once_with("sess-drc-1")
+
+    # Graceful offline degradation when CLI is unavailable
+    with patch("qingpingdiao.mcp_server.detect_eda_cli", return_value=None):
+        degraded = mcp_server.inspect_eprj3(str(sample_project), run_online_drc=True)
+    assert degraded["online_drc"]["ok"] is False
+    assert degraded["online_drc"]["available"] is False
+    assert len(degraded["components"]) >= 2
+
+
+def test_cli_inspect_online_flag_with_mocked_drc() -> None:
+    sample_project = REPO_ROOT / "samples" / "rc_filter_demo" / "rc_filter_demo.eprj3"
+    runner = CliRunner()
+    fake_install = EdaInstallation(
+        executable=Path("D:/lceda-pro/lceda-pro.exe"),
+        edition="JLCEDA Pro",
+        version="4.1.126",
+        source_api_supported=True,
+        wait_barriers_supported=True,
+    )
+
+    mock_client = MagicMock()
+    mock_client.session_context.return_value.__enter__.return_value = "sess-cli-drc"
+    mock_client.session_context.return_value.__exit__.return_value = None
+    mock_client.run_sch_drc.return_value = {"passed": True, "errors": 0}
+
+    with (
+        patch("qingpingdiao.cli.detect_eda_cli", return_value=fake_install),
+        patch("qingpingdiao.cli.EdaCliClient", return_value=mock_client),
+    ):
+        res = runner.invoke(cli_app, ["inspect", str(sample_project), "--online"])
+
+    assert res.exit_code == 0, res.stdout
+    assert "DRC" in res.stdout
+    assert "passed" in res.stdout
+    mock_client.run_sch_drc.assert_called_once_with("sess-cli-drc")
+
+    # Graceful degradation when CLI not installed
+    with patch("qingpingdiao.cli.detect_eda_cli", return_value=None):
+        res_off = runner.invoke(cli_app, ["inspect", str(sample_project), "--online"])
+    assert res_off.exit_code == 0, res_off.stdout
+    assert "在线 DRC 不可用" in res_off.stdout

@@ -1,6 +1,7 @@
 """MCP server entry point (`qpd-mcp`) for QingPingDiao."""
 from __future__ import annotations
 
+import inspect
 from pathlib import Path
 from typing import Any, Literal
 
@@ -45,10 +46,45 @@ from qingpingdiao.spice import (
 
 mcp = MCPServer("qingpingdiao")
 
-# In-process session cache so `generate_diagnostic_report` automatically hydrates
-# full-resolution waveforms, corners, SOA checks, and ECO diffs without requiring
-# an LLM to copy-paste hundreds of floats through tool arguments.
+# Per-project session cache keyed by resolved project path so consecutive or multi-project
+# runs never cross-contaminate waveforms, corners, SOA checks, netlists, or ECO diffs.
+_PROJECT_SESSION_CACHES: dict[str, dict[str, Any]] = {}
+_LAST_PROJECT_KEY: str | None = None
+# Backward-compatible mirror of the most recently active project's session cache.
 _SESSION_CACHE: dict[str, Any] = {}
+
+
+def _project_cache_key(path: str | Path) -> str:
+    """Normalize a project/sheet path into a stable per-project cache key."""
+    resolved = Path(path).resolve()
+    if resolved.is_file() and resolved.suffix.lower() == ".eprj3":
+        return str(resolved.parent)
+    return str(resolved)
+
+
+def _get_project_cache(
+    path: str | Path | None = None,
+    *,
+    reset: bool = False,
+) -> dict[str, Any]:
+    """Return the isolated session cache dict for ``path`` (or last active project)."""
+    global _LAST_PROJECT_KEY
+    if path is not None:
+        key = _project_cache_key(path)
+        _LAST_PROJECT_KEY = key
+        if reset or key not in _PROJECT_SESSION_CACHES:
+            _PROJECT_SESSION_CACHES[key] = {}
+        return _PROJECT_SESSION_CACHES[key]
+    if _LAST_PROJECT_KEY is not None and _LAST_PROJECT_KEY in _PROJECT_SESSION_CACHES:
+        return _PROJECT_SESSION_CACHES[_LAST_PROJECT_KEY]
+    return _SESSION_CACHE
+
+
+def _sync_legacy_cache(cache: dict[str, Any]) -> None:
+    """Keep the legacy `_SESSION_CACHE` dict synchronized with the active project cache."""
+    if cache is not _SESSION_CACHE:
+        _SESSION_CACHE.clear()
+        _SESSION_CACHE.update(cache)
 
 
 def _format_convergence_summary(attempts: list[Any]) -> str:
@@ -170,10 +206,55 @@ def check_environment() -> dict[str, Any]:
 
 
 @mcp.tool()
-def inspect_eprj3(path: str) -> dict[str, Any]:
-    """Parse an offline .eprj3 project or .esch2 schematic sheet and return structured topology."""
+def inspect_eprj3(path: str, run_online_drc: bool = False) -> dict[str, Any]:
+    """Parse an offline .eprj3 project or .esch2 schematic sheet and return structured topology.
+
+    When ``run_online_drc=True``, also attempts to run online schematic DRC via ``EdaCliClient``
+    (gracefully degrading when offline or when JLCEDA Pro CLI is unavailable).
+    """
     model = _load_schematic(path)
-    return model.model_dump(mode="json")
+    payload = model.model_dump(mode="json")
+    if run_online_drc:
+        eda_install = detect_eda_cli()
+        if eda_install is None or eda_install.executable is None:
+            payload["online_drc"] = {
+                "ok": False,
+                "available": False,
+                "error": "JLCEDA Pro / EasyEDA Pro CLI not found.",
+            }
+        else:
+            try:
+                client = EdaCliClient(eda_install.executable)
+                doctor_info = client.doctor()
+                is_connected = bool(
+                    isinstance(doctor_info, dict)
+                    and (
+                        doctor_info.get("connected") is True
+                        or doctor_info.get("ok") is True
+                        or doctor_info.get("ready") is True
+                    )
+                )
+                if not is_connected:
+                    payload["online_drc"] = {
+                        "ok": False,
+                        "available": False,
+                        "error": "JLCEDA Pro CLI bridge is not connected.",
+                    }
+                else:
+                    with client.session_context(project_path=Path(path), headless=True) as sid:
+                        drc_result = client.run_sch_drc(sid)
+                    payload["online_drc"] = {
+                        "ok": True,
+                        "available": True,
+                        "result": drc_result,
+                    }
+            except (EdaCliError, OSError, RuntimeError) as exc:
+                payload["online_drc"] = {
+                    "ok": False,
+                    "available": False,
+                    "error": str(exc),
+                }
+    return payload
 
 
 @mcp.tool()
@@ -201,6 +282,10 @@ def run_circuit_simulation(
     resolved = resolve_models(model, custom_specs=custom_specs)
     req = _build_simulation_request(model, sim_type=sim_type, stimuli=stimuli, probe_nodes=probe_nodes)
     result = NgspiceRunner().run_schematic(model, resolved, req, param_overrides=param_overrides)
+    if result.netlist:
+        cache = _get_project_cache(path)
+        cache["netlist_text"] = result.netlist
+        _sync_legacy_cache(cache)
     return result.model_dump(mode="json")
 
 
@@ -254,8 +339,8 @@ def diagnose_root_cause(
     model_conf = {m.designator: m.confidence for m in resolved.models}
     conv_summary = _format_convergence_summary(sim_res.convergence_attempts)
 
-    _SESSION_CACHE.clear()
-    _SESSION_CACHE.update(
+    cache = _get_project_cache(path, reset=True)
+    cache.update(
         {
             "before_metrics": [m.model_dump(mode="json") for m in metrics],
             "before_waveform": dict(sim_res.waveforms),
@@ -269,6 +354,9 @@ def diagnose_root_cause(
             "convergence_summary": conv_summary,
         }
     )
+    if sim_res.netlist:
+        cache["netlist_text"] = sim_res.netlist
+    _sync_legacy_cache(cache)
 
     return {
         "ok": sim_res.ok,
@@ -315,6 +403,7 @@ def optimize_circuit(
         series=typed_series,
     )
     payload = opt_res.model_dump(mode="json")
+    cache = _get_project_cache(path)
     if include_embedded:
         first_target = parsed_targets[0] if parsed_targets else None
         r_src = _estimate_source_impedance(
@@ -332,9 +421,10 @@ def optimize_circuit(
             target_cutoff_hz=target_fc,
         )
         payload["embedded"] = emb.model_dump(mode="json")
-        _SESSION_CACHE["embedded"] = payload["embedded"]
+        cache["embedded"] = payload["embedded"]
     if opt_res.soa_checks:
-        _SESSION_CACHE["soa_checks"] = [s.model_dump(mode="json") for s in opt_res.soa_checks]
+        cache["soa_checks"] = [s.model_dump(mode="json") for s in opt_res.soa_checks]
+    _sync_legacy_cache(cache)
     return payload
 
 
@@ -365,6 +455,7 @@ def apply_eco_and_verify(
     sim_res = sim_runner.run_schematic(reloaded, resolved, req)
     metrics = evaluate_targets(sim_res, parsed_targets) if parsed_targets else []
 
+    cache = _get_project_cache(target_path)
     if parsed_targets and sim_res.ok:
         after_corners = hunt_worst_corners(
             reloaded,
@@ -373,7 +464,7 @@ def apply_eco_and_verify(
             parsed_targets,
             sim_runner,
         )
-        _SESSION_CACHE["corners"] = [c.model_dump(mode="json") for c in after_corners]
+        cache["corners"] = [c.model_dump(mode="json") for c in after_corners]
         soa_sim = sim_res
         if not sim_res.branch_stresses:
             op_req = _build_simulation_request(reloaded, sim_type="op", stimuli=stimuli, probe_nodes=probe_nodes or None)
@@ -381,7 +472,7 @@ def apply_eco_and_verify(
             if op_res.ok and op_res.branch_stresses:
                 soa_sim = op_res
         if soa_sim.ok:
-            _SESSION_CACHE["soa_checks"] = [s.model_dump(mode="json") for s in check_soa_derating(reloaded, soa_sim)]
+            cache["soa_checks"] = [s.model_dump(mode="json") for s in check_soa_derating(reloaded, soa_sim)]
 
     format_validation: dict[str, Any] | None = None
     eda_install = detect_eda_cli()
@@ -397,16 +488,19 @@ def apply_eco_and_verify(
         and sim_res.ok
         and (all(m.passed for m in metrics) if metrics else True)
     )
-    _SESSION_CACHE["after_waveform"] = dict(sim_res.waveforms)
+    cache["after_waveform"] = dict(sim_res.waveforms)
     if metrics:
-        _SESSION_CACHE["after_metrics"] = [m.model_dump(mode="json") for m in metrics]
-    if sim_res.x_values and not _SESSION_CACHE.get("x_values"):
-        _SESSION_CACHE["x_values"] = list(sim_res.x_values)
-        _SESSION_CACHE["x_name"] = sim_res.x_name or ("freq" if sim_type == "ac" else "time")
+        cache["after_metrics"] = [m.model_dump(mode="json") for m in metrics]
+    if sim_res.x_values and not cache.get("x_values"):
+        cache["x_values"] = list(sim_res.x_values)
+        cache["x_name"] = sim_res.x_name or ("freq" if sim_type == "ac" else "time")
     if eco_report.changes:
-        _SESSION_CACHE["eco_changes"] = [c.model_dump(mode="json") for c in eco_report.changes]
+        cache["eco_changes"] = [c.model_dump(mode="json") for c in eco_report.changes]
     if sim_res.convergence_attempts:
-        _SESSION_CACHE["convergence_summary"] = _format_convergence_summary(sim_res.convergence_attempts)
+        cache["convergence_summary"] = _format_convergence_summary(sim_res.convergence_attempts)
+    if sim_res.netlist:
+        cache["netlist_text"] = sim_res.netlist
+    _sync_legacy_cache(cache)
 
     return {
         "verified": verified,
@@ -426,17 +520,22 @@ def apply_topology_patch_and_verify(
     sim_type: str = "ac",
     stimuli: list[dict[str, Any]] | None = None,
     backup: bool = True,
+    prefer_online_cli: bool = False,
 ) -> dict[str, Any]:
     """Apply real schematic-level topology patches to .eprj3/.esch2, re-parse, and re-simulate.
 
     Refuses to write if `diagnose_topology` detects any fatal (`safe_to_auto_fix=False`) defect.
+    When ``prefer_online_cli=True``, attempts online ``lceda-pro`` CLI write-back first and
+    cleanly falls back to offline ``.esch2`` write-back if unavailable.
     """
     target_path = Path(path)
+    cache = _get_project_cache(target_path)
     initial_model = _load_schematic(target_path)
     pre_findings = diagnose_topology(initial_model)
     fatal_findings = [f for f in pre_findings if f.severity == "fatal" and not f.safe_to_auto_fix]
     if fatal_findings:
-        _SESSION_CACHE["topology_findings"] = [f.model_dump(mode="json") for f in pre_findings]
+        cache["topology_findings"] = [f.model_dump(mode="json") for f in pre_findings]
+        _sync_legacy_cache(cache)
         return {
             "ok": False,
             "refused": True,
@@ -450,7 +549,12 @@ def apply_topology_patch_and_verify(
         }
 
     parsed_actions = [TopologyPatchAction.model_validate(item) for item in actions]
-    write_result = apply_topology_patch_to_esch2(target_path, parsed_actions, backup=backup)
+    write_result = apply_topology_patch_to_esch2(
+        target_path,
+        parsed_actions,
+        backup=backup,
+        prefer_online_cli=prefer_online_cli,
+    )
 
     reloaded = _load_schematic(target_path)
     resolved = resolve_models(reloaded)
@@ -482,15 +586,15 @@ def apply_topology_patch_and_verify(
         and (all(m.passed for m in metrics) if metrics else True)
     )
 
-    _SESSION_CACHE["after_waveform"] = dict(sim_res.waveforms)
+    cache["after_waveform"] = dict(sim_res.waveforms)
     if metrics:
-        _SESSION_CACHE["after_metrics"] = [m.model_dump(mode="json") for m in metrics]
-    if sim_res.x_values and not _SESSION_CACHE.get("x_values"):
-        _SESSION_CACHE["x_values"] = list(sim_res.x_values)
-        _SESSION_CACHE["x_name"] = sim_res.x_name or ("freq" if sim_type == "ac" else "time")
-    _SESSION_CACHE["topology_findings"] = [f.model_dump(mode="json") for f in post_findings]
+        cache["after_metrics"] = [m.model_dump(mode="json") for m in metrics]
+    if sim_res.x_values and not cache.get("x_values"):
+        cache["x_values"] = list(sim_res.x_values)
+        cache["x_name"] = sim_res.x_name or ("freq" if sim_type == "ac" else "time")
+    cache["topology_findings"] = [f.model_dump(mode="json") for f in post_findings]
 
-    existing_eco = list(_SESSION_CACHE.get("eco_changes") or [])
+    existing_eco = list(cache.get("eco_changes") or [])
     for des in write_result.added_designators:
         comp = reloaded.get_component(des)
         existing_eco.append(
@@ -504,9 +608,12 @@ def apply_topology_patch_and_verify(
             }
         )
     if existing_eco:
-        _SESSION_CACHE["eco_changes"] = existing_eco
+        cache["eco_changes"] = existing_eco
     if sim_res.convergence_attempts:
-        _SESSION_CACHE["convergence_summary"] = _format_convergence_summary(sim_res.convergence_attempts)
+        cache["convergence_summary"] = _format_convergence_summary(sim_res.convergence_attempts)
+    if sim_res.netlist:
+        cache["netlist_text"] = sim_res.netlist
+    _sync_legacy_cache(cache)
 
     return {
         "ok": write_result.ok and sim_res.ok,
@@ -525,13 +632,18 @@ def apply_topology_patch_and_verify(
 def generate_diagnostic_report(
     report_data: dict[str, Any],
     output_path: str,
+    project_path: str | None = None,
 ) -> dict[str, Any]:
     """Render and write a single-file offline interactive HTML diagnostic report.
 
     Automatically hydrates full-resolution waveforms, corners, SOA checks, sensitivity,
-    topology findings, and ECO changes from the current session cache when omitted.
+    topology findings, ECO changes, and reproducible SPICE netlist from the per-project
+    session cache when omitted.
     """
     merged = dict(report_data)
+    resolved_proj = project_path or merged.pop("project_path", None)
+    cache = _get_project_cache(resolved_proj)
+
     for key in (
         "before_metrics",
         "after_metrics",
@@ -547,16 +659,29 @@ def generate_diagnostic_report(
         "convergence_summary",
         "embedded",
     ):
-        if not merged.get(key) and _SESSION_CACHE.get(key):
-            merged[key] = _SESSION_CACHE[key]
-    if not merged.get("x_name") and _SESSION_CACHE.get("x_name"):
-        merged["x_name"] = _SESSION_CACHE["x_name"]
+        if not merged.get(key) and cache.get(key):
+            merged[key] = cache[key]
+    if not merged.get("x_name") and cache.get("x_name"):
+        merged["x_name"] = cache["x_name"]
 
+    netlist_text = merged.pop("netlist_text", None) or cache.get("netlist_text")
     data = DiagnosticReportData.model_validate(merged)
-    written = write_html_report(data, Path(output_path))
+
+    out_path = Path(output_path)
+    sig = inspect.signature(write_html_report)
+    if "netlist_text" in sig.parameters:
+        written = write_html_report(data, out_path, netlist_text=netlist_text)
+    else:
+        written = write_html_report(data, out_path)
+        if netlist_text:
+            cir_fallback = written.with_suffix(".cir")
+            cir_fallback.write_text(str(netlist_text), encoding="utf-8")
+
+    cir_path = written.with_suffix(".cir")
     return {
         "ok": True,
         "output_path": written.as_posix(),
+        "cir_path": cir_path.as_posix() if cir_path.is_file() else None,
         "bytes": written.stat().st_size,
     }
 

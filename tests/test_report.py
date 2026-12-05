@@ -5,7 +5,11 @@ import json
 import re
 from pathlib import Path
 
-from qingpingdiao.analysis.report import render_html_report, write_html_report
+from qingpingdiao.analysis.report import (
+    generate_html_report,
+    render_html_report,
+    write_html_report,
+)
 from qingpingdiao.analysis.schemas import (
     CornerResult,
     DiagnosticReportData,
@@ -327,3 +331,21 @@ def test_write_html_report_writes_utf8_file(tmp_path: Path) -> None:
     content = out_file.read_text(encoding="utf-8")
     assert "清平调 · QingPingDiao 电路仿真诊断报告" in content
     assert "RC_LPF_1kHz_Demo" in content
+    assert not out_file.with_suffix(".cir").exists()
+
+
+def test_write_html_report_exports_reproducible_cir_netlist(tmp_path: Path) -> None:
+    data = _build_rich_report_data()
+    out_file = tmp_path / "reports" / "case1_diag.html"
+    sample_netlist = "* Reproducible test deck\nV1 vin 0 DC 5\nR1 vin vout 1k\n.end\n"
+
+    returned = generate_html_report(data, out_file, netlist_text=sample_netlist)
+
+    assert returned == out_file
+    cir_file = out_file.with_suffix(".cir")
+    assert cir_file.is_file()
+    assert cir_file.read_text(encoding="utf-8") == sample_netlist
+
+    html_content = out_file.read_text(encoding="utf-8")
+    assert "case1_diag.cir" in html_content
+    assert "Reproducible Netlist" in html_content

@@ -1254,7 +1254,11 @@ def _render_plain_summary(data: DiagnosticReportData) -> str:
     )
 
 
-def render_html_report(data: DiagnosticReportData) -> str:
+def render_html_report(
+    data: DiagnosticReportData,
+    *,
+    cir_filename: str | None = None,
+) -> str:
     """Render a 100% self-contained single-file offline interactive HTML diagnostic report."""
     active_metrics = data.after_metrics if data.after_metrics else data.before_metrics
     passed_metrics = sum(1 for m in active_metrics if m.passed)
@@ -1281,6 +1285,12 @@ def render_html_report(data: DiagnosticReportData) -> str:
         f'<div class="conf-list"><span class="muted">模型置信度 (Model Confidence):</span>'
         f"{conf_badges}</div>"
         if conf_badges
+        else ""
+    )
+    cir_section = (
+        '<div><span class="muted">可复现 SPICE 网表 (Reproducible Netlist):</span> '
+        f'<span class="pill pill-info mono">{_esc(cir_filename)}</span></div>'
+        if cir_filename
         else ""
     )
 
@@ -1350,6 +1360,7 @@ def render_html_report(data: DiagnosticReportData) -> str:
         <span class="muted">收敛自愈状态 (Convergence Self-Healing):</span>
         <span class="mono">{_esc(convergence_text)}</span>
       </div>
+      {cir_section}
       {conf_section}
     </div>
     {_render_plain_summary(data)}
@@ -1427,9 +1438,29 @@ def render_html_report(data: DiagnosticReportData) -> str:
     return html_doc
 
 
-def write_html_report(data: DiagnosticReportData, output_path: Path) -> Path:
-    """Render and write the offline HTML diagnostic report to ``output_path`` as UTF-8."""
+def write_html_report(
+    data: DiagnosticReportData,
+    output_path: Path,
+    netlist_text: str | None = None,
+) -> Path:
+    """Render and write the offline HTML diagnostic report to ``output_path`` as UTF-8.
+
+    When ``netlist_text`` (or ``data.netlist`` if present) is non-empty, also writes
+    a reproducible ``<output_path.stem>.cir`` SPICE netlist alongside the HTML file
+    and embeds a reference badge in the report header.
+    """
     path = Path(output_path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(render_html_report(data), encoding="utf-8")
+
+    effective_netlist = netlist_text if netlist_text is not None else getattr(data, "netlist", None)
+    cir_filename: str | None = None
+    if isinstance(effective_netlist, str) and effective_netlist.strip():
+        cir_path = path.with_suffix(".cir")
+        cir_path.write_text(effective_netlist, encoding="utf-8")
+        cir_filename = cir_path.name
+
+    path.write_text(render_html_report(data, cir_filename=cir_filename), encoding="utf-8")
     return path
+
+
+generate_html_report = write_html_report
