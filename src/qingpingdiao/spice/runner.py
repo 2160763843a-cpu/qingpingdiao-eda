@@ -109,6 +109,42 @@ def _order_component_pins(
     return [_sanitize_node(p.spice_node) for p in pins]
 
 
+def _merge_parallel_dc_ac_stimuli(stimuli: list[StimulusSpec]) -> list[StimulusSpec]:
+    """Merge parallel DC + AC voltage sources on the same (pos, neg) nodes.
+
+    LLMs frequently emit two separate stimuli on ``VIN`` (one DC bias source and one
+    AC excitation source); in SPICE two parallel ideal voltage sources short out the AC
+    signal. Merging them into one ``DC <v> AC <mag>`` source prevents that trap.
+    """
+    merged: list[StimulusSpec] = []
+    by_nodes: dict[tuple[str, str], int] = {}
+    for spec in stimuli:
+        if spec.kind not in ("dc", "ac"):
+            merged.append(spec)
+            continue
+        key = (_sanitize_node(spec.node_pos), _sanitize_node(spec.node_neg))
+        if key not in by_nodes:
+            by_nodes[key] = len(merged)
+            merged.append(spec)
+            continue
+        existing = merged[by_nodes[key]]
+        if {existing.kind, spec.kind} == {"dc", "ac"}:
+            dc_spec = existing if existing.kind == "dc" else spec
+            ac_spec = spec if spec.kind == "ac" else existing
+            dc_p = {k.lower(): v for k, v in dc_spec.params.items()}
+            ac_p = dict(ac_spec.params)
+            if "dc" not in {k.lower() for k in ac_p}:
+                dc_val = dc_p.get(
+                    "dc",
+                    dc_p.get("value", dc_p.get("v", dc_p.get("voltage", dc_p.get("v_dc", 0.0)))),
+                )
+                ac_p["dc"] = dc_val
+            merged[by_nodes[key]] = ac_spec.model_copy(update={"params": ac_p})
+        else:
+            merged.append(spec)
+    return merged
+
+
 def _format_stimulus_line(spec: StimulusSpec) -> str:
     """Format a :class:`StimulusSpec` into a SPICE independent source card."""
     pos = _sanitize_node(spec.node_pos)
@@ -123,15 +159,40 @@ def _format_stimulus_line(spec: StimulusSpec) -> str:
         inst = raw_name if raw_name[0].upper() == "V" else f"V_{raw_name}"
 
     if spec.kind == "dc":
-        dc_val = params.get("dc", params.get("value", params.get("v", 0.0)))
+        dc_val = params.get(
+            "dc",
+            params.get(
+                "value",
+                params.get(
+                    "v",
+                    params.get(
+                        "voltage",
+                        params.get("v_dc", params.get("dc_voltage", params.get("amplitude", 0.0))),
+                    ),
+                ),
+            ),
+        )
         line = f"{inst} {pos} {neg} DC {dc_val}"
-        if "ac" in params:
-            line += f" AC {params['ac']}"
+        ac_extra = params.get("ac", params.get("mag", params.get("ac_mag")))
+        if ac_extra is not None:
+            line += f" AC {ac_extra}"
         return line
 
     if spec.kind == "ac":
-        dc_val = params.get("dc", 0.0)
-        ac_mag = params.get("mag", params.get("ac", params.get("amplitude", params.get("value", 1.0))))
+        dc_val = params.get(
+            "dc",
+            params.get("v_dc", params.get("dc_offset", params.get("offset", params.get("bias", 0.0)))),
+        )
+        ac_mag = params.get(
+            "mag",
+            params.get(
+                "ac",
+                params.get(
+                    "ac_mag",
+                    params.get("amplitude", params.get("amp", params.get("v_ac", params.get("value", 1.0)))),
+                ),
+            ),
+        )
         ac_phase = params.get("phase", 0.0)
         return f"{inst} {pos} {neg} DC {dc_val} AC {ac_mag} {ac_phase}"
 
@@ -594,9 +655,10 @@ class NgspiceRunner:
             else:
                 lines.append(f"* SKIPPED unsupported component {comp.designator} ({comp.value})")
 
-        if request.stimuli:
+        effective_stimuli = _merge_parallel_dc_ac_stimuli(request.stimuli)
+        if effective_stimuli:
             lines.append("* --- Stimuli ---")
-            for spec in request.stimuli:
+            for spec in effective_stimuli:
                 lines.append(_format_stimulus_line(spec))
 
         if model_cards:
@@ -621,7 +683,7 @@ class NgspiceRunner:
         probe_vectors = [f"v({n})" for n in probe_nodes]
         # Also save voltage source branch currents in tran for BranchStress
         vsource_branches: list[str] = []
-        for spec in request.stimuli:
+        for spec in effective_stimuli:
             if spec.kind != "load_step":
                 raw_name = re.sub(r"[^A-Za-z0-9_]", "_", spec.name.strip()) or "VIN"
                 inst = raw_name if raw_name[0].upper() == "V" else f"V_{raw_name}"

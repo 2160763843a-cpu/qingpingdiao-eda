@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 SoaStatus = Literal["PASS", "WARN", "FAIL"]
 FindingSeverity = Literal["info", "warning", "error", "fatal"]
@@ -26,10 +26,17 @@ class MetricEvaluation(BaseModel):
 
     name: str
     measured: float
-    unit: str
+    unit: str = ""
     passed: bool
     error_pct: float | None = None
     detail: str = ""
+
+    @field_validator("measured", mode="before")
+    @classmethod
+    def _coerce_measured(cls, v: Any) -> float:
+        if v is None:
+            return float("nan")
+        return float(v)
 
 
 class SensitivityItem(BaseModel):
@@ -41,6 +48,11 @@ class SensitivityItem(BaseModel):
     sensitivity_pct: float
     impact_delta: float
     net_nodes: list[str] = Field(default_factory=list)
+
+    @field_validator("nominal_value", mode="before")
+    @classmethod
+    def _coerce_nominal_value(cls, v: Any) -> str:
+        return "" if v is None else str(v)
 
 
 class CornerResult(BaseModel):
