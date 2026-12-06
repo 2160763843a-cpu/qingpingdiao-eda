@@ -168,11 +168,81 @@ def _e_series_neighbors(
     return [(grid[i], _format_standard_value(grid[i], kind)) for i in indices]
 
 
+def _infer_physical_bounds(
+    designator: str,
+    kind: Literal["R", "C", "L"],
+    init_val: float,
+    explicit_bounds: dict[str, tuple[float, float]] | None = None,
+) -> tuple[float, float]:
+    """Return physical (min_val, max_val) bounds for a tunable passive component.
+
+    Respects caller-provided ``explicit_bounds`` first, then applies domain-aware
+    physical guardrails for snubber/damping/series-gate passives so optimization
+    cannot degenerate a snubber resistor into an open circuit (>1k ohm).
+    """
+    des_u = designator.strip().upper()
+    if explicit_bounds:
+        for k, (lo, hi) in explicit_bounds.items():
+            if k.strip().upper() == des_u and lo > 0 and hi >= lo:
+                return float(lo), float(hi)
+
+    if kind == "R" and any(tok in des_u for tok in ("SNUB", "DAMP", "GATE")):
+        return 4.7, 1000.0
+    if kind == "C" and "SNUB" in des_u:
+        return 100e-12, 1e-6
+
+    return init_val / 1000.0, init_val * 1000.0
+
+
+def _snap_within_bounds(
+    value: float,
+    kind: Literal["R", "C", "L"],
+    series: Literal["E12", "E24", "E96"],
+    phys_bounds: tuple[float, float],
+) -> tuple[float, str]:
+    """Snap ``value`` to the nearest E-series value inside ``phys_bounds``."""
+    lo, hi = phys_bounds
+    clamped = max(lo, min(hi, float(value)))
+    mantissas = _SERIES_MAP[series]
+    min_exp = math.floor(math.log10(lo)) - 1
+    max_exp = math.floor(math.log10(hi)) + 1
+    cands: list[float] = []
+    for exp in range(min_exp, max_exp + 1):
+        scale = 10.0 ** exp
+        for m in mantissas:
+            c = float(f"{m * scale:.4g}")
+            if lo * (1.0 - 1e-9) <= c <= hi * (1.0 + 1e-9):
+                cands.append(c)
+    if not cands:
+        v = float(f"{clamped:.4g}")
+        return v, _format_standard_value(v, kind)
+    log_target = math.log10(clamped)
+    best = min(cands, key=lambda c: abs(math.log10(c) - log_target))
+    return best, _format_standard_value(best, kind)
+
+
+def _bounded_e_series_neighbors(
+    value: float,
+    kind: Literal["R", "C", "L"],
+    series: Literal["E12", "E24", "E96"],
+    phys_bounds: tuple[float, float],
+) -> list[tuple[float, str]]:
+    """Return E-series neighbors of ``value`` filtered to ``phys_bounds``."""
+    lo, hi = phys_bounds
+    clamped = max(lo, min(hi, float(value)))
+    raw = _e_series_neighbors(clamped, kind, series=series)
+    filtered = [(v, fmt) for v, fmt in raw if lo * (1.0 - 1e-9) <= v <= hi * (1.0 + 1e-9)]
+    if filtered:
+        return filtered
+    return [_snap_within_bounds(clamped, kind, series, phys_bounds)]
+
+
 def _generate_lhs_log_samples(
     u0: np.ndarray,
     n_samples: int,
     half_width_decades: float = 1.5,
     seed: int = 42,
+    bounds: list[tuple[float, float]] | None = None,
 ) -> list[np.ndarray]:
     """Generate deterministic Latin Hypercube samples in log10 space around ``u0``."""
     n_dim = len(u0)
@@ -184,9 +254,16 @@ def _generate_lhs_log_samples(
     for d in range(n_dim):
         perm = rng.permutation(n_samples)
         u_rand = rng.uniform(0.0, 1.0, size=n_samples)
-        # Map each stratum in [0, 1] -> [-half_width_decades, +half_width_decades]
         unit_pts = (perm + u_rand) / float(n_samples)
-        strata[:, d] = float(u0[d]) + (2.0 * unit_pts - 1.0) * half_width_decades
+        lo_d = float(u0[d]) - half_width_decades
+        hi_d = float(u0[d]) + half_width_decades
+        if bounds is not None:
+            b_lo, b_hi = bounds[d]
+            lo_d = max(lo_d, b_lo)
+            hi_d = min(hi_d, b_hi)
+            if lo_d > hi_d:
+                lo_d, hi_d = b_lo, b_hi
+        strata[:, d] = lo_d + unit_pts * (hi_d - lo_d)
 
     return [strata[i].copy() for i in range(n_samples)]
 
@@ -428,6 +505,7 @@ def optimize_parameters(
     use_lhs: bool = True,
     lhs_samples: int = 12,
     joint_discrete_search: bool = True,
+    param_bounds: dict[str, tuple[float, float]] | None = None,
 ) -> OptimizationResult:
     """Two-stage hybrid multi-parameter coupled optimizer in log-space with discrete E-series verification.
 
@@ -471,17 +549,29 @@ def optimize_parameters(
             notes=notes or ["No tunable designators or metric targets provided."],
         )
 
-    u0 = np.log10(np.asarray(init_vals, dtype=float))
-    bounds = [(float(u) - 3.0, float(u) + 3.0) for u in u0]
+    phys_bounds = [
+        _infer_physical_bounds(des, kind, val, param_bounds)
+        for des, kind, val in zip(valid_designators, kinds, init_vals)
+    ]
+    bounds = [(math.log10(lo), math.log10(hi)) for lo, hi in phys_bounds]
+    u0_raw = np.log10(np.asarray(init_vals, dtype=float))
+    u0 = np.asarray(
+        [max(b_lo, min(b_hi, float(u))) for u, (b_lo, b_hi) in zip(u0_raw, bounds)],
+        dtype=float,
+    )
     eval_count = 0
     best_loss = float("inf")
     best_u = u0.copy()
-    best_vals = list(init_vals)
+    best_vals = [float(10.0 ** float(u)) for u in u0]
 
     def _objective(u_vec: np.ndarray) -> float:
         nonlocal eval_count, best_loss, best_u, best_vals
         eval_count += 1
-        cand_vals = [float(10.0 ** float(u)) for u in u_vec]
+        clamped_u = np.asarray(
+            [max(b_lo, min(b_hi, float(u))) for u, (b_lo, b_hi) in zip(u_vec, bounds)],
+            dtype=float,
+        )
+        cand_vals = [float(10.0 ** float(u)) for u in clamped_u]
         overrides = {
             des: format_spice_value(val)
             for des, val in zip(valid_designators, cand_vals)
@@ -494,14 +584,16 @@ def optimize_parameters(
         loss = _compute_multi_target_loss(targets, evals)
         if loss < best_loss:
             best_loss = loss
-            best_u = np.asarray(u_vec, dtype=float).copy()
+            best_u = clamped_u.copy()
             best_vals = cand_vals
         return loss
 
     # Stage 1: Deterministic LHS multi-start in log10-space + Powell local refinement
     _objective(u0)
     if use_lhs and lhs_samples > 0:
-        lhs_pts = _generate_lhs_log_samples(u0, n_samples=lhs_samples, half_width_decades=1.5, seed=42)
+        lhs_pts = _generate_lhs_log_samples(
+            u0, n_samples=lhs_samples, half_width_decades=1.5, seed=42, bounds=bounds
+        )
         for pt in lhs_pts:
             _objective(pt)
         notes.append(
@@ -558,14 +650,14 @@ def optimize_parameters(
 
     if not joint_discrete_search:
         best_combo = tuple(
-            snap_standard_value(ideal_v, kind, series=series)
-            for ideal_v, kind in zip(best_vals, kinds)
+            _snap_within_bounds(ideal_v, kind, series, pb)
+            for ideal_v, kind, pb in zip(best_vals, kinds, phys_bounds)
         )
         after_sim, after_metrics, soa_checks, _ = _eval_discrete_combo(best_combo)
     else:
         neighbors_per_param = [
-            _e_series_neighbors(ideal_v, kind, series=series)
-            for ideal_v, kind in zip(best_vals, kinds)
+            _bounded_e_series_neighbors(ideal_v, kind, series, pb)
+            for ideal_v, kind, pb in zip(best_vals, kinds, phys_bounds)
         ]
 
         if len(valid_designators) <= 3:
@@ -583,8 +675,8 @@ def optimize_parameters(
         else:
             # Greedy coordinate discrete refinement around nearest E-series point for >=4 params
             current = [
-                snap_standard_value(ideal_v, kind, series=series)
-                for ideal_v, kind in zip(best_vals, kinds)
+                _snap_within_bounds(ideal_v, kind, series, pb)
+                for ideal_v, kind, pb in zip(best_vals, kinds, phys_bounds)
             ]
             best_combo = tuple(current)
             after_sim, after_metrics, soa_checks, best_rank = _eval_discrete_combo(best_combo)

@@ -79,3 +79,30 @@ providers:
     base_url: http://localhost:11434/v1
     api_key_env: OLLAMA_API_KEY
     enabled: false
+
+# ---------------------------------------------------------------------------
+# 可选：OpenAI 兼容统一网关路由配置示例（与 README.md 多厂商实测矩阵对应）
+# 说明：
+# - 上方条目均为各模型厂商的「官方直连」API 端点模板；
+# - 若本地部署了 One-API / LiteLLM / 内部统一代理等 OpenAI 兼容网关，可按下方方式
+#   将多个模型厂商统一指向同一网关 base_url，并通过 model 前缀路由至对应后端模型。
+# - README.md 实测矩阵中的 DeepSeek 使用上方官方直连（deepseek-chat），
+#   其余带前缀标识的模型（如 workbuddy/*、ai-studio/*、qoder/*）通过本地 OpenAI 兼容网关路由。
+# ---------------------------------------------------------------------------
+#   - name: gateway_kimi
+#     model: workbuddy/kimi-k3.1-pro
+#     base_url: http://127.0.0.1:8080/v1
+#     api_key_env: LOCAL_GATEWAY_API_KEY
+#     enabled: false
+#
+#   - name: gateway_gemini
+#     model: ai-studio/gemini-3.8-flash
+#     base_url: http://127.0.0.1:8080/v1
+#     api_key_env: LOCAL_GATEWAY_API_KEY
+#     enabled: false
+#
+#   - name: gateway_qwen
+#     model: qoder/qmodel_38max
+#     base_url: http://127.0.0.1:8080/v1
+#     api_key_env: LOCAL_GATEWAY_API_KEY
+#     enabled: false

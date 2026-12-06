@@ -2,8 +2,8 @@
 from __future__ import annotations
 
 import json
+import re
 import secrets
-import shutil
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,6 +24,7 @@ from qingpingdiao.eda.eprj3_parser import (
     transform_pin_point,
 )
 from qingpingdiao.eda.eprj3_writer import (
+    _ensure_backup,
     _extract_line_ending,
     _resolve_target_sheets,
     _write_text_atomic,
@@ -1474,6 +1475,41 @@ class _PageRecordBuilder:
         )
 
 
+def _normalize_designator_stem(
+    raw_prefix: str,
+    default_stem: str,
+    *,
+    strip_top_bot: bool = False,
+) -> str:
+    """Normalize a caller-supplied designator prefix into a clean base stem.
+
+    Strips whitespace, redundant leading ``R_`` / ``C_`` prefixes, trailing
+    digits and underscores (and optional ``_TOP``/``_BOT`` suffixes for bias
+    dividers), so inputs like ``R_SNUB1``, ``C_SNUB1``, ``R_R_SNUB11``,
+    ``SNUB1``, or ``SNUB`` all normalize cleanly to ``SNUB``.
+    """
+    s = raw_prefix.strip()
+    if not s:
+        return default_stem
+    s = re.sub(r"[\d_]+$", "", s)
+    s = re.sub(r"^(?:[RrCc]_)+", "", s)
+    if strip_top_bot:
+        s = re.sub(r"_(?:TOP|BOT)$", "", s, flags=re.IGNORECASE)
+    s = re.sub(r"[\d_]+$", "", s)
+    return s or default_stem
+
+
+def _normalize_single_prefix(raw_prefix: str, lead: str, default_stem: str) -> str:
+    """Normalize a single-component designator prefix (e.g. ``C_DEC`` or ``R_DAMP``)."""
+    stripped = re.sub(r"[\d_]+$", "", raw_prefix.strip())
+    if not stripped:
+        return f"{lead}_{default_stem}"
+    if stripped.upper() == lead.upper():
+        return lead.upper()
+    stem = _normalize_designator_stem(raw_prefix, default_stem)
+    return f"{lead}_{stem}"
+
+
 def _allocate_designator(prefix: str, used_designators: set[str]) -> str:
     """Allocate `<prefix><n>` (starting at 1) avoiding any existing designator."""
     idx = 1
@@ -1574,7 +1610,7 @@ def _build_online_cli_payloads(
         return_net = act.return_net.strip() or "GND"
 
         if act.kind == "decoupling_cap":
-            prefix = act.designator_prefix.strip() or "C_DEC"
+            prefix = _normalize_single_prefix(act.designator_prefix, "C", "DEC")
             cap_des = _allocate_designator(prefix, used_designators)
             cap_val = act.values.get("C", "100nF")
             cx, cy = sx + 60, sy + 60
@@ -1588,8 +1624,9 @@ def _build_online_cli_payloads(
             _rec_net(return_net)
 
         elif act.kind == "rc_snubber":
-            r_prefix = f"R_{act.designator_prefix.strip()}" if act.designator_prefix.strip() else "R_SNUB"
-            c_prefix = f"C_{act.designator_prefix.strip()}" if act.designator_prefix.strip() else "C_SNUB"
+            stem = _normalize_designator_stem(act.designator_prefix, "SNUB")
+            r_prefix = f"R_{stem}"
+            c_prefix = f"C_{stem}"
             idx = _allocate_pair_index(
                 r_prefix, c_prefix, used_designators, used_nets=all_nets_seen, net_prefix="SNUB_"
             )
@@ -1611,12 +1648,9 @@ def _build_online_cli_payloads(
             _rec_net(return_net)
 
         elif act.kind == "bias_divider":
-            if act.designator_prefix.strip():
-                top_prefix = f"R_{act.designator_prefix.strip()}_TOP"
-                bot_prefix = f"R_{act.designator_prefix.strip()}_BOT"
-            else:
-                top_prefix = "R_BIAS_TOP"
-                bot_prefix = "R_BIAS_BOT"
+            stem = _normalize_designator_stem(act.designator_prefix, "BIAS", strip_top_bot=True)
+            top_prefix = f"R_{stem}_TOP"
+            bot_prefix = f"R_{stem}_BOT"
             idx = _allocate_pair_index(top_prefix, bot_prefix, used_designators)
             r_top_des, r_bot_des = f"{top_prefix}{idx}", f"{bot_prefix}{idx}"
             supply_net = act.values.get("supply_net", "VCC").strip() or "VCC"
@@ -1636,7 +1670,7 @@ def _build_online_cli_payloads(
             _rec_net(return_net)
 
         elif act.kind == "series_damping":
-            prefix = act.designator_prefix.strip() or "R_DAMP"
+            prefix = _normalize_single_prefix(act.designator_prefix, "R", "DAMP")
             r_des = _allocate_designator(prefix, used_designators)
             out_net = act.values.get("out_net", f"{target_net}_DAMP").strip() or f"{target_net}_DAMP"
             rx, ry = sx + 80, sy + 60
@@ -1836,7 +1870,7 @@ def apply_topology_patch_to_esch2(
         return_net = act.return_net.strip() or "GND"
 
         if act.kind == "decoupling_cap":
-            prefix = act.designator_prefix.strip() or "C_DEC"
+            prefix = _normalize_single_prefix(act.designator_prefix, "C", "DEC")
             cap_des = _allocate_designator(prefix, used_designators)
             cap_val = act.values.get("C", "100nF")
 
@@ -1864,8 +1898,9 @@ def apply_topology_patch_to_esch2(
             _record_net(return_net)
 
         elif act.kind == "rc_snubber":
-            r_prefix = f"R_{act.designator_prefix.strip()}" if act.designator_prefix.strip() else "R_SNUB"
-            c_prefix = f"C_{act.designator_prefix.strip()}" if act.designator_prefix.strip() else "C_SNUB"
+            stem = _normalize_designator_stem(act.designator_prefix, "SNUB")
+            r_prefix = f"R_{stem}"
+            c_prefix = f"C_{stem}"
             idx = _allocate_pair_index(
                 r_prefix, c_prefix, used_designators, used_nets=all_nets_seen, net_prefix="SNUB_"
             )
@@ -1914,12 +1949,9 @@ def apply_topology_patch_to_esch2(
             _record_net(return_net)
 
         elif act.kind == "bias_divider":
-            if act.designator_prefix.strip():
-                top_prefix = f"R_{act.designator_prefix.strip()}_TOP"
-                bot_prefix = f"R_{act.designator_prefix.strip()}_BOT"
-            else:
-                top_prefix = "R_BIAS_TOP"
-                bot_prefix = "R_BIAS_BOT"
+            stem = _normalize_designator_stem(act.designator_prefix, "BIAS", strip_top_bot=True)
+            top_prefix = f"R_{stem}_TOP"
+            bot_prefix = f"R_{stem}_BOT"
             idx = _allocate_pair_index(top_prefix, bot_prefix, used_designators)
             r_top_des = f"{top_prefix}{idx}"
             r_bot_des = f"{bot_prefix}{idx}"
@@ -1964,7 +1996,7 @@ def apply_topology_patch_to_esch2(
             _record_net(return_net)
 
         elif act.kind == "series_damping":
-            prefix = act.designator_prefix.strip() or "R_DAMP"
+            prefix = _normalize_single_prefix(act.designator_prefix, "R", "DAMP")
             r_des = _allocate_designator(prefix, used_designators)
             r_val = act.values.get("R", "10")
             out_net = act.values.get("out_net", f"{target_net}_DAMP").strip() or f"{target_net}_DAMP"
@@ -2008,8 +2040,7 @@ def apply_topology_patch_to_esch2(
 
     backup_path: str | None = None
     if backup:
-        bak = sheet_path.with_name(f"{sheet_path.name}.bak")
-        shutil.copy2(sheet_path, bak)
+        bak = _ensure_backup(sheet_path)
         backup_path = str(bak)
 
     _write_text_atomic(sheet_path, "".join(out_lines), atomic=True)

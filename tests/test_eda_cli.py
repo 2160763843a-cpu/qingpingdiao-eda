@@ -263,7 +263,9 @@ def test_high_level_js_helpers() -> None:
 
     assert len(invoked) == 4
     assert "getSimulationNetlistFile" in invoked[0][1]
-    assert invoked[0][2] == {"filename": "rc_net"}
+    assert invoked[0][2]["filename"] == "rc_net"
+    assert invoked[0][2]["netlistType"] == "Ngspice"
+    assert invoked[0][2]["openFirstSchematic"] is False
 
     assert "lib_SimulationModel.search" in invoked[1][1]
     assert invoked[1][2] == {"keyword": "LM358"}

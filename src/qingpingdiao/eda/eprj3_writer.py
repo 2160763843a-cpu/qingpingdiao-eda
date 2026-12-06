@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import os
-import shutil
 import tempfile
 from pathlib import Path
 
@@ -45,6 +44,35 @@ def _write_text_atomic(target: Path, content: str, *, atomic: bool = True) -> No
         raise
 
 
+def _ensure_backup(sheet_path: Path) -> Path:
+    """Create a sibling ``<name>.bak`` backup before mutating ``sheet_path`` if absent.
+
+    Preserves an existing ``.bak`` file so multi-step offline writes (e.g. topology
+    patch followed by parameter ECO) never clobber the original pre-mutation snapshot,
+    and writes the backup atomically via temp file + ``os.replace``.
+    """
+    bak_path = sheet_path.with_name(f"{sheet_path.name}.bak")
+    if not bak_path.exists():
+        raw_bytes = sheet_path.read_bytes()
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{bak_path.name}.",
+            suffix=".tmp",
+            dir=str(sheet_path.parent),
+        )
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as handle:
+                handle.write(raw_bytes)
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(tmp_path, bak_path)
+        except Exception:
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+            raise
+    return bak_path
+
+
 def _resolve_target_sheets(project_or_esch2_path: str | Path) -> list[Path]:
     target = Path(project_or_esch2_path)
     if target.is_file() and target.suffix.lower() == ".esch2":
@@ -84,7 +112,7 @@ def apply_parameter_updates(
     project_or_esch2_path: str | Path,
     updates: dict[str, str],
     *,
-    backup: bool = False,
+    backup: bool = True,
     atomic: bool = True,
     strict: bool = False,
 ) -> EcoReport:
@@ -166,8 +194,7 @@ def apply_parameter_updates(
             )
 
         if backup:
-            bak_path = sheet_path.with_name(f"{sheet_path.name}.bak")
-            shutil.copy2(sheet_path, bak_path)
+            bak_path = _ensure_backup(sheet_path)
             backup_paths.append(str(bak_path))
 
         _write_text_atomic(sheet_path, "".join(lines), atomic=atomic)

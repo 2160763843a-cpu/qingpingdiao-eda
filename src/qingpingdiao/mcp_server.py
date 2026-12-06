@@ -111,6 +111,30 @@ def _load_schematic(path: str | Path) -> SchematicModel:
 
 
 _SUPPLY_RAIL_NAMES = frozenset({"VCC", "VDD", "VBUS", "VSUPPLY", "V+", "VCC_5V", "VDD_3V3", "V3V3", "V5V"})
+_OVERSHOOT_PCT_METRIC_NAMES = frozenset({"overshoot_pct", "peak_overshoot_pct", "tran_overshoot_pct"})
+
+
+def _normalize_metric_targets(targets: list[dict[str, Any]] | None) -> list[MetricTarget]:
+    """Validate MetricTarget dicts and apply sensible defaults for omitted bounds.
+
+    In particular, when an ``overshoot_pct`` target omits ``max_value`` (as well as
+    ``min_value`` and ``tolerance_pct``), applies a sensible upper bound (``target_value``
+    if positive, else ``50.0%``) so verification does not fail unexpectedly with a strict
+    zero-tolerance check.
+    """
+    parsed: list[MetricTarget] = []
+    for item in targets or []:
+        t = MetricTarget.model_validate(item)
+        if (
+            t.name.strip().lower() in _OVERSHOOT_PCT_METRIC_NAMES
+            and t.max_value is None
+            and t.min_value is None
+            and t.tolerance_pct is None
+        ):
+            default_max = float(t.target_value) if t.target_value > 0.0 else 50.0
+            t = t.model_copy(update={"max_value": default_max})
+        parsed.append(t)
+    return parsed
 
 
 def _remember_supply_stimuli(path: str | Path, stimuli: list[dict[str, Any]] | None) -> None:
@@ -213,11 +237,32 @@ def _build_simulation_request(
                     )
                 )
 
+    tran_kwargs: dict[str, Any] = {}
+    if sim_type == "tran" and stim_specs:
+        for spec in stim_specs:
+            if spec.kind == "pulse":
+                per_val = (
+                    parse_engineering_value(str(spec.params["per"]))
+                    if "per" in spec.params
+                    else None
+                )
+                if per_val is None and "freq" in spec.params:
+                    freq_val = parse_engineering_value(str(spec.params["freq"]))
+                    if freq_val and freq_val > 0:
+                        per_val = 1.0 / freq_val
+                if per_val is not None and 0.0 < per_val <= 200e-6:
+                    tran_stop_s = per_val * 2.0
+                    tran_step_s = max(per_val / 2500.0, 5e-9)
+                    tran_kwargs["tran_stop"] = f"{tran_stop_s:.4g}"
+                    tran_kwargs["tran_step"] = f"{tran_step_s:.4g}"
+                    break
+
     typed_sim: SimulationType = sim_type  # type: ignore[assignment]
     return SimulationRequest(
         sim_type=typed_sim,
         stimuli=stim_specs,
         probe_nodes=list(probe_nodes) if probe_nodes else [],
+        **tran_kwargs,
     )
 
 
@@ -348,7 +393,7 @@ def diagnose_root_cause(
     """Run simulation, passive sensitivity ranking, SOA derating, and topology defect diagnosis."""
     model = _load_schematic(path)
     resolved = resolve_models(model)
-    parsed_targets = [MetricTarget.model_validate(t) for t in targets]
+    parsed_targets = _normalize_metric_targets(targets)
     probe_nodes = sorted({t.node for t in parsed_targets if t.node})
     _remember_supply_stimuli(path, stimuli)
     req = _build_simulation_request(
@@ -429,11 +474,12 @@ def optimize_circuit(
     stimuli: list[dict[str, Any]] | None = None,
     series: str = "E24",
     include_embedded: bool = False,
+    param_bounds: dict[str, list[float]] | None = None,
 ) -> dict[str, Any]:
     """Optimize tunable passive values in log-space, snap to E12/E24/E96, and verify with ngspice."""
     model = _load_schematic(path)
     resolved = resolve_models(model)
-    parsed_targets = [MetricTarget.model_validate(t) for t in targets]
+    parsed_targets = _normalize_metric_targets(targets)
     probe_nodes = sorted({t.node for t in parsed_targets if t.node})
     _remember_supply_stimuli(path, stimuli)
     req = _build_simulation_request(
@@ -443,6 +489,13 @@ def optimize_circuit(
         probe_nodes=probe_nodes or None,
     )
     typed_series: Literal["E12", "E24", "E96"] = series  # type: ignore[assignment]
+    parsed_bounds: dict[str, tuple[float, float]] | None = None
+    if param_bounds:
+        parsed_bounds = {
+            k: (float(v[0]), float(v[1]))
+            for k, v in param_bounds.items()
+            if isinstance(v, (list, tuple)) and len(v) == 2
+        }
     opt_res = optimize_parameters(
         schematic=model,
         resolved=resolved,
@@ -451,6 +504,7 @@ def optimize_circuit(
         tunable_designators=tunable_designators,
         runner=NgspiceRunner(),
         series=typed_series,
+        param_bounds=parsed_bounds,
     )
     payload = opt_res.model_dump(mode="json")
     cache = _get_project_cache(path)
@@ -493,7 +547,7 @@ def apply_eco_and_verify(
     reloaded = _load_schematic(target_path)
     resolved = resolve_models(reloaded)
 
-    parsed_targets = [MetricTarget.model_validate(t) for t in (targets or [])]
+    parsed_targets = _normalize_metric_targets(targets)
     probe_nodes = sorted({t.node for t in parsed_targets if t.node})
     effective_stimuli = _merge_cached_supply_stimuli(target_path, stimuli)
     req = _build_simulation_request(
@@ -609,7 +663,7 @@ def apply_topology_patch_and_verify(
 
     reloaded = _load_schematic(target_path)
     resolved = resolve_models(reloaded)
-    parsed_targets = [MetricTarget.model_validate(t) for t in (targets or [])]
+    parsed_targets = _normalize_metric_targets(targets)
     probe_nodes = sorted({t.node for t in parsed_targets if t.node})
     effective_stimuli = _merge_cached_supply_stimuli(target_path, stimuli)
     req = _build_simulation_request(
