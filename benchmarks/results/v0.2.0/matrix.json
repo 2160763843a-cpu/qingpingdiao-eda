@@ -1,0 +1,380 @@
+{
+  "code_version": "0.2.0",
+  "generated_at_utc": "2026-12-06T03:13:29.229733+00:00",
+  "unique_vendors_tested": 8,
+  "unique_vendors_all_passed": 5,
+  "total_case_runs": 32,
+  "total_case_passes": 29,
+  "overall_case_pass_rate_pct": 90.6,
+  "note_unavailable_upstream": "google_gemini (gemini/gemini-3.5-flash) returned HTTP 502 / upstream timeout on local gateway during this run and is excluded from passed vendor count.",
+  "vendors": [
+    {
+      "provider": "deepseek",
+      "vendor": "DeepSeek",
+      "model": "deepseek-chat",
+      "all_passed": true,
+      "passed_cases": 4,
+      "total_cases": 4,
+      "pass_rate_pct": 100.0,
+      "avg_turns": 7.8,
+      "avg_duration_s": 33.53,
+      "cases": {
+        "case1_power_regulator": {
+          "passed": true,
+          "turns": 10,
+          "duration_s": 28.9,
+          "tool_calls": 10,
+          "error": null,
+          "trace_file": "traces/deepseek__case1_power_regulator.trace.json"
+        },
+        "case2_opamp_filter": {
+          "passed": true,
+          "turns": 8,
+          "duration_s": 35.03,
+          "tool_calls": 9,
+          "error": null,
+          "trace_file": "traces/deepseek__case2_opamp_filter.trace.json"
+        },
+        "case3_mcu_pwm_adc": {
+          "passed": true,
+          "turns": 9,
+          "duration_s": 58.57,
+          "tool_calls": 10,
+          "error": null,
+          "trace_file": "traces/deepseek__case3_mcu_pwm_adc.trace.json"
+        },
+        "case4_fault_tolerance": {
+          "passed": true,
+          "turns": 4,
+          "duration_s": 11.62,
+          "tool_calls": 5,
+          "error": null,
+          "trace_file": "traces/deepseek__case4_fault_tolerance.trace.json"
+        }
+      },
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider deepseek --model deepseek-chat --base-url https://api.deepseek.com/v1 --api-key-env DEEPSEEK_API_KEY"
+    },
+    {
+      "provider": "moonshot_kimi",
+      "vendor": "Moonshot (Kimi)",
+      "model": "workbuddy/kimi-k3.1-pro",
+      "all_passed": true,
+      "passed_cases": 4,
+      "total_cases": 4,
+      "pass_rate_pct": 100.0,
+      "avg_turns": 7.0,
+      "avg_duration_s": 75.01,
+      "cases": {
+        "case1_power_regulator": {
+          "passed": true,
+          "turns": 9,
+          "duration_s": 100.89,
+          "tool_calls": 11,
+          "error": null,
+          "trace_file": "traces/moonshot_kimi__case1_power_regulator.trace.json"
+        },
+        "case2_opamp_filter": {
+          "passed": true,
+          "turns": 7,
+          "duration_s": 68.06,
+          "tool_calls": 6,
+          "error": null,
+          "trace_file": "traces/moonshot_kimi__case2_opamp_filter.trace.json"
+        },
+        "case3_mcu_pwm_adc": {
+          "passed": true,
+          "turns": 8,
+          "duration_s": 104.16,
+          "tool_calls": 7,
+          "error": null,
+          "trace_file": "traces/moonshot_kimi__case3_mcu_pwm_adc.trace.json"
+        },
+        "case4_fault_tolerance": {
+          "passed": true,
+          "turns": 4,
+          "duration_s": 26.92,
+          "tool_calls": 4,
+          "error": null,
+          "trace_file": "traces/moonshot_kimi__case4_fault_tolerance.trace.json"
+        }
+      },
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider moonshot_kimi --model workbuddy/kimi-k3.1-pro --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
+    },
+    {
+      "provider": "xiaomi_mimo",
+      "vendor": "Xiaomi (MiMo)",
+      "model": "workbuddy/mimo-v2.6-pro",
+      "all_passed": true,
+      "passed_cases": 4,
+      "total_cases": 4,
+      "pass_rate_pct": 100.0,
+      "avg_turns": 7.2,
+      "avg_duration_s": 77.1,
+      "cases": {
+        "case1_power_regulator": {
+          "passed": true,
+          "turns": 11,
+          "duration_s": 99.52,
+          "tool_calls": 11,
+          "error": null,
+          "trace_file": "traces/xiaomi_mimo__case1_power_regulator.trace.json"
+        },
+        "case2_opamp_filter": {
+          "passed": true,
+          "turns": 7,
+          "duration_s": 109.12,
+          "tool_calls": 7,
+          "error": null,
+          "trace_file": "traces/xiaomi_mimo__case2_opamp_filter.trace.json"
+        },
+        "case3_mcu_pwm_adc": {
+          "passed": true,
+          "turns": 7,
+          "duration_s": 71.95,
+          "tool_calls": 7,
+          "error": null,
+          "trace_file": "traces/xiaomi_mimo__case3_mcu_pwm_adc.trace.json"
+        },
+        "case4_fault_tolerance": {
+          "passed": true,
+          "turns": 4,
+          "duration_s": 27.81,
+          "tool_calls": 5,
+          "error": null,
+          "trace_file": "traces/xiaomi_mimo__case4_fault_tolerance.trace.json"
+        }
+      },
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider xiaomi_mimo --model workbuddy/mimo-v2.6-pro --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
+    },
+    {
+      "provider": "stepfun",
+      "vendor": "StepFun (阶跃星辰)",
+      "model": "workbuddy/step-5",
+      "all_passed": true,
+      "passed_cases": 4,
+      "total_cases": 4,
+      "pass_rate_pct": 100.0,
+      "avg_turns": 9.0,
+      "avg_duration_s": 53.72,
+      "cases": {
+        "case1_power_regulator": {
+          "passed": true,
+          "turns": 12,
+          "duration_s": 76.17,
+          "tool_calls": 23,
+          "error": null,
+          "trace_file": "traces/stepfun__case1_power_regulator.trace.json"
+        },
+        "case2_opamp_filter": {
+          "passed": true,
+          "turns": 10,
+          "duration_s": 70.79,
+          "tool_calls": 11,
+          "error": null,
+          "trace_file": "traces/stepfun__case2_opamp_filter.trace.json"
+        },
+        "case3_mcu_pwm_adc": {
+          "passed": true,
+          "turns": 10,
+          "duration_s": 52.38,
+          "tool_calls": 11,
+          "error": null,
+          "trace_file": "traces/stepfun__case3_mcu_pwm_adc.trace.json"
+        },
+        "case4_fault_tolerance": {
+          "passed": true,
+          "turns": 4,
+          "duration_s": 15.54,
+          "tool_calls": 4,
+          "error": null,
+          "trace_file": "traces/stepfun__case4_fault_tolerance.trace.json"
+        }
+      },
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider stepfun --model workbuddy/step-5 --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
+    },
+    {
+      "provider": "tencent_hunyuan",
+      "vendor": "Tencent (混元)",
+      "model": "workbuddy/hy4std",
+      "all_passed": true,
+      "passed_cases": 4,
+      "total_cases": 4,
+      "pass_rate_pct": 100.0,
+      "avg_turns": 8.2,
+      "avg_duration_s": 209.09,
+      "cases": {
+        "case1_power_regulator": {
+          "passed": true,
+          "turns": 10,
+          "duration_s": 352.55,
+          "tool_calls": 17,
+          "error": null,
+          "trace_file": "traces/tencent_hunyuan__case1_power_regulator.trace.json"
+        },
+        "case2_opamp_filter": {
+          "passed": true,
+          "turns": 11,
+          "duration_s": 196.44,
+          "tool_calls": 12,
+          "error": null,
+          "trace_file": "traces/tencent_hunyuan__case2_opamp_filter.trace.json"
+        },
+        "case3_mcu_pwm_adc": {
+          "passed": true,
+          "turns": 8,
+          "duration_s": 257.45,
+          "tool_calls": 10,
+          "error": null,
+          "trace_file": "traces/tencent_hunyuan__case3_mcu_pwm_adc.trace.json"
+        },
+        "case4_fault_tolerance": {
+          "passed": true,
+          "turns": 4,
+          "duration_s": 29.92,
+          "tool_calls": 5,
+          "error": null,
+          "trace_file": "traces/tencent_hunyuan__case4_fault_tolerance.trace.json"
+        }
+      },
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider tencent_hunyuan --model workbuddy/hy4std --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
+    },
+    {
+      "provider": "alibaba_qwen",
+      "vendor": "Alibaba (通义千问)",
+      "model": "qoder/qmodel_38max",
+      "all_passed": false,
+      "passed_cases": 3,
+      "total_cases": 4,
+      "pass_rate_pct": 75.0,
+      "avg_turns": 5.8,
+      "avg_duration_s": 210.86,
+      "cases": {
+        "case1_power_regulator": {
+          "passed": true,
+          "turns": 12,
+          "duration_s": 155.62,
+          "tool_calls": 12,
+          "error": null,
+          "trace_file": "traces/alibaba_qwen__case1_power_regulator.trace.json"
+        },
+        "case2_opamp_filter": {
+          "passed": true,
+          "turns": 7,
+          "duration_s": 105.39,
+          "tool_calls": 7,
+          "error": null,
+          "trace_file": "traces/alibaba_qwen__case2_opamp_filter.trace.json"
+        },
+        "case3_mcu_pwm_adc": {
+          "passed": false,
+          "turns": 0,
+          "duration_s": 542.34,
+          "tool_calls": 12,
+          "error": "ReadTimeout: timed out",
+          "trace_file": "traces/alibaba_qwen__case3_mcu_pwm_adc.trace.json"
+        },
+        "case4_fault_tolerance": {
+          "passed": true,
+          "turns": 4,
+          "duration_s": 40.07,
+          "tool_calls": 5,
+          "error": null,
+          "trace_file": "traces/alibaba_qwen__case4_fault_tolerance.trace.json"
+        }
+      },
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider alibaba_qwen --model qoder/qmodel_38max --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
+    },
+    {
+      "provider": "zhipu_glm",
+      "vendor": "Zhipu (智谱 GLM)",
+      "model": "workbuddy/glm-5.4",
+      "all_passed": false,
+      "passed_cases": 3,
+      "total_cases": 4,
+      "pass_rate_pct": 75.0,
+      "avg_turns": 8.8,
+      "avg_duration_s": 112.04,
+      "cases": {
+        "case1_power_regulator": {
+          "passed": true,
+          "turns": 12,
+          "duration_s": 158.6,
+          "tool_calls": 14,
+          "error": null,
+          "trace_file": "traces/zhipu_glm__case1_power_regulator.trace.json"
+        },
+        "case2_opamp_filter": {
+          "passed": true,
+          "turns": 8,
+          "duration_s": 100.56,
+          "tool_calls": 8,
+          "error": null,
+          "trace_file": "traces/zhipu_glm__case2_opamp_filter.trace.json"
+        },
+        "case3_mcu_pwm_adc": {
+          "passed": false,
+          "turns": 10,
+          "duration_s": 140.8,
+          "tool_calls": 10,
+          "error": null,
+          "trace_file": "traces/zhipu_glm__case3_mcu_pwm_adc.trace.json"
+        },
+        "case4_fault_tolerance": {
+          "passed": true,
+          "turns": 5,
+          "duration_s": 48.22,
+          "tool_calls": 6,
+          "error": null,
+          "trace_file": "traces/zhipu_glm__case4_fault_tolerance.trace.json"
+        }
+      },
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider zhipu_glm --model workbuddy/glm-5.4 --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
+    },
+    {
+      "provider": "minimax",
+      "vendor": "MiniMax",
+      "model": "workbuddy/minimax-m4",
+      "all_passed": false,
+      "passed_cases": 3,
+      "total_cases": 4,
+      "pass_rate_pct": 75.0,
+      "avg_turns": 11.0,
+      "avg_duration_s": 118.66,
+      "cases": {
+        "case1_power_regulator": {
+          "passed": true,
+          "turns": 12,
+          "duration_s": 90.08,
+          "tool_calls": 12,
+          "error": null,
+          "trace_file": "traces/minimax__case1_power_regulator.trace.json"
+        },
+        "case2_opamp_filter": {
+          "passed": true,
+          "turns": 11,
+          "duration_s": 80.24,
+          "tool_calls": 11,
+          "error": null,
+          "trace_file": "traces/minimax__case2_opamp_filter.trace.json"
+        },
+        "case3_mcu_pwm_adc": {
+          "passed": false,
+          "turns": 16,
+          "duration_s": 271.94,
+          "tool_calls": 17,
+          "error": "Reached max_turns (16) without final response.",
+          "trace_file": "traces/minimax__case3_mcu_pwm_adc.trace.json"
+        },
+        "case4_fault_tolerance": {
+          "passed": true,
+          "turns": 5,
+          "duration_s": 32.39,
+          "tool_calls": 5,
+          "error": null,
+          "trace_file": "traces/minimax__case4_fault_tolerance.trace.json"
+        }
+      },
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider minimax --model workbuddy/minimax-m4 --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
+    }
+  ]
+}

@@ -1,0 +1,61 @@
+{
+  "provider": "moonshot_kimi",
+  "vendor": "Moonshot (Kimi)",
+  "model": "workbuddy/kimi-k3.1-pro",
+  "case_id": "case3_mcu_pwm_adc",
+  "passed": true,
+  "turns": 8,
+  "duration_s": 104.16,
+  "error": null,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "inspect_eprj3",
+      "ok": true,
+      "duration_ms": 15.33,
+      "result_summary": "components=7, nets=7"
+    },
+    {
+      "step": 2,
+      "tool_name": "diagnose_root_cause",
+      "ok": true,
+      "duration_ms": 3020.7,
+      "result_summary": "ok=True, metrics=1, topology_findings=3"
+    },
+    {
+      "step": 3,
+      "tool_name": "apply_topology_patch_and_verify",
+      "ok": false,
+      "duration_ms": 1711.97,
+      "result_summary": "verified=False, added=['R_SNUB11', 'C_SNUB11'], metrics=0/1 passed"
+    },
+    {
+      "step": 4,
+      "tool_name": "inspect_eprj3",
+      "ok": true,
+      "duration_ms": 8.72,
+      "result_summary": "components=9, nets=8"
+    },
+    {
+      "step": 5,
+      "tool_name": "optimize_circuit",
+      "ok": true,
+      "duration_ms": 8101.69,
+      "result_summary": "ok=True, tuned={'R_SNUB11': '2.4', 'C_SNUB11': '7.5nF'}"
+    },
+    {
+      "step": 6,
+      "tool_name": "apply_eco_and_verify",
+      "ok": true,
+      "duration_ms": 2439.23,
+      "result_summary": "verified=True, metrics=1/1 passed"
+    },
+    {
+      "step": 7,
+      "tool_name": "generate_diagnostic_report",
+      "ok": true,
+      "duration_ms": 24.29,
+      "result_summary": "ok=True, output_path=runs/bench_magpie_b1/moonshot_kimi_workbuddy_kimi-k3.1-pro/case3_mcu_pwm_adc/report.html, bytes=1113463"
+    }
+  ]
+}

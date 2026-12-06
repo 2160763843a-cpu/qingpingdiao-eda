@@ -1,0 +1,89 @@
+{
+  "provider": "moonshot_kimi",
+  "vendor": "Moonshot (Kimi)",
+  "model": "workbuddy/kimi-k3.1-pro",
+  "case_id": "case1_power_regulator",
+  "passed": true,
+  "turns": 9,
+  "duration_s": 100.89,
+  "error": null,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "inspect_eprj3",
+      "ok": true,
+      "duration_ms": 19.01,
+      "result_summary": "components=8, nets=5"
+    },
+    {
+      "step": 2,
+      "tool_name": "resolve_spice_models",
+      "ok": true,
+      "duration_ms": 4.82,
+      "result_summary": "{\"models\":[{\"designator\":\"C1\",\"raw_value\":\"10uF\",\"part_type\":\"capacitor\",\"spice_prefix\":\"C\",\"model_name\":\"10u\",\"subckt_or_model_card\":\"\",\"confidence\":\"passive_native\",\"assumptions\":[],\"pin_order\":[\"1\",\"2\"]},{\"designator\":\"U1\",\"raw_value\"..."
+    },
+    {
+      "step": 3,
+      "tool_name": "diagnose_root_cause",
+      "ok": true,
+      "duration_ms": 908.26,
+      "result_summary": "ok=True, metrics=1, topology_findings=0"
+    },
+    {
+      "step": 4,
+      "tool_name": "run_circuit_simulation",
+      "ok": true,
+      "duration_ms": 52.8,
+      "result_summary": "{\"ok\":true,\"sim_type\":\"op\",\"netlist\":\"* QingPingDiao SPICE netlist - case1_power_regulator\\n.temp 25\\n* --- Components ---\\nC1 VIN C1_esr 10u\\nR_ESR_C1 C1_esr 0 0.017\\nX_U1 VIN 0 VREG_3V3 X_AMS1117_3V3\\nL1 VREG_3V3 L1_dcr 22u\\nR_DCR_L1 L..."
+    },
+    {
+      "step": 5,
+      "tool_name": "optimize_circuit",
+      "ok": true,
+      "duration_ms": 2176.25,
+      "result_summary": "ok=True, tuned={'R1': '620'}"
+    },
+    {
+      "step": 6,
+      "tool_name": "diagnose_root_cause",
+      "ok": true,
+      "duration_ms": 1172.25,
+      "result_summary": "ok=True, metrics=1, topology_findings=0"
+    },
+    {
+      "step": 7,
+      "tool_name": "apply_eco_and_verify",
+      "ok": true,
+      "duration_ms": 1940.44,
+      "result_summary": "verified=True, metrics=1/1 passed"
+    },
+    {
+      "step": 8,
+      "tool_name": "inspect_eprj3",
+      "ok": true,
+      "duration_ms": 10.15,
+      "result_summary": "components=8, nets=5"
+    },
+    {
+      "step": 9,
+      "tool_name": "diagnose_root_cause",
+      "ok": true,
+      "duration_ms": 966.08,
+      "result_summary": "ok=True, metrics=1, topology_findings=0"
+    },
+    {
+      "step": 10,
+      "tool_name": "run_circuit_simulation",
+      "ok": true,
+      "duration_ms": 43.23,
+      "result_summary": "{\"ok\":true,\"sim_type\":\"temp_sweep\",\"netlist\":\"* QingPingDiao SPICE netlist - case1_power_regulator\\n.temp 25\\n* --- Components ---\\nC1 VIN C1_esr 10u\\nR_ESR_C1 C1_esr 0 0.017\\nX_U1 VIN 0 VREG_3V3 X_AMS1117_3V3\\nL1 VREG_3V3 L1_dcr 22u\\nR_..."
+    },
+    {
+      "step": 11,
+      "tool_name": "generate_diagnostic_report",
+      "ok": true,
+      "duration_ms": 2.13,
+      "result_summary": "ok=True, output_path=runs/bench_magpie_b1/moonshot_kimi_workbuddy_kimi-k3.1-pro/case1_power_regulator/report.html, bytes=35439"
+    }
+  ]
+}

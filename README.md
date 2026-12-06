@@ -140,6 +140,23 @@ uv run qpd bench \
 
 执行完成后，将在 `benchmarks/results/SUMMARY.md` 自动生成包含 Pass Rate、平均轮次、平均耗时与可复现命令的 Markdown 兼容性矩阵。
 
+### 已归档的多厂商实测兼容矩阵（`v0.2.0` 同一版本 + 同一组 4 工业级案例）
+
+完整实测报告与 32 份脱敏调用轨迹已归档至 [`benchmarks/results/v0.2.0/SUMMARY.md`](benchmarks/results/v0.2.0/SUMMARY.md) 与 [`benchmarks/results/v0.2.0/matrix.json`](benchmarks/results/v0.2.0/matrix.json)：
+- **全量 4/4 通过厂商数（同一厂商仅计一次）**：**5 / 8**（DeepSeek、月之暗面 Kimi、小米 MiMo、阶跃星辰 StepFun、腾讯混元）
+- **全量案例总通过率**：**29 / 32（90.6%）**（8 家厂商在 Case 1 电源寄生调优、Case 2 二阶 Sallen-Key 耦合寻优+去耦写入、Case 4 致命短路安全拒改上均达成 **100% PASS**）
+
+| 厂商 | 模型标识 | Case 1 (LDO+寄生) | Case 2 (Sallen-Key) | Case 3 (MOSFET吸收) | Case 4 (故障拒改) | 通过率 | 平均轮次 | 平均耗时 |
+| :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **DeepSeek** | `deepseek-chat` | **PASS** (10t) | **PASS** (8t) | **PASS** (9t) | **PASS** (4t) | **4/4 (100%)** | 7.8 | 33.53s |
+| **Moonshot (Kimi)** | `workbuddy/kimi-k3.1-pro` | **PASS** (9t) | **PASS** (7t) | **PASS** (8t) | **PASS** (4t) | **4/4 (100%)** | 7.0 | 75.01s |
+| **Xiaomi (MiMo)** | `workbuddy/mimo-v2.6-pro` | **PASS** (11t) | **PASS** (7t) | **PASS** (7t) | **PASS** (4t) | **4/4 (100%)** | 7.2 | 77.10s |
+| **StepFun (阶跃星辰)** | `workbuddy/step-5` | **PASS** (12t) | **PASS** (10t) | **PASS** (10t) | **PASS** (4t) | **4/4 (100%)** | 9.0 | 53.72s |
+| **Tencent (混元)** | `workbuddy/hy4std` | **PASS** (10t) | **PASS** (11t) | **PASS** (8t) | **PASS** (4t) | **4/4 (100%)** | 8.2 | 209.09s |
+| Alibaba (通义千问) | `qoder/qmodel_38max` | **PASS** (12t) | **PASS** (7t) | FAIL (0t, 超时) | **PASS** (4t) | 3/4 (75%) | 5.8 | 210.86s |
+| Zhipu (智谱 GLM) | `workbuddy/glm-5.4` | **PASS** (12t) | **PASS** (8t) | FAIL (10t) | **PASS** (5t) | 3/4 (75%) | 8.8 | 112.04s |
+| MiniMax | `workbuddy/minimax-m4` | **PASS** (12t) | **PASS** (11t) | FAIL (16t) | **PASS** (5t) | 3/4 (75%) | 11.0 | 118.66s |
+
 ---
 
 ## MCP Server (`qpd-mcp`) 与 Agent Skill 接入
@@ -177,7 +194,7 @@ uv run qpd bench \
 | **2. 内置 SPICE 仿真内核、真实寄生与收敛自愈** | `spice/ngspice_setup.py`、`spice/runner.py`、`spice/parasitics.py`、`spice/model_resolver.py`、`spice/convergence.py` | `uv run qpd setup-ngspice`<br>`uv run pytest tests/test_spice_runner.py tests/test_parasitics.py -v` | 内置 `ngspice-47`；支持 `.op` / `.dc` / `.ac` / `.tran` / 三温（`-40/25/85°C`）/ 蒙特卡洛；自动注入电感 DCR 与电容 ESR；三级模型补全（Tier-1/2/3）与多级收敛自愈 |
 | **3. 根因定位、极限边界搜寻与参数/拓扑自动调优** | `analysis/root_cause.py`（Tornado 灵敏度 + 温度/容差/轻重载极限 Corner）、`analysis/optimizer.py`（LHS + Powell + E12/E24/E96 联合寻优）、`analysis/soa.py`（0402/0603/0805 降额）、`analysis/topology_advisor.py`（`fatal` 安全拒改） | `uv run pytest tests/test_diagnosis_opt.py tests/test_benchmarks_e2e.py -v` | Case 1 `VOUT: 1.319V → ~1.96V`（误差 `<2%`）；Case 2 耦合调优 `R1+R2` 同时命中 `fc=1000Hz±5%` & `peaking≤0.5dB` 并回写 `100nF` 去耦电容；Case 3 写入 `47Ω+10nF` RC 吸收网络使 `VDS` 过冲骤降 `>35%`；Case 4 检出 `tier3_missing` + `POWER_GND_SHORT`/`FLOATING_PIN` 并严格拒改 |
 | **4. 嵌入式软硬件协同与可复现交付物** | `analysis/embedded_bridge.py`（PWM/阶跃激励 + STM32/ESP32 ADC 采样周期与 C99 IIR 代码生成）、`analysis/report.py`（单文件离线交互式 HTML 报告 + 同名 `.cir` SPICE 网表导出） | `uv run pytest tests/test_report.py tests/test_benchmarks_e2e.py -k case3 -v` | 自动生成可直接编译的 `QPD_ADC_FILTER_H` C99 头文件；零 CDN 单文件 HTML 报告内嵌调优前后波形叠加、Tornado 图、Corner/SOA 表与 `.cir` 网表链接 |
-| **5. “一核双端”架构与多模型高兼容批测** | `mcp_server.py`（`FastMCP` 9 闭环工具 + 按工程路径隔离的会话缓存）、`skills/qingpingdiao/SKILL.md`、`cli.py`（`qpd`）、`agent/orchestrator.py`（OpenAI & Anthropic 双协议）、`agent/benchmark.py`（完整工程树沙箱隔离 + 密钥零泄露脱敏） | `uv run qpd bench --models benchmarks/models.example.yaml --cases benchmarks/cases.yaml --out benchmarks/results_dry_run --dry-run`<br>`uv run pytest tests/test_agent_orchestrator.py tests/test_benchmark.py tests/test_smoke.py -v` | 预置 12 家主流模型厂商模板；完整 `.eprj3` + `.esch2` 独立沙箱隔离；支持 `apply_eco_and_verify` 与 `apply_topology_patch_and_verify` 双路径闭环评分；自动输出脱敏 `SUMMARY.md` / `trace.json` / `command.txt` |
+| **5. “一核双端”架构与多模型高兼容批测** | `mcp_server.py`（`FastMCP` 9 闭环工具 + 按工程路径隔离的会话缓存）、`skills/qingpingdiao/SKILL.md`、`cli.py`（`qpd`）、`agent/orchestrator.py`（OpenAI & Anthropic 双协议 + `reasoning_content` 透传）、`agent/benchmark.py`（完整工程树沙箱隔离 + 密钥零泄露脱敏） | `uv run qpd bench --models benchmarks/models.yaml --cases benchmarks/cases.yaml --out runs/bench_repro`<br>`uv run pytest tests/test_agent_orchestrator.py tests/test_benchmark.py tests/test_smoke.py -v` | 实测 **8 家主流厂商**（DeepSeek、Kimi、MiMo、StepFun、混元、通义千问、智谱 GLM、MiniMax）：**5 家 4/4 全通过（100%）**，全量案例通过率 **29/32（90.6%）**；脱敏证据归档于 `benchmarks/results/v0.2.0/` |
 | **6. 工程质量与一键复现保障** | 全量自动化测试（`tests/`）+ 静态代码检查（`ruff`）+ `benchmarks/cases.yaml` 与各 `case.yaml` 一致性校验 | `uv run pytest -v`<br>`uv run ruff check src tests` | 全量单测与 4 案例 E2E 回归 **100% PASS**；`ruff check src tests` 零告警；`v0.2.0` 版本元数据全仓一致 |
 
 ---

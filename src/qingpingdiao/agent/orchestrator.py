@@ -348,6 +348,8 @@ class AgentOrchestrator:
                 "content": message.get("content"),
                 "tool_calls": tool_calls,
             }
+            if message.get("reasoning_content") is not None:
+                assistant_msg["reasoning_content"] = message["reasoning_content"]
             messages.append(assistant_msg)
 
             for call in tool_calls:

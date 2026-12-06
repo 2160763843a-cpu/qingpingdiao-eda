@@ -1,0 +1,54 @@
+{
+  "provider": "moonshot_kimi",
+  "vendor": "Moonshot (Kimi)",
+  "model": "workbuddy/kimi-k3.1-pro",
+  "case_id": "case2_opamp_filter",
+  "passed": true,
+  "turns": 7,
+  "duration_s": 68.06,
+  "error": null,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "inspect_eprj3",
+      "ok": true,
+      "duration_ms": 12.74,
+      "result_summary": "components=6, nets=6"
+    },
+    {
+      "step": 2,
+      "tool_name": "diagnose_root_cause",
+      "ok": true,
+      "duration_ms": 1261.47,
+      "result_summary": "ok=True, metrics=2, topology_findings=2"
+    },
+    {
+      "step": 3,
+      "tool_name": "optimize_circuit",
+      "ok": true,
+      "duration_ms": 5081.69,
+      "result_summary": "ok=True, tuned={'R1': '20k', 'R2': '510'}"
+    },
+    {
+      "step": 4,
+      "tool_name": "apply_eco_and_verify",
+      "ok": true,
+      "duration_ms": 2415.08,
+      "result_summary": "verified=True, metrics=2/2 passed"
+    },
+    {
+      "step": 5,
+      "tool_name": "apply_topology_patch_and_verify",
+      "ok": true,
+      "duration_ms": 1587.27,
+      "result_summary": "verified=True, added=['C_DECAP1'], metrics=2/2 passed"
+    },
+    {
+      "step": 6,
+      "tool_name": "generate_diagnostic_report",
+      "ok": true,
+      "duration_ms": 3.66,
+      "result_summary": "ok=True, output_path=runs/bench_magpie_b1/moonshot_kimi_workbuddy_kimi-k3.1-pro/case2_opamp_filter/report.html, bytes=84075"
+    }
+  ]
+}

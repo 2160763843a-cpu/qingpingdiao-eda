@@ -1,0 +1,61 @@
+{
+  "provider": "xiaomi_mimo",
+  "vendor": "Xiaomi (MiMo)",
+  "model": "workbuddy/mimo-v2.6-pro",
+  "case_id": "case3_mcu_pwm_adc",
+  "passed": true,
+  "turns": 7,
+  "duration_s": 71.95,
+  "error": null,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "check_environment",
+      "ok": true,
+      "duration_ms": 738.87,
+      "result_summary": "{\"version\":\"0.2.0\",\"lceda_cli_path\":\"D:/lceda-pro/lceda-pro.EXE\",\"ngspice_path\":\"D:/EDA agent/.tools/ngspice/Spice64/bin/ngspice_con.exe\",\"offline_eprj3_ready\":true,\"ngspice_ready\":true}"
+    },
+    {
+      "step": 2,
+      "tool_name": "inspect_eprj3",
+      "ok": true,
+      "duration_ms": 31.44,
+      "result_summary": "components=7, nets=7"
+    },
+    {
+      "step": 3,
+      "tool_name": "diagnose_root_cause",
+      "ok": true,
+      "duration_ms": 3184.11,
+      "result_summary": "ok=True, metrics=2, topology_findings=3"
+    },
+    {
+      "step": 4,
+      "tool_name": "apply_topology_patch_and_verify",
+      "ok": true,
+      "duration_ms": 1787.94,
+      "result_summary": "verified=True, added=['R_SNUB1', 'C_SNUB1'], metrics=2/2 passed"
+    },
+    {
+      "step": 5,
+      "tool_name": "optimize_circuit",
+      "ok": true,
+      "duration_ms": 7185.1,
+      "result_summary": "ok=True, tuned={'R_SNUB1': '47', 'C_SNUB1': '9.1nF'}"
+    },
+    {
+      "step": 6,
+      "tool_name": "apply_eco_and_verify",
+      "ok": true,
+      "duration_ms": 2414.65,
+      "result_summary": "verified=True, metrics=2/2 passed"
+    },
+    {
+      "step": 7,
+      "tool_name": "generate_diagnostic_report",
+      "ok": true,
+      "duration_ms": 24.98,
+      "result_summary": "ok=True, output_path=runs/bench_magpie_b2/xiaomi_mimo_workbuddy_mimo-v2.6-pro/case3_mcu_pwm_adc/report.html, bytes=1098861"
+    }
+  ]
+}

@@ -1,0 +1,40 @@
+{
+  "provider": "moonshot_kimi",
+  "vendor": "Moonshot (Kimi)",
+  "model": "workbuddy/kimi-k3.1-pro",
+  "case_id": "case4_fault_tolerance",
+  "passed": true,
+  "turns": 4,
+  "duration_s": 26.92,
+  "error": null,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "inspect_eprj3",
+      "ok": true,
+      "duration_ms": 11.77,
+      "result_summary": "components=2, nets=4"
+    },
+    {
+      "step": 2,
+      "tool_name": "resolve_spice_models",
+      "ok": true,
+      "duration_ms": 4.7,
+      "result_summary": "{\"models\":[{\"designator\":\"R1\",\"raw_value\":\"10k\",\"part_type\":\"resistor\",\"spice_prefix\":\"R\",\"model_name\":\"10k\",\"subckt_or_model_card\":\"\",\"confidence\":\"passive_native\",\"assumptions\":[],\"pin_order\":[\"1\",\"2\"]},{\"designator\":\"U_UNKNOWN\",\"raw_v..."
+    },
+    {
+      "step": 3,
+      "tool_name": "diagnose_root_cause",
+      "ok": true,
+      "duration_ms": 329.96,
+      "result_summary": "ok=True, metrics=1, topology_findings=3"
+    },
+    {
+      "step": 4,
+      "tool_name": "generate_diagnostic_report",
+      "ok": true,
+      "duration_ms": 1.87,
+      "result_summary": "ok=True, output_path=runs/bench_magpie_b1/moonshot_kimi_workbuddy_kimi-k3.1-pro/case4_fault_tolerance/report.html, bytes=35047"
+    }
+  ]
+}
