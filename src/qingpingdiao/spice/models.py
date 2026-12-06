@@ -13,11 +13,54 @@ from qingpingdiao.spice.schemas import ModelResolutionReport, ResolvedModel
 # Passive R/C/L designator regex
 _PASSIVE_DES_RE = re.compile(r"^([RCL])\d*", re.IGNORECASE)
 
-# Diode / MOSFET / BJT / IC designator prefixes
-_DIODE_DES_RE = re.compile(r"^(?:D|LED|ZD|TVS)\d+", re.IGNORECASE)
+# Diode / MOSFET / BJT / IC / Interface designator prefixes
+_DIODE_DES_RE = re.compile(r"^(?:D|LED|ZD|TVS)\d*", re.IGNORECASE)
 _MOSFET_DES_RE = re.compile(r"^M\d+", re.IGNORECASE)
 _TRANSISTOR_DES_RE = re.compile(r"^Q\d+", re.IGNORECASE)
 _IC_DES_RE = re.compile(r"^(?:U|IC|VR|REG)\d+", re.IGNORECASE)
+_CONNECTOR_DES_RE = re.compile(r"^(?:USB|J|P|CON|CONN|H|TP)\d+", re.IGNORECASE)
+_SWITCH_DES_RE = re.compile(r"^(?:SW|S|KEY|BTN)\d+", re.IGNORECASE)
+
+# LCSC / EIA passive manufacturer part code patterns (e.g. CC0603KRX7R9BB104 -> 100nF, 0603B103K500NT -> 10nF)
+_EIA_CAP_CODE_RE = re.compile(
+    r"(?:^|[^0-9])(?:[A-Z]{1,4})?(\d{2})([0-6])(?:[JKMFGBCDZ]\d{2,3}[A-Z0-9]*$|$)",
+    re.IGNORECASE,
+)
+_LCSC_CAP_INLINE_RE = re.compile(r"(?:0402|0603|0805|1206)[A-Z](\d{2})([0-6])[A-Z]", re.IGNORECASE)
+_LCSC_RES_CODE_RE = re.compile(r"(?:^|[^0-9])(\d{2,3})([0-5])(?:[FJG]\b|$)", re.IGNORECASE)
+
+
+def decode_lcsc_passive_value(raw: str, prefix: str) -> str | None:
+    """Decode common LCSC / EIA passive part numbers into SPICE engineering strings.
+
+    Examples:
+        - ``CC0603KRX7R9BB104`` (C) -> ``100n``
+        - ``0603B103K500NT`` (C)    -> ``10n``
+        - ``0603WAF1002T5E`` (R)    -> ``10k``
+    """
+    text = (raw or "").strip().upper()
+    if not text:
+        return None
+
+    if prefix == "C":
+        m = _LCSC_CAP_INLINE_RE.search(text)
+        if not m:
+            m = _EIA_CAP_CODE_RE.search(text)
+        if m:
+            sig = int(m.group(1))
+            exp = int(m.group(2))
+            if 10 <= sig <= 99:
+                pf_val = sig * (10**exp)
+                return format_spice_value(pf_val * 1e-12)
+    elif prefix == "R":
+        m_waf = re.search(r"WAF(\d{3})(\d)", text)
+        if m_waf:
+            ohms = int(m_waf.group(1)) * (10 ** int(m_waf.group(2)))
+            return format_spice_value(float(ohms))
+        m_r = re.search(r"(\d+)R(\d+)", text)
+        if m_r:
+            return format_spice_value(float(f"{m_r.group(1)}.{m_r.group(2)}"))
+    return None
 
 # Keyword heuristics for Tier 2 behavioral macro detection
 _MOSFET_KEYWORDS = (
@@ -523,15 +566,29 @@ def _resolve_passive(
     spice_val = comp.spice_value or ""
     assumptions: list[str] = []
 
+    if not spice_val:
+        candidates = [raw_val, *_candidate_part_strings(comp)]
+        for cand in candidates:
+            if not cand:
+                continue
+            try:
+                numeric = parse_engineering_value(cand)
+                spice_val = format_spice_value(numeric)
+                break
+            except ValueError:
+                decoded = decode_lcsc_passive_value(cand, prefix)
+                if decoded:
+                    spice_val = decoded
+                    assumptions.append(
+                        f"Decoded LCSC/EIA passive code {cand!r} -> {decoded}."
+                    )
+                    break
+
     if not spice_val and raw_val:
-        try:
-            numeric = parse_engineering_value(raw_val)
-            spice_val = format_spice_value(numeric)
-        except ValueError:
-            warnings.append(
-                f"{comp.designator}: passive {part_type_map[prefix]} has unparseable value {raw_val!r}."
-            )
-            assumptions.append(f"Unparseable passive value {raw_val!r}; manual value required.")
+        warnings.append(
+            f"{comp.designator}: passive {part_type_map[prefix]} has unparseable value {raw_val!r}."
+        )
+        assumptions.append(f"Unparseable passive value {raw_val!r}; manual value required.")
     elif not spice_val and not raw_val:
         warnings.append(f"{comp.designator}: passive {part_type_map[prefix]} is missing a value.")
         assumptions.append("Missing passive value.")
@@ -572,13 +629,46 @@ def resolve_models(
         spec: dict[str, Any] = specs_map.get(des) or specs_map.get(comp.value) or {}
         raw_val = (comp.value or comp.manufacturer_part or "").strip()
 
-        # 0. Native passives (R, C, L)
+        # 0. Native passives (R, C, L) and mechanical interfaces (connectors / switches)
         explicit_pt = str(spec.get("part_type") or "").strip().lower()
         passive_hint = {"resistor": "R", "capacitor": "C", "inductor": "L"}.get(explicit_pt)
         m_passive = _PASSIVE_DES_RE.match(des)
-        if passive_hint or (m_passive and not explicit_pt):
+        if passive_hint or (m_passive and not explicit_pt and not _CONNECTOR_DES_RE.match(des) and not _DIODE_DES_RE.match(des)):
             prefix = passive_hint or m_passive.group(1).upper()  # type: ignore[union-attr]
             models.append(_resolve_passive(comp, prefix, warnings))
+            continue
+
+        if _CONNECTOR_DES_RE.match(des) and not explicit_pt and "card" not in spec:
+            models.append(
+                ResolvedModel(
+                    designator=des,
+                    raw_value=raw_val or comp.footprint or "connector",
+                    part_type="connector",
+                    spice_prefix="",
+                    model_name="",
+                    subckt_or_model_card="",
+                    confidence="passive_native",
+                    assumptions=[f"Mechanical connector/header {des}: passive interface excluded from active SPICE netlist."],
+                    pin_order=[p.pin_number for p in comp.pins],
+                )
+            )
+            continue
+
+        if _SWITCH_DES_RE.match(des) and not explicit_pt and "card" not in spec:
+            r_on = str(spec.get("ron", "0.05"))
+            models.append(
+                ResolvedModel(
+                    designator=des,
+                    raw_value=raw_val or "SW_CLOSED",
+                    part_type="switch",
+                    spice_prefix="R",
+                    model_name=r_on,
+                    subckt_or_model_card="",
+                    confidence="passive_native",
+                    assumptions=[f"Mechanical switch {des} modeled as closed contact resistance ({r_on} ohm between pins 1-2)."],
+                    pin_order=["1", "2"],
+                )
+            )
             continue
 
         # 1. Explicit user-supplied raw SPICE card in custom_specs

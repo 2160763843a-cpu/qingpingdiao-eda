@@ -521,6 +521,131 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
             """
         ),
     ),
+    # ======================== v0.4 INDUSTRIAL PRO MODELS ========================
+    BuiltinModelEntry(
+        canonical_name="SS34",
+        model_name="D_SS34",
+        part_type="diode",
+        spice_prefix="D",
+        pin_order=("A", "K"),
+        aliases=("SS34", "SS34L", "SK34", "B340", "B340A", "MBRS340"),
+        notes=("40V 3A power Schottky barrier rectifier diode (SMC/SMA, low Vf ~0.42V).",),
+        card=(
+            ".model D_SS34 D("
+            "IS=8.5e-5 RS=0.028 N=1.08 BV=40 IBV=1m "
+            "CJO=260p VJ=0.38 M=0.45 EG=0.69 XTI=2)"
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="SMBJ5.0A",
+        model_name="D_SMBJ5V0A",
+        part_type="diode",
+        spice_prefix="D",
+        pin_order=("A", "K"),
+        aliases=("SMBJ5.0A", "SMBJ5V0A", "SMB_TVS_5V", "SMAJ5.0A", "PESD5V0", "TVS5V"),
+        notes=("5.0V standoff 600W unidirectional TVS/ESD protection diode (Vbr ~6.4V).",),
+        card=(
+            ".model D_SMBJ5V0A D("
+            "IS=2e-12 RS=0.35 N=1.15 BV=6.4 IBV=1m "
+            "CJO=450p VJ=0.75 M=0.33)"
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="OP07",
+        model_name="X_OP07",
+        part_type="opamp",
+        spice_prefix="X",
+        pin_order=("IN+", "IN-", "VCC", "VEE", "OUT"),
+        aliases=("OP07", "OP07C", "OP07CP", "OP07CS", "OP07D", "OP07DR", "OP27", "AD8628"),
+        notes=(
+            (
+                "Ultralow-offset precision op-amp macro "
+                "(Aol ~126dB, GBW ~600kHz, high CMRR, smooth rail clamp)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_OP07 inp inn vcc vee out
+            Rin inp inn 30Meg
+            Rcm_p inp vee 500Meg
+            Rcm_n inn vee 500Meg
+            Riq vcc vee 20k
+            G1 0 n_gain inp inn 2m
+            R1 n_gain 0 100Meg
+            C1 n_gain 0 530p
+            B_mid n_mid 0 V = 0.5*(V(vcc) + V(vee))
+            B_half n_half 0 V = max(0.05, 0.5*(V(vcc) - V(vee)) - 1.2)
+            B_clamp n_int 0 V = V(n_mid) + V(n_half)*tanh((V(n_gain) - V(n_mid))/V(n_half))
+            Rout n_int out 60
+            .ends X_OP07
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="NE555",
+        model_name="X_NE555",
+        part_type="timer",
+        spice_prefix="X",
+        pin_order=("1", "2", "3", "4", "5", "6", "7", "8"),
+        aliases=("NE555", "NE555P", "NE555DR", "LM555", "TLC555", "SE555", "SA555"),
+        notes=(
+            (
+                "Industry-standard 555 timer behavioral macro "
+                "(1:GND 2:TRIG 3:OUT 4:RESET 5:CTRL 6:THRES 7:DISCH 8:VCC, smooth hysteretic stage)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_NE555 gnd trig out reset ctrl thres disch vcc
+            * Internal 5k-5k-5k reference divider
+            Rdiv1 vcc ctrl 5k
+            Rdiv2 ctrl n_lo 5k
+            Rdiv3 n_lo gnd 5k
+            Rtrig trig gnd 10Meg
+            Rthres thres gnd 10Meg
+            Rrst reset vcc 100k
+            * Smooth hysteretic latch state driven by THRES vs CTRL and TRIG vs n_lo
+            B_drv n_drv gnd V = 0.5*(1 + tanh(15*(V(n_lo,gnd) - V(trig,gnd)))) - 0.5*(1 + tanh(15*(V(thres,gnd) - V(ctrl,gnd))))
+            Rlat n_drv n_q 1k
+            Clat n_q gnd 20n
+            * Output buffer gated by active-low RESET
+            B_out n_out_int gnd V = max(0, V(vcc,gnd) - 1.2) * 0.5*(1 + tanh(8*V(n_q,gnd))) * 0.5*(1 + tanh(10*(V(reset,gnd) - 0.7)))
+            Rout n_out_int out 35
+            * Open-collector discharge transistor (conducts when OUT is low)
+            B_dis disch gnd I = V(disch,gnd) / (15 + 1e6 * 0.5*(1 + tanh(8*V(n_q,gnd))))
+            .ends X_NE555
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="TP4056",
+        model_name="X_TP4056",
+        part_type="charger",
+        spice_prefix="X",
+        pin_order=("1", "2", "3", "4", "5", "6", "7", "8", "9"),
+        aliases=("TP4056", "TP4056E", "TC4056", "TC4056A", "LP4056", "BL4056"),
+        notes=(
+            (
+                "1A standalone linear Li-Ion battery charger behavioral macro "
+                "(regulates BAT to 4.2V from 5V VBUS with current limit)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_TP4056 temp prog gnd vcc bat stdby chrg ce ep
+            Rtemp temp gnd 100k
+            Rprog prog gnd 10k
+            Rce ce vcc 100k
+            Rep ep gnd 0.1
+            Rstdby stdby vcc 100k
+            Rchrg chrg gnd 50
+            Riq vcc gnd 5k
+            B_bat n_bat gnd V = min(4.2, max(0, V(vcc,gnd) - 0.35)) * 0.5*(1 + tanh(8*(V(ce,gnd) - 0.8)))
+            Rbat n_bat bat 0.25
+            .ends X_TP4056
+            """
+        ),
+    ),
 )
 
 

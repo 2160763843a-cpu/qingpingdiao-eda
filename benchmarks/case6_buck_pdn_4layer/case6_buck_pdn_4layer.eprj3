@@ -1,0 +1,36 @@
+{
+  "name": "case6_buck_pdn_4layer",
+  "content": "38-component 24V->5V Industrial Buck + EMI Pi-Filter + Compensation + 4-Layer PDN PCB",
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "b6001": {
+        "uuid": "b6001",
+        "title": "Board1",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "s6001": {
+        "uuid": "s6001",
+        "name": "Schematic1",
+        "board": "b6001"
+      }
+    },
+    "sheets": {
+      "p6001": {
+        "uuid": "p6001",
+        "title": "P1",
+        "schematic_uuid": "s6001",
+        "zIndex": 1
+      }
+    },
+    "pcbs": {
+      "pcb6001": {
+        "uuid": "pcb6001",
+        "title": "PCB1",
+        "board": "b6001"
+      }
+    }
+  }
+}

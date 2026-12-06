@@ -63,13 +63,15 @@ def _detect_load_resistors(
 
 def _passive_prefix(comp: SchematicComponent, resolved_map: dict[str, str]) -> str | None:
     """Return 'R', 'C', or 'L' if ``comp`` is a perturbable passive component, else None."""
-    prefix = resolved_map.get(comp.designator.upper(), "")
-    if prefix and prefix[0].upper() in _PASSIVE_PREFIXES:
-        return prefix[0].upper()
-    for ch in comp.designator.strip():
+    des_up = comp.designator.strip().upper()
+    if des_up in resolved_map:
+        prefix = resolved_map[des_up]
+        return prefix[0].upper() if (prefix and prefix[0].upper() in _PASSIVE_PREFIXES) else None
+    if des_up.startswith(("LED", "USB", "SW", "CONN", "CON")):
+        return None
+    for ch in des_up:
         if ch.isalpha():
-            up = ch.upper()
-            return up if up in _PASSIVE_PREFIXES else None
+            return ch if ch in _PASSIVE_PREFIXES else None
     return None
 
 
@@ -78,7 +80,10 @@ def _component_nominal_value(comp: SchematicComponent) -> float | None:
     if comp.numeric_value is not None and comp.numeric_value > 0:
         return float(comp.numeric_value)
     if comp.value:
-        parsed = parse_engineering_value(comp.value)
+        try:
+            parsed = parse_engineering_value(comp.value)
+        except ValueError:
+            return None
         if parsed is not None and parsed > 0:
             return float(parsed)
     return None
@@ -352,11 +357,20 @@ def run_monte_carlo_yield(
     passives: list[tuple[str, str, float]] = []
     for comp in schematic.components:
         des = comp.designator
-        prefix = resolved_prefix.get(des.upper()) or (des[0].upper() if des else "")
+        des_up = des.strip().upper()
+        if des_up in resolved_prefix:
+            prefix = resolved_prefix[des_up]
+        elif des_up.startswith(("LED", "USB", "SW", "CONN", "CON")):
+            continue
+        else:
+            prefix = des_up[0] if des_up else ""
         if prefix not in _PASSIVE_PREFIXES:
             continue
-        raw_val = base_overrides.get(des.upper()) or comp.spice_value or comp.value
-        val = parse_engineering_value(raw_val)
+        raw_val = base_overrides.get(des_up) or comp.spice_value or comp.value
+        try:
+            val = parse_engineering_value(raw_val)
+        except ValueError:
+            continue
         if val is None or val <= 0:
             continue
         passives.append((des, prefix, val))

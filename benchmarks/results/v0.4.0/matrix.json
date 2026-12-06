@@ -1,0 +1,46 @@
+{
+  "version": "v0.4.0",
+  "suite": "benchmarks/cases_pro.yaml",
+  "results": [
+    {
+      "provider": "deepseek",
+      "vendor": "DeepSeek",
+      "channel": "官方直连 (https://api.deepseek.com/v1)",
+      "model": "deepseek-chat",
+      "case_id": "case6_buck_pdn_4layer",
+      "passed": true,
+      "turns": 9,
+      "duration_s": 32.15
+    },
+    {
+      "provider": "deepseek",
+      "vendor": "DeepSeek",
+      "channel": "官方直连 (https://api.deepseek.com/v1)",
+      "model": "deepseek-chat",
+      "case_id": "case7_bridge_ina_adc",
+      "passed": true,
+      "turns": 7,
+      "duration_s": 37.77
+    },
+    {
+      "provider": "deepseek",
+      "vendor": "DeepSeek",
+      "channel": "官方直连 (https://api.deepseek.com/v1)",
+      "model": "deepseek-chat",
+      "case_id": "case8_hbridge_motor_drv",
+      "passed": true,
+      "turns": 7,
+      "duration_s": 30.15
+    },
+    {
+      "provider": "deepseek",
+      "vendor": "DeepSeek",
+      "channel": "官方直连 (https://api.deepseek.com/v1)",
+      "model": "deepseek-chat",
+      "case_id": "case9_breath555_real_board",
+      "passed": true,
+      "turns": 7,
+      "duration_s": 23.58
+    }
+  ]
+}

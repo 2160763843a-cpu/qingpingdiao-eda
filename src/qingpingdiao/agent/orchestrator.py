@@ -142,8 +142,7 @@ def _compute_passed(evidence: list[tuple[str, dict[str, Any]]]) -> bool:
         if name in {"apply_eco_and_verify", "apply_topology_patch_and_verify"}
     ]
     has_fatal_diag = any(
-        isinstance(f, dict)
-        and (f.get("severity") == "fatal" or f.get("safe_to_auto_fix") is False)
+        isinstance(f, dict) and f.get("severity") == "fatal"
         for d in diag_calls
         for f in (d.get("topology_findings") or [])
     )

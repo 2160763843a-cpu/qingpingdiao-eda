@@ -1,0 +1,36 @@
+{
+  "name": "case8_hbridge_motor_drv",
+  "content": "40-component MOSFET H-Bridge Motor Driver + Low-Side Shunt Amp + Inductive Switching Ringing",
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "b8001": {
+        "uuid": "b8001",
+        "title": "Board1",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "s8001": {
+        "uuid": "s8001",
+        "name": "Schematic1",
+        "board": "b8001"
+      }
+    },
+    "sheets": {
+      "p8001": {
+        "uuid": "p8001",
+        "title": "P1",
+        "schematic_uuid": "s8001",
+        "zIndex": 1
+      }
+    },
+    "pcbs": {
+      "pcb8001": {
+        "uuid": "pcb8001",
+        "title": "PCB1",
+        "board": "b8001"
+      }
+    }
+  }
+}

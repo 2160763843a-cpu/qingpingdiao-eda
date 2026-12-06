@@ -1,0 +1,36 @@
+{
+  "name": "case7_bridge_ina_adc",
+  "content": "35-component Wheatstone Bridge + 3-OpAmp OP07 INA + Sallen-Key LPF + 12-bit ADC Front-End",
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "b7001": {
+        "uuid": "b7001",
+        "title": "Board1",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "s7001": {
+        "uuid": "s7001",
+        "name": "Schematic1",
+        "board": "b7001"
+      }
+    },
+    "sheets": {
+      "p7001": {
+        "uuid": "p7001",
+        "title": "P1",
+        "schematic_uuid": "s7001",
+        "zIndex": 1
+      }
+    },
+    "pcbs": {
+      "pcb7001": {
+        "uuid": "pcb7001",
+        "title": "PCB1",
+        "board": "b7001"
+      }
+    }
+  }
+}

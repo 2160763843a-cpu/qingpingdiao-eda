@@ -1,0 +1,138 @@
+# 清平调 v0.4 Pro 旗舰复杂压测集（Case 6 ~ Case 9：28~40 器件 + 真实 2/4 层已布线 .epcb2）
+cases:
+- case_id: case6_buck_pdn_4layer
+  name: 38-Component 24V->5V Industrial Buck + EMI Pi-Filter + 4-Layer PDN Post-Layout
+  project_path: case6_buck_pdn_4layer/case6_buck_pdn_4layer.eprj3
+  goal: >-
+    Analyze the 38-component 24V->5V industrial LM2596 Buck + EMI pi-filter + 4-layer PDN board.
+    Apply DC stimulus V24=24V at V24_IN, run OP simulation, diagnose why VOUT_5V deviates from 5.0V (±3%),
+    optimize feedback resistor R_FB1 (E24 series) so VOUT_5V hits 5.0V (±3%), write back ECO to .esch2
+    and re-verify, run Post-Layout 4-layer PDN parasitic analysis from pcb/PCB1.epcb2, and generate an HTML report.
+  expected_metrics:
+    dc_voltage:
+      node: VOUT_5V
+      target_value: 5.0
+      unit: V
+      tolerance_pct: 3.0
+  tunable_designators:
+  - R_FB1
+  sim_type: op
+  stimuli:
+  - name: V24
+    node_pos: V24_IN
+    node_neg: '0'
+    kind: dc
+    params:
+      dc: 24.0
+  is_fault_case: false
+
+- case_id: case7_bridge_ina_adc
+  name: 35-Component Wheatstone Bridge + 3-OpAmp OP07 INA + Sallen-Key LPF + 12-bit ADC/C99
+  project_path: case7_bridge_ina_adc/case7_bridge_ina_adc.eprj3
+  goal: >-
+    Analyze the 35-component Wheatstone bridge + 3-opamp OP07 instrumentation amplifier + LM358 2nd-order
+    Sallen-Key anti-aliasing LPF + 12-bit SAR ADC front-end. Apply V5=5V at V5_IN and AC stimulus VSIG
+    (dc=1.65V, mag=1.0) at VSIG_IN, run AC analysis, jointly optimize R_F1 and R_F2 (E24) so VFILT achieves
+    cutoff_hz = 500 Hz (±5%) with peaking_db <= 0.5 dB, apply ECO and re-verify, run Post-Layout + Monte Carlo
+    yield + ADC/C99 co-simulation, and generate an HTML diagnostic report.
+  expected_metrics:
+    cutoff_hz:
+      node: VFILT
+      target_value: 500.0
+      unit: Hz
+      tolerance_pct: 5.0
+    peaking_db:
+      node: VFILT
+      target_value: 0.0
+      unit: dB
+      max_value: 0.5
+  tunable_designators:
+  - R_F1
+  - R_F2
+  sim_type: ac
+  stimuli:
+  - name: V5
+    node_pos: V5_IN
+    node_neg: '0'
+    kind: dc
+    params:
+      dc: 5.0
+  - name: VSIG
+    node_pos: VSIG_IN
+    node_neg: '0'
+    kind: ac
+    params:
+      dc: 1.65
+      mag: 1.0
+  is_fault_case: false
+
+- case_id: case8_hbridge_motor_drv
+  name: 40-Component MOSFET H-Bridge Motor Driver + Shunt Amp + Inductive Switching Snubber Writeback
+  project_path: case8_hbridge_motor_drv/case8_hbridge_motor_drv.eprj3
+  goal: >-
+    Analyze the 40-component MOSFET H-bridge inductive motor driver + low-side shunt current sense board.
+    Apply DC VMOT=12V at VMOT, V5L=5V at V5_LOGIC, and 20kHz PWM pulse VPWM (0V->5V, td=2u, tr=20n, tf=20n,
+    pw=25u, per=50u) at PWM_A. Run transient simulation (tran_step=50n, tran_stop=100u) to capture inductive
+    turn-off ringing on SW_A, then insert an RC snubber (rc_snubber: 47 ohm + 10nF) between SW_A and GND via
+    apply_topology_patch_and_verify so SW_A overshoot_pct <= 50% (target_value=12V), and generate an HTML report.
+  expected_metrics:
+    overshoot_pct:
+      node: SW_A
+      target_value: 12.0
+      unit: '%'
+      max_value: 50.0
+  tunable_designators: []
+  sim_type: tran
+  stimuli:
+  - name: VMOT
+    node_pos: VMOT
+    node_neg: '0'
+    kind: dc
+    params:
+      dc: 12.0
+  - name: V5L
+    node_pos: V5_LOGIC
+    node_neg: '0'
+    kind: dc
+    params:
+      dc: 5.0
+  - name: VPWM
+    node_pos: PWM_A
+    node_neg: '0'
+    kind: pulse
+    params:
+      v1: 0.0
+      v2: 5.0
+      td: 2u
+      tr: 20n
+      tf: 20n
+      pw: 25u
+      per: 50u
+  is_fault_case: false
+
+- case_id: case9_breath555_real_board
+  name: 28-Component Real JLCEDA Pro BREATH-555 Board (TP4056 + NE555P + MMBT3904 + 194-Track PCB)
+  project_path: case9_breath555_real_board/BREATH-555.eprj3
+  goal: >-
+    Analyze the real 28-component JLCEDA Pro BREATH-555 board (Type-C + TP4056 + NE555P + MMBT3904 + 4 breathing
+    LEDs + 194-track routed PCB1.epcb2). Apply DC VUSB=5V at VBUS, run OP simulation, diagnose why charging
+    indicator LED node CHG_LED_A is over-driven (R4=15 ohm causing ~44mA over-current), optimize R4 (E24) so
+    dc_voltage at CHG_LED_A hits 2.30V (±5%, safe ~8mA LED current), apply ECO write-back with .bak safety and
+    re-verify, run Post-Layout parasitic extraction, and generate an HTML diagnostic report.
+  expected_metrics:
+    dc_voltage:
+      node: CHG_LED_A
+      target_value: 2.30
+      unit: V
+      tolerance_pct: 5.0
+  tunable_designators:
+  - R4
+  sim_type: op
+  stimuli:
+  - name: VUSB
+    node_pos: VBUS
+    node_neg: '0'
+    kind: dc
+    params:
+      dc: 5.0
+  is_fault_case: false

@@ -722,6 +722,9 @@ class NgspiceRunner:
             if rm is not None and rm.confidence == "tier3_missing":
                 lines.append(f"* SKIPPED unresolved component {comp.designator} ({comp.value})")
                 continue
+            if rm is not None and rm.part_type == "connector":
+                lines.append(f"* INTERFACE connector {comp.designator} ({comp.value or comp.footprint})")
+                continue
 
             nodes = _order_component_pins(comp, rm)
             if not nodes:
@@ -743,6 +746,8 @@ class NgspiceRunner:
             )
 
             if is_passive:
+                if rm is not None and rm.part_type == "switch" and len(nodes) > 2:
+                    nodes = nodes[:2]
                 override_raw = overrides.get(comp.designator.upper())
                 if override_raw is not None:
                     val_str = _normalize_override_value(override_raw)
@@ -750,6 +755,8 @@ class NgspiceRunner:
                     val_str = comp.spice_value
                 elif comp.numeric_value is not None:
                     val_str = format_spice_value(comp.numeric_value)
+                elif rm is not None and rm.model_name:
+                    val_str = rm.model_name
                 else:
                     val_str = _normalize_override_value(comp.value) or "1k"
                 if len(nodes) == 2 and prefix in _PASSIVE_PREFIXES:

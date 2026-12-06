@@ -1,0 +1,69 @@
+{
+  "provider": "deepseek",
+  "vendor": "DeepSeek",
+  "channel": "官方直连 (https://api.deepseek.com/v1)",
+  "model": "deepseek-chat",
+  "case_id": "case7_bridge_ina_adc",
+  "passed": true,
+  "turns": 7,
+  "duration_s": 37.77,
+  "error": null,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "check_environment",
+      "ok": true,
+      "duration_ms": 712.86,
+      "result_summary": "{\"version\":\"0.3.0\",\"lceda_cli_path\":\"D:/lceda-pro/lceda-pro.EXE\",\"ngspice_path\":\"D:/EDA agent/.tools/ngspice/Spice64/bin/ngspice_con.exe\",\"offline_eprj3_ready\":true,\"ngspice_ready\":true}"
+    },
+    {
+      "step": 2,
+      "tool_name": "inspect_eprj3",
+      "ok": true,
+      "duration_ms": 22.84,
+      "result_summary": "components=35, nets=20"
+    },
+    {
+      "step": 3,
+      "tool_name": "resolve_spice_models",
+      "ok": true,
+      "duration_ms": 10.88,
+      "result_summary": "{\"models\":[{\"designator\":\"U_LDO\",\"raw_value\":\"AMS1117-3.3\",\"part_type\":\"ldo\",\"spice_prefix\":\"X\",\"model_name\":\"X_AMS1117_3V3\",\"subckt_or_model_card\":\".subckt X_AMS1117_3V3 vin gnd vout\\nRiq vin gnd 1k\\n* Smooth dropout-limited voltage reg..."
+    },
+    {
+      "step": 4,
+      "tool_name": "diagnose_root_cause",
+      "ok": true,
+      "duration_ms": 4334.59,
+      "result_summary": "ok=True, metrics=2, topology_findings=1"
+    },
+    {
+      "step": 5,
+      "tool_name": "optimize_circuit",
+      "ok": true,
+      "duration_ms": 8249.57,
+      "result_summary": "ok=True, tuned={'R_F1': '10', 'R_F2': '30k'}"
+    },
+    {
+      "step": 6,
+      "tool_name": "apply_eco_and_verify",
+      "ok": true,
+      "duration_ms": 2071.51,
+      "result_summary": "verified=True, metrics=2/2 passed"
+    },
+    {
+      "step": 7,
+      "tool_name": "analyze_post_layout_and_yield",
+      "ok": true,
+      "duration_ms": 2207.94,
+      "result_summary": "{\"ok\":true,\"pcb_found\":\"runs/v04_pro_bench_deepseek_v3/deepseek_deepseek-chat/case7_bridge_ina_adc/project/pcb/PCB1.epcb2\",\"post_layout\":{\"pcb_file\":\"runs\\\\v04_pro_bench_deepseek_v3\\\\deepseek_deepseek-chat\\\\case7_bridge_ina_adc\\\\project\\..."
+    },
+    {
+      "step": 8,
+      "tool_name": "generate_diagnostic_report",
+      "ok": true,
+      "duration_ms": 6.77,
+      "result_summary": "ok=True, output_path=runs/v04_pro_bench_deepseek_v3/deepseek_deepseek-chat/case7_bridge_ina_adc/report.html, bytes=118884"
+    }
+  ]
+}
