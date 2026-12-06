@@ -1,10 +1,10 @@
 # 清平调 (QingPingDiao) v0.2.0 多厂商大模型兼容性实测报告
 
 - **代码版本**：`v0.2.0`（统一版本 + 统一 4 案例工业级基准集）
-- **测试时间（UTC）**：`2026-12-06T03:13:29.229733+00:00`
-- **实测通过厂商数（4/4 全通过，同一厂商仅计一次）**：**5 / 8**
-- **全量案例总通过率**：**29 / 32 (90.6%)**
-- **所有 8 家厂商在 Case 1（电源寄生参数调优）、Case 2（二阶 Sallen-Key 耦合寻优 + 去耦写入）、Case 4（致命短路安全拒改）均达成 100% PASS！**
+- **测试时间（UTC）**：`2026-12-06T03:50:27.996709+00:00`
+- **实测通过厂商数（4/4 全通过，同一厂商仅计一次）**：**5 / 9**
+- **全量案例总通过率**：**32 / 36 (88.9%)**
+- **所有 9 家厂商在 Case 1（电源寄生参数调优）、Case 2（二阶 Sallen-Key 耦合寻优 + 去耦写入）、Case 4（致命短路安全拒改）均达成 100% PASS！**
 
 ## 多厂商实测兼容矩阵
 
@@ -18,8 +18,9 @@
 | Alibaba (通义千问) | `qoder/qmodel_38max` | **PASS** (12t) | **PASS** (7t) | FAIL (0t) | **PASS** (4t) | 3/4 (75%) | 5.8 | 210.86s |
 | Zhipu (智谱 GLM) | `workbuddy/glm-5.4` | **PASS** (12t) | **PASS** (8t) | FAIL (10t) | **PASS** (5t) | 3/4 (75%) | 8.8 | 112.04s |
 | MiniMax | `workbuddy/minimax-m4` | **PASS** (12t) | **PASS** (11t) | FAIL (16t) | **PASS** (5t) | 3/4 (75%) | 11.0 | 118.66s |
+| Google (Gemini) | `ai-studio/gemini-3.8-flash` | **PASS** (12t) | **PASS** (9t) | FAIL (14t) | **PASS** (6t) | 3/4 (75%) | 10.2 | 98.52s |
 
-> 注：同期探测的 `google_gemini`（`gemini/gemini-3.5-flash`）因本地网关上游返回 `HTTP 502 / timeout` 未能联通，未计入通过厂商数；`alibaba_qwen` 在 Case 3 触发单次网关 `ReadTimeout`、`zhipu_glm` / `minimax` 在 Case 3 已成功将 RC 吸收网络写入 `.esch2` 但未在自定指标中设置 `max_value` 阈值导致判定未通过，全部原始轨迹均已如实归档于 `traces/` 目录供评委核验。
+> 注：`alibaba_qwen` 在 Case 3 触发单次网关 `ReadTimeout`、`zhipu_glm` / `minimax` / `google_gemini` 在 Case 3 已成功将 RC 吸收网络写入 `.esch2` 但自定阈值校验未通过，全部 36 份原始脱敏轨迹均已如实归档于 `traces/` 目录供评委核验。
 
 ## 一键复现命令
 
@@ -31,4 +32,4 @@ uv run qpd bench --models benchmarks/models.yaml --cases benchmarks/cases.yaml -
 
 ## 归档轨迹索引
 
-全部 32 份脱敏工具调用轨迹已归档至 [`traces/`](traces/)，机读汇总数据位于 [`matrix.json`](matrix.json)。
+全部 36 份脱敏工具调用轨迹已归档至 [`traces/`](traces/)，机读汇总数据位于 [`matrix.json`](matrix.json)。

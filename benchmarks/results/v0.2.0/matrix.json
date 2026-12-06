@@ -1,11 +1,11 @@
 {
   "code_version": "0.2.0",
-  "generated_at_utc": "2026-12-06T03:13:29.229733+00:00",
-  "unique_vendors_tested": 8,
+  "generated_at_utc": "2026-12-06T03:50:27.996709+00:00",
+  "unique_vendors_tested": 9,
   "unique_vendors_all_passed": 5,
-  "total_case_runs": 32,
-  "total_case_passes": 29,
-  "overall_case_pass_rate_pct": 90.6,
+  "total_case_runs": 36,
+  "total_case_passes": 32,
+  "overall_case_pass_rate_pct": 88.9,
   "note_unavailable_upstream": "google_gemini (gemini/gemini-3.5-flash) returned HTTP 502 / upstream timeout on local gateway during this run and is excluded from passed vendor count.",
   "vendors": [
     {
@@ -375,6 +375,52 @@
         }
       },
       "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider minimax --model workbuddy/minimax-m4 --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
+    },
+    {
+      "provider": "google_gemini",
+      "vendor": "Google (Gemini)",
+      "model": "ai-studio/gemini-3.8-flash",
+      "all_passed": false,
+      "passed_cases": 3,
+      "total_cases": 4,
+      "pass_rate_pct": 75.0,
+      "avg_turns": 10.2,
+      "avg_duration_s": 98.52,
+      "cases": {
+        "case1_power_regulator": {
+          "passed": true,
+          "turns": 12,
+          "duration_s": 89.92,
+          "tool_calls": 11,
+          "error": null,
+          "trace_file": "traces/google_gemini__case1_power_regulator.trace.json"
+        },
+        "case2_opamp_filter": {
+          "passed": true,
+          "turns": 9,
+          "duration_s": 83.75,
+          "tool_calls": 8,
+          "error": null,
+          "trace_file": "traces/google_gemini__case2_opamp_filter.trace.json"
+        },
+        "case3_mcu_pwm_adc": {
+          "passed": false,
+          "turns": 14,
+          "duration_s": 181.99,
+          "tool_calls": 13,
+          "error": null,
+          "trace_file": "traces/google_gemini__case3_mcu_pwm_adc.trace.json"
+        },
+        "case4_fault_tolerance": {
+          "passed": true,
+          "turns": 6,
+          "duration_s": 38.42,
+          "tool_calls": 5,
+          "error": null,
+          "trace_file": "traces/google_gemini__case4_fault_tolerance.trace.json"
+        }
+      },
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider google_gemini --model ai-studio/gemini-3.8-flash --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
     }
   ]
 }
