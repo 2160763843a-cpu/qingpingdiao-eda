@@ -1,0 +1,36 @@
+{
+  "name": "case5_power_amp_adc",
+  "content": "20-component multi-stage industrial subsystem: 12V->3.3V LDO+LC power stage + LM358 2nd-order Sallen-Key active LPF + MCU ADC anti-aliasing front-end with paired routed .epcb2",
+  "format": "folder",
+  "profile": {
+    "boards": {
+      "b5001": {
+        "uuid": "b5001",
+        "title": "Board1",
+        "zIndex": 1
+      }
+    },
+    "schematics": {
+      "s5001": {
+        "uuid": "s5001",
+        "name": "Schematic1",
+        "board": "b5001"
+      }
+    },
+    "sheets": {
+      "p5001": {
+        "uuid": "p5001",
+        "title": "P1",
+        "schematic_uuid": "s5001",
+        "zIndex": 1
+      }
+    },
+    "pcbs": {
+      "pcb5001": {
+        "uuid": "pcb5001",
+        "title": "PCB1",
+        "board": "b5001"
+      }
+    }
+  }
+}

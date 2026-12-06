@@ -23,6 +23,9 @@ from qingpingdiao.analysis import (
     rank_sensitivity,
     write_html_report,
 )
+from qingpingdiao.analysis.embedded import simulate_adc_firmware_cosim
+from qingpingdiao.analysis.post_layout import run_post_layout_comparison
+from qingpingdiao.analysis.root_cause import run_monte_carlo_yield
 from qingpingdiao.config import load_config
 from qingpingdiao.eda import (
     EdaCliClient,
@@ -36,6 +39,8 @@ from qingpingdiao.eda import (
     parse_eprj3_project,
     parse_esch2_sheet,
 )
+from qingpingdiao.eda.epcb2_parser import find_project_pcb, parse_epcb2
+from qingpingdiao.eda.lcsc_catalog import build_bom_eco_items
 from qingpingdiao.spice import (
     NgspiceRunner,
     SimulationRequest,
@@ -676,6 +681,118 @@ def apply_topology_patch_and_verify(
 
 
 @mcp.tool()
+def analyze_post_layout_and_yield(
+    path: str,
+    targets: list[dict[str, Any]],
+    sim_type: str = "ac",
+    stimuli: list[dict[str, Any]] | None = None,
+    pcb_path: str | None = None,
+    mc_runs: int = 30,
+    run_adc_cosim: bool = False,
+    adc_node: str = "ADC_PIN",
+    param_overrides: dict[str, str] | None = None,
+) -> dict[str, Any]:
+    """Run Post-Layout .epcb2 RLC back-annotation, Monte Carlo mass-production Yield/Cpk, and optional ADC/C99 co-sim.
+
+    Results are automatically cached per project so `generate_diagnostic_report` embeds all
+    v0.3 visual cards (Post-Layout table, Monte Carlo Yield histogram, ADC/C99 3-curve overlay).
+    """
+    target_path = Path(path)
+    model = _load_schematic(target_path)
+    resolved = resolve_models(model)
+    parsed_targets = [MetricTarget.model_validate(t) for t in targets]
+    probe_nodes = sorted({t.node for t in parsed_targets if t.node})
+    if run_adc_cosim and adc_node not in probe_nodes:
+        probe_nodes.append(adc_node)
+
+    effective_stimuli = _merge_cached_supply_stimuli(target_path, stimuli)
+    _remember_supply_stimuli(target_path, effective_stimuli)
+    req = _build_simulation_request(
+        model,
+        sim_type=sim_type,
+        stimuli=effective_stimuli,
+        probe_nodes=probe_nodes or None,
+    )
+    sim_runner = NgspiceRunner()
+    cache = _get_project_cache(target_path)
+
+    # 1. Post-Layout PCB parasitic comparison (.epcb2)
+    resolved_pcb = Path(pcb_path) if pcb_path else find_project_pcb(target_path)
+    post_layout_dict: dict[str, Any] | None = None
+    if resolved_pcb is not None and resolved_pcb.is_file():
+        pcb_model = parse_epcb2(resolved_pcb)
+        pl_res = run_post_layout_comparison(
+            model,
+            resolved,
+            req,
+            parsed_targets,
+            pcb_model,
+            sim_runner,
+            param_overrides=param_overrides,
+        )
+        post_layout_dict = pl_res.model_dump(mode="json")
+        cache["post_layout"] = post_layout_dict
+
+    # 2. Monte Carlo Mass-Production Yield & Cpk
+    mc_reports = []
+    if mc_runs > 0 and parsed_targets:
+        mc_list = run_monte_carlo_yield(
+            model,
+            resolved,
+            req,
+            parsed_targets,
+            sim_runner,
+            n_runs=mc_runs,
+            param_overrides=param_overrides,
+        )
+        mc_reports = [r.model_dump(mode="json") for r in mc_list]
+        if param_overrides or cache.get("eco_changes"):
+            cache["monte_carlo_after"] = mc_reports
+        else:
+            cache["monte_carlo_before"] = mc_reports
+
+    # 3. Optional 12-bit ADC + C99 IIR co-simulation overlay
+    adc_cosim_dict: dict[str, Any] | None = None
+    if run_adc_cosim:
+        tran_req = _build_simulation_request(
+            model,
+            sim_type="tran",
+            stimuli=effective_stimuli,
+            probe_nodes=[adc_node],
+        )
+        tran_res = sim_runner.run_schematic(model, resolved, tran_req, param_overrides=param_overrides)
+        if tran_res.ok and tran_res.x_values:
+            # Find matching waveform vector for adc_node
+            wave_y: list[float] = []
+            for k, vals in tran_res.waveforms.items():
+                if adc_node.lower() in k.lower():
+                    wave_y = vals
+                    break
+            if not wave_y and tran_res.waveforms:
+                wave_y = next(iter(tran_res.waveforms.values()))
+            if wave_y:
+                emb_cached = cache.get("embedded") or {}
+                alpha = float(emb_cached.get("iir_alpha") or 0.15)
+                cosim = simulate_adc_firmware_cosim(
+                    tran_res.x_values,
+                    wave_y,
+                    node_name=adc_node,
+                    iir_alpha=alpha,
+                )
+                adc_cosim_dict = cosim.model_dump(mode="json")
+                cache["adc_cosim"] = adc_cosim_dict
+
+    _sync_legacy_cache(cache)
+    return {
+        "ok": True,
+        "pcb_found": resolved_pcb.as_posix() if (resolved_pcb and resolved_pcb.is_file()) else None,
+        "post_layout": post_layout_dict,
+        "monte_carlo": mc_reports,
+        "adc_cosim": adc_cosim_dict,
+    }
+
+
+@mcp.tool()
 def generate_diagnostic_report(
     report_data: dict[str, Any],
     output_path: str,
@@ -705,9 +822,18 @@ def generate_diagnostic_report(
         "model_confidences",
         "convergence_summary",
         "embedded",
+        "post_layout",
+        "monte_carlo_before",
+        "monte_carlo_after",
+        "adc_cosim",
+        "bom_eco",
     ):
         if not merged.get(key) and cache.get(key):
             merged[key] = cache[key]
+    if not merged.get("bom_eco") and merged.get("eco_changes"):
+        bom_items = build_bom_eco_items(merged["eco_changes"])
+        if bom_items:
+            merged["bom_eco"] = [b.model_dump(mode="json") for b in bom_items]
     if not merged.get("x_name") and cache.get("x_name"):
         merged["x_name"] = cache["x_name"]
 

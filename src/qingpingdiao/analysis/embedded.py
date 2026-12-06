@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 
-from qingpingdiao.analysis.schemas import EmbeddedRecommendation
+from qingpingdiao.analysis.schemas import AdcCosimWaveform, EmbeddedRecommendation
 from qingpingdiao.eda.eprj3_parser import format_spice_value
 from qingpingdiao.spice.schemas import StimulusSpec
 
@@ -241,4 +241,83 @@ def derive_firmware_recommendations(
         moving_avg_window=moving_avg_window,
         firmware_snippet_c=snippet,
         notes=notes,
+    )
+
+
+def simulate_adc_firmware_cosim(
+    time_s: list[float],
+    analog_v: list[float],
+    *,
+    node_name: str = "ADC_PIN",
+    adc_bits: int = 12,
+    vref_v: float = 3.3,
+    iir_alpha: float = 0.15,
+    max_points: int = 240,
+) -> AdcCosimWaveform:
+    """Co-simulate 12-bit SAR ADC quantization + generated C99 IIR filter on an analog ngspice waveform.
+
+    Uses the exact recurrence emitted in ``QPD_ADC_FILTER_H``:
+        ``qpd_iir_update(prev_y, raw_sample) = prev_y + alpha * (raw_sample - prev_y)``
+    """
+    n = min(len(time_s), len(analog_v))
+    if n == 0:
+        return AdcCosimWaveform(
+            node_name=node_name,
+            adc_bits=adc_bits,
+            vref_v=vref_v,
+            iir_alpha=iir_alpha,
+            effective_lsb_mv=round((vref_v / max((1 << adc_bits) - 1, 1)) * 1e3, 4),
+        )
+
+    # Downsample uniformly if waveform is very dense (preserving visual & statistical fidelity)
+    if n > max_points:
+        step = (n - 1) / float(max_points - 1)
+        idxs = [min(n - 1, round(i * step)) for i in range(max_points)]
+        t_out = [float(time_s[i]) for i in idxs]
+        a_out = [float(analog_v[i]) for i in idxs]
+    else:
+        t_out = [float(x) for x in time_s[:n]]
+        a_out = [float(x) for x in analog_v[:n]]
+
+    levels = max((1 << adc_bits) - 1, 1)
+    lsb_v = vref_v / float(levels)
+
+    quantized: list[float] = []
+    filtered: list[float] = []
+    prev_y: float | None = None
+    alpha = max(0.001, min(1.0, float(iir_alpha)))
+
+    for v in a_out:
+        v_clamped = max(0.0, min(vref_v, v))
+        code = round(v_clamped / lsb_v)
+        q_v = code * lsb_v
+        quantized.append(round(q_v, 6))
+        if prev_y is None:
+            y = q_v
+        else:
+            y = prev_y + alpha * (q_v - prev_y)
+        prev_y = y
+        filtered.append(round(y, 6))
+
+    # Measure steady-state ripple on the second half of the trace
+    half = len(a_out) // 2
+    raw_tail = a_out[half:] if len(a_out) >= 4 else a_out
+    flt_tail = filtered[half:] if len(filtered) >= 4 else filtered
+    raw_vpp = max(raw_tail) - min(raw_tail) if raw_tail else 0.0
+    flt_vpp = max(flt_tail) - min(flt_tail) if flt_tail else 0.0
+    red_pct = ((raw_vpp - flt_vpp) / raw_vpp * 100.0) if raw_vpp > 1e-9 else 0.0
+
+    return AdcCosimWaveform(
+        node_name=node_name,
+        adc_bits=adc_bits,
+        vref_v=vref_v,
+        iir_alpha=round(alpha, 6),
+        effective_lsb_mv=round(lsb_v * 1e3, 4),
+        raw_ripple_vpp=round(raw_vpp, 6),
+        filtered_ripple_vpp=round(flt_vpp, 6),
+        ripple_reduction_pct=round(max(0.0, red_pct), 2),
+        time_s=t_out,
+        analog_v=[round(x, 6) for x in a_out],
+        adc_quantized_v=quantized,
+        firmware_filtered_v=filtered,
     )

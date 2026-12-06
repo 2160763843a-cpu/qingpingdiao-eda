@@ -438,6 +438,41 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         func=mcp_server.apply_topology_patch_and_verify,
     ),
     ToolSpec(
+        name="analyze_post_layout_and_yield",
+        description=(
+            "Extract real PCB trace/via RLC parasitics from .epcb2, run Pre-Layout vs Post-Layout "
+            "comparison with PCB layout ECO advice, compute Monte Carlo mass-production Yield % and Cpk, "
+            "and optionally run 12-bit ADC + C99 IIR firmware co-simulation overlay."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {"type": "string", "description": "Path to .eprj3 project or .esch2 sheet."},
+                "targets": {
+                    "type": "array",
+                    "items": _METRIC_TARGET_SCHEMA,
+                    "description": "Metric targets to evaluate in Post-Layout and Monte Carlo yield.",
+                },
+                "sim_type": {
+                    "type": "string",
+                    "enum": ["op", "tran", "ac", "dc"],
+                    "description": "Simulation type (default 'ac').",
+                },
+                "stimuli": {"type": "array", "items": _STIMULUS_SCHEMA},
+                "pcb_path": {"type": "string", "description": "Optional explicit .epcb2 file path."},
+                "mc_runs": {"type": "integer", "description": "Monte Carlo trial count (default 30)."},
+                "run_adc_cosim": {"type": "boolean", "description": "Run 12-bit ADC + C99 IIR co-sim."},
+                "adc_node": {"type": "string", "description": "ADC input node name (default 'ADC_PIN')."},
+                "param_overrides": {
+                    "type": "object",
+                    "additionalProperties": {"type": "string"},
+                },
+            },
+            "required": ["path", "targets"],
+        },
+        func=mcp_server.analyze_post_layout_and_yield,
+    ),
+    ToolSpec(
         name="generate_diagnostic_report",
         description=(
             "Render and write a single-file offline interactive HTML diagnostic report. "

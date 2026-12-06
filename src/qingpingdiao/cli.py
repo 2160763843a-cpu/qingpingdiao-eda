@@ -751,6 +751,142 @@ def bench(
     console.print(f"[green]汇总报告已生成:[/green] {(out / 'SUMMARY.md').as_posix()}")
 
 
+@app.command(name="post-layout")
+def post_layout_cmd(
+    project_path: Annotated[Path, typer.Argument(help="含配套 pcb/*.epcb2 的 .eprj3 工程路径")],
+    pcb: Annotated[Path | None, typer.Option("--pcb", help="可选显式指定 .epcb2 文件路径")] = None,
+    out: Annotated[Path, typer.Option("--out", "-o", help="输出综合 HTML 诊断报告路径")] = Path(
+        "runs/v03_post_layout_report.html"
+    ),
+    mc_runs: Annotated[int, typer.Option("--mc-runs", help="蒙特卡洛容差抽样次数")] = 30,
+) -> None:
+    """一键离线复现 PCB .epcb2 后仿真、蒙特卡洛良率直方图、ADC/C99 联合波形与立创 BOM 选型。"""
+    from qingpingdiao.analysis.embedded import (
+        derive_firmware_recommendations,
+        simulate_adc_firmware_cosim,
+    )
+    from qingpingdiao.analysis.post_layout import run_post_layout_comparison
+    from qingpingdiao.analysis.root_cause import run_monte_carlo_yield
+    from qingpingdiao.eda.epcb2_parser import find_project_pcb, parse_epcb2
+    from qingpingdiao.eda.lcsc_catalog import build_bom_eco_items
+
+    if not project_path.exists():
+        console.print(f"[red]路径不存在:[/red] {project_path.as_posix()}")
+        raise typer.Exit(code=1)
+
+    model = parse_eprj3_project(project_path) if project_path.is_dir() or project_path.suffix.lower() == ".eprj3" else parse_esch2_sheet(project_path)
+    resolved = resolve_models(model)
+    pcb_file = pcb or find_project_pcb(project_path)
+    if pcb_file is None or not pcb_file.is_file():
+        console.print("[red]未找到配套 .epcb2 PCB 文件，请通过 --pcb 指定。[/red]")
+        raise typer.Exit(code=1)
+
+    pcb_model = parse_epcb2(pcb_file)
+    runner = NgspiceRunner()
+
+    # Auto-detect stimuli & targets for Case 5 / generic AC filter
+    has_v12 = any(n.upper() == "V12_IN" for n in model.nets)
+    has_vsig = any(n.upper() == "VSIG_IN" for n in model.nets)
+    has_vfilt = any(n.upper() == "VFILT" for n in model.nets)
+    out_node = "VFILT" if has_vfilt else ("VOUT" if any(n.upper() == "VOUT" for n in model.nets) else "ADC_PIN")
+
+    stimuli: list[StimulusSpec] = []
+    if has_v12:
+        stimuli.append(StimulusSpec(name="V12", node_pos="V12_IN", node_neg="0", kind="dc", params={"dc": 12.0}))
+    if has_vsig:
+        stimuli.append(StimulusSpec(name="VSIG", node_pos="VSIG_IN", node_neg="0", kind="ac", params={"dc": 1.2, "mag": 1.0}))
+    elif not stimuli:
+        stimuli.append(StimulusSpec(name="V1", node_pos="VIN", node_neg="0", kind="ac", params={"dc": 1.5, "mag": 1.0}))
+
+    req_ac = SimulationRequest(sim_type="ac", stimuli=stimuli, probe_nodes=[out_node, "ADC_PIN"] if any(n.upper() == "ADC_PIN" for n in model.nets) else [out_node])
+    targets = [
+        MetricTarget(name="cutoff_hz", node=out_node, target_value=1000.0, unit="Hz", tolerance_pct=5.0),
+        MetricTarget(name="peaking_db", node=out_node, target_value=0.0, unit="dB", max_value=0.5),
+    ]
+
+    # Run coupled optimization if R1 & R2 exist
+    tunables = [c.designator for c in model.components if c.designator.upper() in {"R1", "R2"}]
+    opt_res = optimize_parameters(model, resolved, req_ac, targets, tunables or ["R1"], runner, series="E24")
+    overrides = opt_res.tuned_values if opt_res.tuned_values else {}
+
+    pl_cmp = run_post_layout_comparison(model, resolved, req_ac, targets, pcb_model, runner, param_overrides=overrides)
+    mc_before = run_monte_carlo_yield(model, resolved, req_ac, targets, runner, n_runs=mc_runs)
+    mc_after = run_monte_carlo_yield(model, resolved, req_ac, targets, runner, n_runs=mc_runs, param_overrides=overrides)
+
+    # Embedded ADC + C99 IIR co-simulation using transient noisy stimulus
+    emb_rec = derive_firmware_recommendations(source_impedance_ohm=1000.0, target_cutoff_hz=200.0, sample_rate_hz=10000.0)
+    tran_stims: list[StimulusSpec] = []
+    if has_v12:
+        tran_stims.append(StimulusSpec(name="V12", node_pos="V12_IN", node_neg="0", kind="dc", params={"dc": 12.0}))
+    sig_node = "VSIG_IN" if has_vsig else "VIN"
+    tran_stims.append(
+        StimulusSpec(
+            name="VSIG_TR",
+            node_pos=sig_node,
+            node_neg="0",
+            kind="sine",
+            params={"vo": 1.2, "va": 0.25, "freq": 1500.0},
+        )
+    )
+    adc_node = "ADC_PIN" if any(n.upper() == "ADC_PIN" for n in model.nets) else out_node
+    req_tr = SimulationRequest(sim_type="tran", stimuli=tran_stims, probe_nodes=[adc_node], tran_step="20u", tran_stop="5m")
+    tr_res = runner.run_schematic(model, resolved, req_tr, param_overrides=overrides)
+    adc_cosim = None
+    if tr_res.ok and tr_res.x_values:
+        wave_y = next((v for k, v in tr_res.waveforms.items() if adc_node.lower() in k.lower()), next(iter(tr_res.waveforms.values()), []))
+        if wave_y:
+            adc_cosim = simulate_adc_firmware_cosim(tr_res.x_values, wave_y, node_name=adc_node, iir_alpha=emb_rec.iir_alpha)
+
+    # Build LCSC Basic-Library BOM ECO diff
+    orig_vals = {c.designator.upper(): c.value for c in model.components}
+    orig_fps = {c.designator.upper(): c.footprint for c in model.components}
+    eco_changes = [
+        {"designator": d, "old_value": orig_vals.get(d.upper(), ""), "new_value": v, "footprint": orig_fps.get(d.upper(), "R0603")}
+        for d, v in overrides.items()
+    ]
+    bom_eco = build_bom_eco_items(eco_changes, footprints=orig_fps)
+
+    # Pre/Post AC waveforms for main chart
+    pre_ac = runner.run_schematic(model, resolved, req_ac)
+    post_ac = runner.run_schematic(model, resolved, req_ac, param_overrides=overrides)
+    rep_data = DiagnosticReportData(
+        project_name=model.project_name or project_path.stem,
+        goal_summary="v0.3 全链路闭环：多级子系统耦合寻优 + PCB .epcb2 后仿真 + 蒙特卡洛量产良率 + 12-bit ADC/C99 联合波形 + 立创基础库 BOM 选型",
+        passed=opt_res.ok,
+        before_metrics=opt_res.before_metrics,
+        after_metrics=opt_res.after_metrics,
+        before_waveform=pre_ac.waveforms,
+        after_waveform=post_ac.waveforms,
+        x_name=post_ac.x_name or "freq",
+        x_values=post_ac.x_values,
+        soa_checks=opt_res.soa_checks,
+        eco_changes=eco_changes,
+        model_confidences={m.designator: m.confidence for m in resolved.models},
+        embedded=emb_rec,
+        post_layout=pl_cmp,
+        monte_carlo_before=mc_before,
+        monte_carlo_after=mc_after,
+        adc_cosim=adc_cosim,
+        bom_eco=bom_eco,
+    )
+    written = write_html_report(rep_data, out, netlist_text=post_ac.netlist)
+
+    tbl = Table(title=f"v0.3 Post-Layout & Yield 验收总览 — {model.project_name}")
+    tbl.add_column("模块", style="cyan")
+    tbl.add_column("实测结果", style="green")
+    tbl.add_row("原理图规模", f"{len(model.components)} 器件, {len(model.nets)} 网络")
+    tbl.add_row("PCB 寄生提取 (.epcb2)", f"{pcb_model.track_count} 段铜线, {pcb_model.via_count} 个过孔, 反标网络 {len(pl_cmp.injected_nets)} 条")
+    tbl.add_row("耦合寻优 (E24)", str(overrides))
+    if mc_after:
+        tbl.add_row("蒙特卡洛量产良率", ", ".join(f"{r.metric_name}: {r.yield_pct:.1f}% (Cpk={r.cpk})" for r in mc_after))
+    if adc_cosim:
+        tbl.add_row("ADC 12-bit + C99 滤波", f"纹波 {adc_cosim.raw_ripple_vpp*1e3:.1f}mV → {adc_cosim.filtered_ripple_vpp*1e3:.1f}mV (抑制 {adc_cosim.ripple_reduction_pct:.1f}%)")
+    if bom_eco:
+        tbl.add_row("立创基础库选型", ", ".join(f"{b.designator}->{b.lcsc_part}({b.new_value})" for b in bom_eco))
+    tbl.add_row("离线报告 & 网表", f"{written.as_posix()} & {written.with_suffix('.cir').as_posix()}")
+    console.print(tbl)
+
+
 def main() -> None:
     app()
 

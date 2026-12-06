@@ -1,0 +1,34 @@
+case_id: case5_power_amp_adc
+name: 20-Component Multi-Stage Subsystem (12V->3.3V LDO+LC + Sallen-Key LPF + ADC Front-End + Post-Layout PCB)
+project_path: case5_power_amp_adc.eprj3
+goal: Simulate the 20-component multi-stage industrial subsystem (12V->3.3V AMS1117+LC power stage, LM358 2nd-order Sallen-Key active LPF, and MCU ADC anti-aliasing front-end), tune R1 and R2 (E24) so VFILT hits cutoff_hz = 1000 Hz (±5%) with peaking_db <= 0.5 dB, run Post-Layout PCB parasitic comparison from pcb/PCB1.epcb2, compute Monte Carlo mass-production Yield % and Cpk, and verify 12-bit ADC + C99 IIR co-simulation waveforms.
+expected_metrics:
+  cutoff_hz:
+    node: VFILT
+    target_value: 1000.0
+    unit: Hz
+    tolerance_pct: 5.0
+  peaking_db:
+    node: VFILT
+    target_value: 0.0
+    unit: dB
+    max_value: 0.5
+tunable_designators:
+- R1
+- R2
+sim_type: ac
+stimuli:
+- name: V12
+  node_pos: V12_IN
+  node_neg: '0'
+  kind: dc
+  params:
+    dc: 12.0
+- name: VSIG
+  node_pos: VSIG_IN
+  node_neg: '0'
+  kind: ac
+  params:
+    dc: 1.2
+    mag: 1.0
+is_fault_case: false

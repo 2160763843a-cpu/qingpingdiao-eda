@@ -121,6 +121,76 @@ class OptimizationResult(BaseModel):
     notes: list[str] = Field(default_factory=list)
 
 
+class MonteCarloYieldReport(BaseModel):
+    """Mass-production Monte Carlo tolerance distribution, Yield %, and Cpk summary."""
+
+    metric_name: str
+    node: str = ""
+    unit: str = ""
+    total_runs: int
+    pass_count: int
+    yield_pct: float
+    mean: float
+    std: float
+    min_val: float
+    max_val: float
+    p5: float
+    p95: float
+    lsl: float | None = None
+    usl: float | None = None
+    cpk: float | None = None
+    samples: list[float] = Field(default_factory=list)
+
+
+class PostLayoutComparison(BaseModel):
+    """Pre-Layout vs Post-Layout comparison driven by real .epcb2 trace/via RLC extraction."""
+
+    pcb_file: str
+    pcb_name: str = ""
+    stackup_summary: str = ""
+    extracted_nets: list[dict[str, Any]] = Field(default_factory=list)
+    injected_nets: list[str] = Field(default_factory=list)
+    pre_metrics: list[MetricEvaluation] = Field(default_factory=list)
+    post_metrics: list[MetricEvaluation] = Field(default_factory=list)
+    x_name: str = "time"
+    x_values: list[float] = Field(default_factory=list)
+    pre_waveform: dict[str, list[float]] = Field(default_factory=dict)
+    post_waveform: dict[str, list[float]] = Field(default_factory=dict)
+    layout_recommendations: list[str] = Field(default_factory=list)
+
+
+class AdcCosimWaveform(BaseModel):
+    """Co-simulation overlay comparing Analog ngspice signal, 12-bit ADC quantization, and C99 IIR filter."""
+
+    node_name: str = "ADC_PIN"
+    adc_bits: int = 12
+    vref_v: float = 3.3
+    iir_alpha: float = 0.15
+    effective_lsb_mv: float = 0.806
+    raw_ripple_vpp: float = 0.0
+    filtered_ripple_vpp: float = 0.0
+    ripple_reduction_pct: float = 0.0
+    time_s: list[float] = Field(default_factory=list)
+    analog_v: list[float] = Field(default_factory=list)
+    adc_quantized_v: list[float] = Field(default_factory=list)
+    firmware_filtered_v: list[float] = Field(default_factory=list)
+
+
+class BomEcoItem(BaseModel):
+    """LCSC SMT Basic-Library part selection & BOM revision entry for an ECO change."""
+
+    designator: str
+    old_value: str = ""
+    new_value: str
+    footprint: str = ""
+    lcsc_part: str = ""
+    mpn: str = ""
+    basic_library: bool = True
+    unit_price_cny: float | None = None
+    rating: str = ""
+    source: Literal["lceda_online", "offline_catalog"] = "offline_catalog"
+
+
 class DiagnosticReportData(BaseModel):
     """Complete diagnostic, optimization, and embedded-guidance payload for reporting."""
 
@@ -141,3 +211,8 @@ class DiagnosticReportData(BaseModel):
     model_confidences: dict[str, str] = Field(default_factory=dict)
     convergence_summary: str = ""
     embedded: EmbeddedRecommendation | None = None
+    post_layout: PostLayoutComparison | None = None
+    monte_carlo_before: list[MonteCarloYieldReport] = Field(default_factory=list)
+    monte_carlo_after: list[MonteCarloYieldReport] = Field(default_factory=list)
+    adc_cosim: AdcCosimWaveform | None = None
+    bom_eco: list[BomEcoItem] = Field(default_factory=list)

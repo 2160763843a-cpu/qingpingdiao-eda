@@ -8,6 +8,7 @@ from qingpingdiao.analysis.metrics import evaluate_targets
 from qingpingdiao.analysis.schemas import (
     CornerResult,
     MetricTarget,
+    MonteCarloYieldReport,
     SensitivityItem,
 )
 from qingpingdiao.eda.eprj3_parser import format_spice_value, parse_engineering_value
@@ -308,3 +309,133 @@ def hunt_worst_corners(
 
     results.sort(key=_corner_sort_key)
     return results
+
+
+def _target_spec_limits(target: MetricTarget) -> tuple[float | None, float | None]:
+    """Compute (LSL, USL) specification bounds for Cpk from a MetricTarget."""
+    lsl = target.min_value
+    usl = target.max_value
+    if target.tolerance_pct is not None and target.tolerance_pct > 0:
+        band = abs(target.target_value) * (target.tolerance_pct / 100.0)
+        if lsl is None:
+            lsl = target.target_value - band
+        if usl is None:
+            usl = target.target_value + band
+    return lsl, usl
+
+
+def run_monte_carlo_yield(
+    schematic: SchematicModel,
+    resolved: ModelResolutionReport,
+    request: SimulationRequest,
+    targets: list[MetricTarget],
+    runner: NgspiceRunner,
+    *,
+    n_runs: int = 50,
+    seed: int = 42,
+    resistor_tol_pct: float = 1.0,
+    capacitor_tol_pct: float = 10.0,
+    inductor_tol_pct: float = 10.0,
+    param_overrides: dict[str, str] | None = None,
+) -> list[MonteCarloYieldReport]:
+    """Run Gaussian Monte Carlo tolerance trials and compute mass-production Yield % and Cpk.
+
+    Each passive component is perturbed independently with 3-sigma = tolerance_pct
+    (default: R ±1% 0603, C ±10% X7R/X5R, L ±10%).
+    """
+    if not targets or n_runs <= 0:
+        return []
+
+    base_overrides = {k.upper(): v for k, v in (param_overrides or {}).items()}
+    resolved_prefix = {m.designator.upper(): m.spice_prefix.upper() for m in resolved.models}
+
+    passives: list[tuple[str, str, float]] = []
+    for comp in schematic.components:
+        des = comp.designator
+        prefix = resolved_prefix.get(des.upper()) or (des[0].upper() if des else "")
+        if prefix not in _PASSIVE_PREFIXES:
+            continue
+        raw_val = base_overrides.get(des.upper()) or comp.spice_value or comp.value
+        val = parse_engineering_value(raw_val)
+        if val is None or val <= 0:
+            continue
+        passives.append((des, prefix, val))
+
+    rng = random.Random(seed)
+    samples_by_metric: dict[str, list[float]] = {t.name: [] for t in targets}
+    pass_by_metric: dict[str, int] = {t.name: 0 for t in targets}
+    valid_runs = 0
+
+    for _ in range(n_runs):
+        trial_overrides: dict[str, str] = dict(base_overrides)
+        for des, prefix, nominal in passives:
+            tol_pct = (
+                resistor_tol_pct
+                if prefix == "R"
+                else (capacitor_tol_pct if prefix == "C" else inductor_tol_pct)
+            )
+            # 3-sigma = tol_pct, clamped to +-1.5 * tol_pct to avoid unphysical negative values
+            sigma = (tol_pct / 100.0) / 3.0
+            delta = max(-0.45, min(0.45, rng.gauss(0.0, sigma)))
+            trial_overrides[des] = format_spice_value(nominal * (1.0 + delta))
+
+        sim_res = runner.run_schematic(schematic, resolved, request, param_overrides=trial_overrides)
+        if not sim_res.ok:
+            continue
+        valid_runs += 1
+        evals = evaluate_targets(sim_res, targets)
+        for ev in evals:
+            if not math.isnan(ev.measured) and not math.isinf(ev.measured):
+                samples_by_metric[ev.name].append(ev.measured)
+                if ev.passed:
+                    pass_by_metric[ev.name] += 1
+
+    reports: list[MonteCarloYieldReport] = []
+    for t in targets:
+        vals = samples_by_metric.get(t.name, [])
+        if not vals:
+            continue
+        sorted_vals = sorted(vals)
+        n = len(sorted_vals)
+        mean_v = sum(sorted_vals) / n
+        var_v = sum((x - mean_v) ** 2 for x in sorted_vals) / max(n - 1, 1)
+        std_v = math.sqrt(var_v)
+        p5 = sorted_vals[max(0, int(0.05 * (n - 1)))]
+        p95 = sorted_vals[min(n - 1, int(0.95 * (n - 1)))]
+        passed = pass_by_metric.get(t.name, 0)
+        yield_pct = round(100.0 * passed / n, 2)
+
+        lsl, usl = _target_spec_limits(t)
+        cpk: float | None = None
+        if std_v > 1e-12:
+            candidates: list[float] = []
+            if usl is not None:
+                candidates.append((usl - mean_v) / (3.0 * std_v))
+            if lsl is not None:
+                candidates.append((mean_v - lsl) / (3.0 * std_v))
+            if candidates:
+                cpk = round(min(candidates), 3)
+        elif passed == n:
+            cpk = 9.99
+
+        reports.append(
+            MonteCarloYieldReport(
+                metric_name=t.name,
+                node=t.node,
+                unit=t.unit,
+                total_runs=n,
+                pass_count=passed,
+                yield_pct=yield_pct,
+                mean=round(mean_v, 6),
+                std=round(std_v, 6),
+                min_val=round(sorted_vals[0], 6),
+                max_val=round(sorted_vals[-1], 6),
+                p5=round(p5, 6),
+                p95=round(p95, 6),
+                lsl=round(lsl, 6) if lsl is not None else None,
+                usl=round(usl, 6) if usl is not None else None,
+                cpk=cpk,
+                samples=[round(x, 6) for x in vals],
+            )
+        )
+    return reports

@@ -144,3 +144,35 @@ def emit_passive_with_parasitics(
         f"{inst_name} {node_a} {mid_node} {value_str}",
         f"R_DCR_{inst_name} {mid_node} {node_b} {dcr:g}",
     ]
+
+
+def emit_pcb_net_parasitics(
+    net_name: str,
+    *,
+    source_node: str,
+    load_node: str,
+    r_trace_ohm: float,
+    total_l_nh: float,
+    c_trace_pf: float,
+) -> list[str]:
+    """Emit lumped L-section SPICE trace/via parasitic lines between ``source_node`` and ``load_node``.
+
+    Topology:
+        source_node --[R_PCB]-- mid --[L_PCB]-- load_node --[C_PCB]-- 0
+    """
+    clean = re.sub(r"[^A-Za-z0-9_]", "_", net_name.strip()) or "NET"
+    r_val = max(float(r_trace_ohm), 1e-4)
+    l_nh = max(float(total_l_nh), 0.0)
+    c_pf = max(float(c_trace_pf), 0.0)
+
+    lines: list[str] = []
+    if l_nh > 0.05:
+        mid = f"{clean}_pcb_mid"
+        lines.append(f"R_PCB_{clean} {source_node} {mid} {r_val:.6g}")
+        lines.append(f"L_PCB_{clean} {mid} {load_node} {l_nh:.4g}n")
+    else:
+        lines.append(f"R_PCB_{clean} {source_node} {load_node} {r_val:.6g}")
+
+    if c_pf > 0.05:
+        lines.append(f"C_PCB_{clean} {load_node} 0 {c_pf:.4g}p")
+    return lines
