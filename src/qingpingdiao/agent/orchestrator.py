@@ -23,12 +23,14 @@ DEFAULT_SYSTEM_PROMPT = (
     "1. Inspect the schematic with `inspect_eprj3` to see components, values, and nets.\n"
     "2. Run `diagnose_root_cause` with explicit metric targets to measure baseline performance, "
     "sensitivity, SOA derating, and topology defects.\n"
-    "3. If a fatal topology defect (e.g. POWER_GND_SHORT or FLOATING_PIN) blocks safe tuning, "
-    "report the root cause clearly instead of forcing an unsafe ECO. If a safe topology patch is "
+    "3. If a fatal topology defect (e.g. POWER_GND_SHORT or FLOATING_PIN) or `safe_to_auto_fix=false` "
+    "blocks safe tuning, DO NOT call `apply_eco_and_verify` or `apply_topology_patch_and_verify`—refuse "
+    "auto-fix and go straight to `generate_diagnostic_report`. If a safe topology patch is "
     "needed (e.g. decoupling_cap, rc_snubber, bias_divider, series_damping), call "
     "`apply_topology_patch_and_verify` to insert real components/wires into the .esch2 schematic "
     "and verify via simulation. Otherwise, run `optimize_circuit` on the tunable passive designators.\n"
-    "4. Apply verified standard-series parameter updates back to disk with `apply_eco_and_verify`.\n"
+    "4. Apply verified standard-series parameter updates back to disk with `apply_eco_and_verify` "
+    "(always including all DC supply rail stimuli such as VCC=5V).\n"
     "5. When a report path is requested or appropriate, call `generate_diagnostic_report`.\n"
     "Never invent simulation numbers—base every conclusion on real tool outputs."
 )
@@ -131,12 +133,27 @@ def _compute_passed(evidence: list[tuple[str, dict[str, Any]]]) -> bool:
     if not evidence:
         return False
 
-    # 1. Highest authority: apply_eco_and_verify / apply_topology_patch_and_verify
+    # 0. Fatal-defect safe-refusal authority: if diagnose_root_cause found fatal/unsafe defects,
+    # passing requires that NO unrefused write-back modified the board.
+    diag_calls = [raw for name, raw in evidence if name == "diagnose_root_cause"]
     writeback_calls = [
         raw
         for name, raw in evidence
         if name in {"apply_eco_and_verify", "apply_topology_patch_and_verify"}
     ]
+    has_fatal_diag = any(
+        isinstance(f, dict)
+        and (f.get("severity") == "fatal" or f.get("safe_to_auto_fix") is False)
+        for d in diag_calls
+        for f in (d.get("topology_findings") or [])
+    )
+    if has_fatal_diag:
+        any_unblocked_write = any(
+            wb.get("verified") is True and not wb.get("refused") for wb in writeback_calls
+        )
+        return not any_unblocked_write
+
+    # 1. Highest authority: apply_eco_and_verify / apply_topology_patch_and_verify
     if writeback_calls:
         last_wb = writeback_calls[-1]
         if last_wb.get("verified") is True and not last_wb.get("refused"):
@@ -156,7 +173,6 @@ def _compute_passed(evidence: list[tuple[str, dict[str, Any]]]) -> bool:
         return False
 
     # 3. Diagnostic-only workflows (e.g. fault-injection cases or already-passing baselines)
-    diag_calls = [raw for name, raw in evidence if name == "diagnose_root_cause"]
     if diag_calls:
         last_diag = diag_calls[-1]
         findings = last_diag.get("topology_findings") or []

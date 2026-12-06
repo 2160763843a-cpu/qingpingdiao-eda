@@ -105,6 +105,49 @@ def _load_schematic(path: str | Path) -> SchematicModel:
     )
 
 
+_SUPPLY_RAIL_NAMES = frozenset({"VCC", "VDD", "VBUS", "VSUPPLY", "V+", "VCC_5V", "VDD_3V3", "V3V3", "V5V"})
+
+
+def _remember_supply_stimuli(path: str | Path, stimuli: list[dict[str, Any]] | None) -> None:
+    """Cache DC supply rail stimuli per project so follow-up ECO/topology verify calls don't drop them."""
+    if not stimuli:
+        return
+    supply_items = [
+        item
+        for item in stimuli
+        if isinstance(item, dict)
+        and str(item.get("kind", "")).lower() == "dc"
+        and str(item.get("node_pos", "")).upper() in _SUPPLY_RAIL_NAMES
+    ]
+    if supply_items:
+        cache = _get_project_cache(path)
+        cache["supply_stimuli"] = list(supply_items)
+        _sync_legacy_cache(cache)
+
+
+def _merge_cached_supply_stimuli(
+    path: str | Path,
+    stimuli: list[dict[str, Any]] | None,
+) -> list[dict[str, Any]] | None:
+    """Re-attach any previously used DC supply rail omitted by an LLM on a follow-up verify call."""
+    cache = _get_project_cache(path)
+    cached_supplies = cache.get("supply_stimuli") or []
+    if not cached_supplies or not stimuli:
+        return stimuli
+    present_nodes = {
+        str(item.get("node_pos", "")).upper()
+        for item in stimuli
+        if isinstance(item, dict)
+    }
+    merged = list(stimuli)
+    for sup in cached_supplies:
+        node = str(sup.get("node_pos", "")).upper()
+        if node and node not in present_nodes:
+            merged.append(dict(sup))
+            present_nodes.add(node)
+    return merged
+
+
 def _build_simulation_request(
     model: SchematicModel,
     sim_type: str = "ac",
@@ -302,6 +345,7 @@ def diagnose_root_cause(
     resolved = resolve_models(model)
     parsed_targets = [MetricTarget.model_validate(t) for t in targets]
     probe_nodes = sorted({t.node for t in parsed_targets if t.node})
+    _remember_supply_stimuli(path, stimuli)
     req = _build_simulation_request(
         model,
         sim_type=sim_type,
@@ -386,6 +430,7 @@ def optimize_circuit(
     resolved = resolve_models(model)
     parsed_targets = [MetricTarget.model_validate(t) for t in targets]
     probe_nodes = sorted({t.node for t in parsed_targets if t.node})
+    _remember_supply_stimuli(path, stimuli)
     req = _build_simulation_request(
         model,
         sim_type=sim_type,
@@ -445,10 +490,11 @@ def apply_eco_and_verify(
 
     parsed_targets = [MetricTarget.model_validate(t) for t in (targets or [])]
     probe_nodes = sorted({t.node for t in parsed_targets if t.node})
+    effective_stimuli = _merge_cached_supply_stimuli(target_path, stimuli)
     req = _build_simulation_request(
         reloaded,
         sim_type=sim_type,
-        stimuli=stimuli,
+        stimuli=effective_stimuli,
         probe_nodes=probe_nodes or None,
     )
     sim_runner = NgspiceRunner()
@@ -560,10 +606,11 @@ def apply_topology_patch_and_verify(
     resolved = resolve_models(reloaded)
     parsed_targets = [MetricTarget.model_validate(t) for t in (targets or [])]
     probe_nodes = sorted({t.node for t in parsed_targets if t.node})
+    effective_stimuli = _merge_cached_supply_stimuli(target_path, stimuli)
     req = _build_simulation_request(
         reloaded,
         sim_type=sim_type,
-        stimuli=stimuli,
+        stimuli=effective_stimuli,
         probe_nodes=probe_nodes or None,
     )
     sim_runner = NgspiceRunner()

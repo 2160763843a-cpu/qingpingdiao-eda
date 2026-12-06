@@ -66,7 +66,8 @@ cases:
   goal: Simulate the 20kHz PWM 2N7002 MOSFET inductive switching driver (L1=10uH, VBUS=12V)
     exhibiting strong VDS ringing/overshoot, apply real schematic-level RC snubber
     topology write-back (R_SNUB1=47, C_SNUB1=10nF) onto VDS-GND in .esch2 to slash
-    transient overshoot, and generate STM32/ESP32 ADC sample-cycle and C99 IIR firmware code.
+    transient VDS overshoot below 50% (overshoot_pct <= 50%), and generate STM32/ESP32
+    ADC sample-cycle and C99 IIR firmware code.
   expected_metrics:
     overshoot_pct:
       node: VDS
