@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import time
 from pathlib import Path
 
 from qingpingdiao.eda.eprj3_parser import parse_esch2_sheet, resolve_project_sheets
@@ -37,7 +38,14 @@ def _write_text_atomic(target: Path, content: str, *, atomic: bool = True) -> No
             handle.write(encoded)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(tmp_path, target)
+        for attempt in range(4):
+            try:
+                os.replace(tmp_path, target)
+                break
+            except PermissionError:
+                if attempt == 3:
+                    raise
+                time.sleep(0.05 * (attempt + 1))
     except Exception:
         if tmp_path.exists():
             tmp_path.unlink(missing_ok=True)

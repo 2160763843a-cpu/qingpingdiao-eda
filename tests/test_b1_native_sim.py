@@ -282,6 +282,27 @@ def test_compare_netlists_on_real_benchmarks(project_path: Path, expected_count:
     assert "100.0% (CONSISTENT)" in md
 
 
+def test_netlist_diff_collapses_injected_parasitics_transparently() -> None:
+    """With include_parasitics=True, collapsing expected ESR/DCR items yields 100% topological equivalence."""
+    proj = Path(__file__).resolve().parents[1] / "benchmarks" / "case1_power_regulator" / "case1_power_regulator.eprj3"
+    sch = parse_eprj3_project(proj)
+    resolved = resolve_models(sch)
+    req = SimulationRequest(sim_type="op", include_parasitics=True)
+    netlist_with_p = NgspiceRunner().build_netlist(sch, resolved, req)
+
+    collapsed = compare_netlists(netlist_with_p, sch, collapse_parasitics=True)
+    assert collapsed.is_consistent
+    assert collapsed.consistency_pct == pytest.approx(100.0)
+    assert collapsed.parasitics_collapsed is True
+    assert set(collapsed.injected_parasitic_elements) == {"R_DCR_L1", "R_ESR_C1", "R_ESR_C3", "R_ESR_C_OUT"}
+    assert "Injected Parasitics Collapsed" in collapsed.to_markdown_table()
+
+    raw_strict = compare_netlists(netlist_with_p, sch, collapse_parasitics=False)
+    assert not raw_strict.is_consistent
+    assert len(raw_strict.only_in_official) == 4
+    assert len(raw_strict.connectivity_mismatches) == 4
+
+
 # ---------------------------------------------------------------------------
 # Live-optional test (auto-skipped if local JLCEDA Pro CLI is unavailable)
 # ---------------------------------------------------------------------------

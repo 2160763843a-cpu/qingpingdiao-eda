@@ -1,0 +1,68 @@
+* QingPingDiao SPICE netlist - case5_power_amp_adc
+.temp 25
+* --- Components ---
+D1 V12_IN V12_PROT D_1N5819
+C_IN1 V12_PROT C_IN1_esr 10u
+R_ESR_C_IN1 C_IN1_esr 0 0.017
+C_IN2 V12_PROT C_IN2_esr 100n
+R_ESR_C_IN2 C_IN2_esr 0 0.02
+X_U1 V12_PROT 0 VREG X_AMS1117_3V3
+L1 VREG L1_dcr 22u
+R_DCR_L1 L1_dcr V3V3 0.05
+C_OUT1 V3V3 C_OUT1_esr 100u
+R_ESR_C_OUT1 C_OUT1_esr 0 0.15
+C_OUT2 V3V3 C_OUT2_esr 100n
+R_ESR_C_OUT2 C_OUT2_esr 0 0.02
+R_PWR_LED V3V3 0 1k
+R_SENSE VSIG_IN VSIG 100
+C_EMC VSIG C_EMC_esr 1n
+R_ESR_C_EMC C_EMC_esr 0 0.02
+R1 VSIG VMID 20k
+R2 VMID NFILT 510
+C1 VMID C1_esr 100n
+R_ESR_C1 C1_esr VFILT 0.02
+C2 NFILT C2_esr 10n
+R_ESR_C2 C2_esr 0 0.02
+X_U2 NFILT VFILT V3V3 0 VFILT X_LM358
+C_DEC_U2 V3V3 C_DEC_U2_esr 100n
+R_ESR_C_DEC_U2 C_DEC_U2_esr 0 0.02
+R_AA VFILT ADC_PIN 1k
+C_AA ADC_PIN C_AA_esr 10n
+R_ESR_C_AA C_AA_esr 0 0.02
+R_PD ADC_PIN 0 100k
+R_LOAD VFILT 0 10k
+* --- Stimuli ---
+V12 V12_IN 0 DC 12.0
+VSIG VSIG_IN 0 DC 1.2 AC 1.0 0.0
+* --- Models & Subcircuits ---
+.model D_1N5819 D(IS=3.17e-5 RS=0.055 N=1.08 BV=40 IBV=1m CJO=110p VJ=0.35 M=0.45 EG=0.69 XTI=2)
+.subckt X_AMS1117_3V3 vin gnd vout
+Riq vin gnd 1k
+* Smooth dropout-limited voltage regulation (Vref=3.3V, Vdrop=1.1V)
+B_vreg n_reg gnd V = 0.5*(0.5*((V(vin,gnd)-1.1)+3.3 - sqrt(((V(vin,gnd)-1.1)-3.3)^2 + 1e-4)) + sqrt((0.5*((V(vin,gnd)-1.1)+3.3 - sqrt(((V(vin,gnd)-1.1)-3.3)^2 + 1e-4)))^2 + 1e-6))
+Vsense n_reg n_int DC 0
+Rout n_int vout 0.05
+B_iin vin gnd I = max(0, I(Vsense))
+.ends X_AMS1117_3V3
+.subckt X_LM358 inp inn vcc vee out
+Rin inp inn 2e6
+Ricmp inp vee 1e9
+Ricmn inn vee 1e9
+Rq vcc vee 10k
+* Single-pole gain stage: Aol=1e5 (100dB), f_p=10Hz => GBW=1MHz
+G1 0 n_gain inp inn 1e-1
+Rpole n_gain 0 1e6
+Cpole n_gain 0 15.915n
+* Smooth rail-clamped output stage (Voh=VCC-1.5V, Vol=VEE+0.05V)
+B_out n_drv 0 V = 0.5*((V(vcc)-1.5)+(V(vee)+0.05)) + 0.5*max(0.1, (V(vcc)-1.5)-(V(vee)+0.05))*tanh(V(n_gain)/max(0.05, 0.5*((V(vcc)-1.5)-(V(vee)+0.05))))
+Rout n_drv out 50
+.ends X_LM358
+.control
+set wr_vecnames
+set wr_singlescale
+option numdgt=7
+ac dec 100 10 1e+06
+wrdata qpd_sim_out.txt v(VFILT) v(ADC_PIN)
+quit
+.endc
+.end

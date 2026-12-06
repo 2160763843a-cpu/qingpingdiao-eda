@@ -1,0 +1,105 @@
+* QingPingDiao SPICE netlist - case8_hbridge_motor_drv
+.temp 25
+* --- Components ---
+C_BULK1 VMOT C_BULK1_esr 470u
+R_ESR_C_BULK1 C_BULK1_esr 0 0.12
+C_BULK2 VMOT C_BULK2_esr 220u
+R_ESR_C_BULK2 C_BULK2_esr 0 0.15
+C_DEC1 VMOT C_DEC1_esr 10u
+R_ESR_C_DEC1 C_DEC1_esr 0 0.017
+C_DEC2 VMOT C_DEC2_esr 100n
+R_ESR_C_DEC2 C_DEC2_esr 0 0.02
+C_DEC3 VMOT C_DEC3_esr 100n
+R_ESR_C_DEC3 C_DEC3_esr 0 0.02
+C_DEC4 VMOT C_DEC4_esr 10n
+R_ESR_C_DEC4 C_DEC4_esr 0 0.02
+R_BUS_BLEED VMOT 0 4.7k
+R_PWR_LED VMOT N_PLED 2.2k
+D_PWR_LED N_PLED 0 D_LED_RED
+X_Q1 SW_A GATE_A ISNS_N X_2N7002
+R_G1 PWM_A GATE_A 100
+R_GS1 GATE_A ISNS_N 100k
+X_Q2 VMOT GATE_H1 SW_AUX1 X_AO3400
+R_G2 0 GATE_H1 100
+R_GS2 GATE_H1 SW_AUX1 100k
+R_AUX1 SW_AUX1 0 10k
+X_Q3 SW_B GATE_B ISNS_N X_AO3400
+R_G3 0 GATE_B 100
+R_GS3 GATE_B ISNS_N 100k
+X_Q4 VMOT GATE_H2 SW_B X_AO3400
+R_G4 VMOT GATE_H2 100
+R_GS4 GATE_H2 SW_B 100k
+D_FW2 SW_AUX1 VMOT D_SS34
+D_FW3 ISNS_N SW_B D_SS34
+D_FW4 SW_B VMOT D_SS34
+R_MOT VMOT N_MOT_MID 50
+L_MOT N_MOT_MID L_MOT_dcr 10u
+R_DCR_L_MOT L_MOT_dcr SW_A 0.05
+C_SW_PAR SW_A C_SW_PAR_esr 1n
+R_ESR_C_SW_PAR C_SW_PAR_esr 0 0.02
+R_SW_BLEED SW_A 0 100k
+R_SHUNT ISNS_N 0 200m
+R_IS1 ISNS_N IS_FILT 1k
+C_IS1 IS_FILT C_IS1_esr 10n
+R_ESR_C_IS1 C_IS1_esr 0 0.02
+X_U_ISNS IS_FILT IS_INV V5_LOGIC 0 ISNS_OUT X_LM358
+R_IS_FB1 ISNS_OUT IS_INV 10k
+R_IS_FB2 IS_INV 0 1k
+C_IS_FB ISNS_OUT C_IS_FB_esr 1n
+R_ESR_C_IS_FB C_IS_FB_esr IS_INV 0.02
+C_UIS_DEC V5_LOGIC C_UIS_DEC_esr 100n
+R_ESR_C_UIS_DEC C_UIS_DEC_esr 0 0.02
+R_IS_ADC SW_A ADC_VSENSE 10k
+C_IS_ADC ADC_VSENSE C_IS_ADC_esr 10n
+R_ESR_C_IS_ADC C_IS_ADC_esr 0 0.02
+R_IS_ADC_DN ADC_VSENSE 0 10k
+R_SNUB1 SW_A SNUB_1 47
+C_SNUB1 SNUB_1 C_SNUB1_esr 10n
+R_ESR_C_SNUB1 C_SNUB1_esr 0 0.02
+* --- Stimuli ---
+V_VMOT VMOT 0 DC 12.0
+V_V5L V5_LOGIC 0 DC 5.0
+V_VPWM PWM_A 0 PULSE(0.0 5.0 2e-06 2e-08 2e-08 2.5e-05 5e-05)
+* --- Models & Subcircuits ---
+.model D_LED_RED D(IS=1.2e-19 RS=4.5 N=1.85 BV=5.0 IBV=10u CJO=20p VJ=1.6 M=0.33 EG=1.9)
+.subckt X_2N7002 D G S
+Rg G Gi 10
+Rgs Gi S 1e10
+M1 Di Gi S S M_2N7002_INT
+Rd D Di 0.8
+Dbody S D D_2N7002_BD
+.model M_2N7002_INT NMOS(LEVEL=1 VTO=2.1 KP=0.35 LAMBDA=0.02 CGSO=20p CGDO=5p CBD=15p)
+.model D_2N7002_BD D(IS=1e-12 RS=0.8 N=1.1 BV=60 IBV=100u CJO=15p)
+.ends X_2N7002
+.subckt X_AO3400 D G S
+Rg G Gi 2.5
+Rgs Gi S 1e10
+M1 Di Gi S S M_AO3400_INT
+Rd D Di 0.015
+Dbody S D D_AO3400_BD
+.model M_AO3400_INT NMOS(LEVEL=1 VTO=1.05 KP=22.0 LAMBDA=0.015 CGSO=420p CGDO=85p CBD=110p)
+.model D_AO3400_BD D(IS=5e-11 RS=0.04 N=1.08 BV=30 IBV=250u CJO=110p)
+.ends X_AO3400
+.model D_SS34 D(IS=8.5e-5 RS=0.028 N=1.08 BV=40 IBV=1m CJO=260p VJ=0.38 M=0.45 EG=0.69 XTI=2)
+.subckt X_LM358 inp inn vcc vee out
+Rin inp inn 2e6
+Ricmp inp vee 1e9
+Ricmn inn vee 1e9
+Rq vcc vee 10k
+* Single-pole gain stage: Aol=1e5 (100dB), f_p=10Hz => GBW=1MHz
+G1 0 n_gain inp inn 1e-1
+Rpole n_gain 0 1e6
+Cpole n_gain 0 15.915n
+* Smooth rail-clamped output stage (Voh=VCC-1.5V, Vol=VEE+0.05V)
+B_out n_drv 0 V = 0.5*((V(vcc)-1.5)+(V(vee)+0.05)) + 0.5*max(0.1, (V(vcc)-1.5)-(V(vee)+0.05))*tanh(V(n_gain)/max(0.05, 0.5*((V(vcc)-1.5)-(V(vee)+0.05))))
+Rout n_drv out 50
+.ends X_LM358
+.control
+set wr_vecnames
+set wr_singlescale
+option numdgt=7
+tran 2e-08 0.0001
+wrdata qpd_sim_out.txt v(SW_A) v_vmot#branch v_v5l#branch v_vpwm#branch
+quit
+.endc
+.end

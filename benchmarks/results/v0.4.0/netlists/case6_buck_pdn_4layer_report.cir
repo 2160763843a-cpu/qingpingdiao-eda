@@ -1,0 +1,88 @@
+* QingPingDiao SPICE netlist - case6_buck_pdn_4layer
+.temp 25
+* --- Components ---
+D_REV V24_IN V24_PROT D_SS34
+C_EMI1 V24_PROT C_EMI1_esr 10u
+R_ESR_C_EMI1 C_EMI1_esr 0 0.017
+C_EMI2 V24_PROT C_EMI2_esr 100n
+R_ESR_C_EMI2 C_EMI2_esr 0 0.02
+C_EMI3 V24_PROT C_EMI3_esr 10n
+R_ESR_C_EMI3 C_EMI3_esr 0 0.02
+L_EMI1 V24_PROT L_EMI1_dcr 10u
+R_DCR_L_EMI1 L_EMI1_dcr V_EMI 0.05
+R_EMI_DAMP V_EMI N_EMI_D 10
+C_EMI_DAMP N_EMI_D C_EMI_DAMP_esr 4.7u
+R_ESR_C_EMI_DAMP C_EMI_DAMP_esr 0 0.017
+C_IN1 V_EMI C_IN1_esr 100u
+R_ESR_C_IN1 C_IN1_esr 0 0.15
+C_IN2 V_EMI C_IN2_esr 10u
+R_ESR_C_IN2 C_IN2_esr 0 0.017
+C_IN3 V_EMI C_IN3_esr 100n
+R_ESR_C_IN3 C_IN3_esr 0 0.02
+X_U1 V_EMI 0 V_BUCK_SW VFB X_LM2596
+D_FW 0 V_BUCK_SW D_SS34
+L_BUCK V_BUCK_SW L_BUCK_dcr 33u
+R_DCR_L_BUCK L_BUCK_dcr VOUT_5V 0.05
+C_OUT1 VOUT_5V C_OUT1_esr 220u
+R_ESR_C_OUT1 C_OUT1_esr 0 0.15
+C_OUT2 VOUT_5V C_OUT2_esr 47u
+R_ESR_C_OUT2 C_OUT2_esr 0 0.15
+C_OUT3 VOUT_5V C_OUT3_esr 10u
+R_ESR_C_OUT3 C_OUT3_esr 0 0.017
+C_OUT4 VOUT_5V C_OUT4_esr 100n
+R_ESR_C_OUT4 C_OUT4_esr 0 0.02
+C_OUT5 VOUT_5V C_OUT5_esr 10n
+R_ESR_C_OUT5 C_OUT5_esr 0 0.02
+R_SNUB_SW V_BUCK_SW N_SW_SNUB 47
+C_SNUB_SW N_SW_SNUB C_SNUB_SW_esr 2.2n
+R_ESR_C_SNUB_SW C_SNUB_SW_esr 0 0.02
+C_IN4 V_EMI C_IN4_esr 1u
+R_ESR_C_IN4 C_IN4_esr 0 0.017
+R_BLEED V_EMI 0 10k
+R_FB1 VOUT_5V VFB 3k
+R_FB2 VFB 0 1k
+C_FF1 VOUT_5V C_FF1_esr 100p
+R_ESR_C_FF1 C_FF1_esr VFB 0.04
+R_COMP1 VFB N_COMP 4.7k
+C_COMP1 N_COMP C_COMP1_esr 1n
+R_ESR_C_COMP1 C_COMP1_esr 0 0.02
+C_FB_FILT VFB C_FB_FILT_esr 47p
+R_ESR_C_FB_FILT C_FB_FILT_esr 0 0.04
+R_LOAD1 VOUT_5V 0 220
+R_LOAD2 VOUT_5V 0 220
+R_LOAD3 VOUT_5V 0 220
+C_LOAD1 VOUT_5V C_LOAD1_esr 10u
+R_ESR_C_LOAD1 C_LOAD1_esr 0 0.017
+C_LOAD2 VOUT_5V C_LOAD2_esr 100n
+R_ESR_C_LOAD2 C_LOAD2_esr 0 0.02
+R_LED1 VOUT_5V N_LED1 1k
+D_LED1 N_LED1 0 D_LED_RED
+R_MON1 VOUT_5V V_MON_ADC 10k
+R_MON2 V_MON_ADC 0 10k
+C_MON V_MON_ADC C_MON_esr 100n
+R_ESR_C_MON C_MON_esr 0 0.02
+* --- Stimuli ---
+V24 V24_IN 0 DC 24.0
+* --- Models & Subcircuits ---
+.model D_SS34 D(IS=8.5e-5 RS=0.028 N=1.08 BV=40 IBV=1m CJO=260p VJ=0.38 M=0.45 EG=0.69 XTI=2)
+.subckt X_LM2596 vin gnd vout fb
+Rfb_in fb gnd 1e7
+Riq vin gnd 8k
+* Averaged error amplifier regulating V(fb,gnd) -> 1.23V
+B_err n_err gnd V = 1000*(1.23 - V(fb,gnd))
+Rcomp n_err n_ctrl 1k
+Ccomp n_ctrl gnd 10n
+* Smoothly bounded output voltage in [0, 0.90*V(vin,gnd)]
+B_vout n_reg gnd V = 0.5*max(0.05, 0.90*max(0, V(vin,gnd)))*(1 + tanh((V(n_ctrl,gnd) - 0.5*max(0.05, 0.90*max(0, V(vin,gnd))))/max(0.05, 0.5*0.90*max(0, V(vin,gnd)))))
+Vsense n_reg n_int DC 0
+Rout n_int vout 0.06
+* Power-balanced input current draw (efficiency = 0.85)
+B_iin vin gnd I = max(0, I(Vsense)*max(0, V(vout,gnd))/(0.85*max(1.0, V(vin,gnd))))
+.ends X_LM2596
+.model D_LED_RED D(IS=1.2e-19 RS=4.5 N=1.85 BV=5.0 IBV=10u CJO=20p VJ=1.6 M=0.33 EG=1.9)
+.control
+op
+print all
+quit
+.endc
+.end

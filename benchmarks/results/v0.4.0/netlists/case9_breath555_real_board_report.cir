@@ -1,0 +1,76 @@
+* QingPingDiao SPICE netlist - BREATH-555
+.temp 25
+* --- Components ---
+* INTERFACE connector USB1 (USB-C-SMD_TYPE-C-16PIN-2MD-073)
+R1 CC1 0 5.1k
+R2 CC2 0 5.1k
+X_U1 0 PROG 0 VBUS VBAT STDBY_N CHRG_N VBUS 0 X_TP4056
+C1 VBUS C1_esr 10u
+R_ESR_C1 C1_esr 0 0.017
+C2 VBAT C2_esr 10u
+R_ESR_C2 C2_esr 0 0.017
+R3 PROG 0 1.2k
+R4 VBUS CHG_LED_A 330
+D_LED_CHG CHG_LED_A CHRG_N D_LED_RED
+R5 VBUS FULL_LED_A 1k
+D_LED_FULL FULL_LED_A STDBY_N D_LED_RED
+* INTERFACE connector J1 (CONN-TH_B2B-PH-K-S)
+R_SW1 VCC_SW VBAT 0.05
+C3 VCC_SW C3_esr 100n
+R_ESR_C3 C3_esr 0 0.02
+X_U2 0 CAP_NODE OUT_555 VCC_SW CTRL_555 CAP_NODE N_1445_505 VCC_SW X_NE555
+R6 OUT_555 CAP_NODE 47k
+C4 CAP_NODE C4_esr 10u
+R_ESR_C4 C4_esr 0 0.017
+C5 CTRL_555 C5_esr 10n
+R_ESR_C5 C5_esr 0 0.02
+R7 CAP_NODE Q1_B 10k
+Q1 VCC_SW Q1_B LED_DRV Q_2N3904
+D_LED1 LED_DRV LED1_K D_LED_RED
+R8 LED1_K 0 220
+D_LED2 LED_DRV LED2_K D_LED_RED
+R9 LED2_K 0 220
+D_LED3 LED_DRV LED3_K D_LED_RED
+R10 LED3_K 0 220
+D_LED4 LED_DRV LED4_K D_LED_RED
+R11 LED4_K 0 220
+* --- Stimuli ---
+V1 VBUS 0 DC 5.0
+* --- Models & Subcircuits ---
+.subckt X_TP4056 temp prog gnd vcc bat stdby chrg ce ep
+Rtemp temp gnd 100k
+Rprog prog gnd 10k
+Rce ce vcc 100k
+Rep ep gnd 0.1
+Rstdby stdby vcc 100k
+Rchrg chrg gnd 50
+Riq vcc gnd 5k
+B_bat n_bat gnd V = min(4.2, max(0, V(vcc,gnd) - 0.35)) * 0.5*(1 + tanh(8*(V(ce,gnd) - 0.8)))
+Rbat n_bat bat 0.25
+.ends X_TP4056
+.model D_LED_RED D(IS=1.2e-19 RS=4.5 N=1.85 BV=5.0 IBV=10u CJO=20p VJ=1.6 M=0.33 EG=1.9)
+.subckt X_NE555 gnd trig out reset ctrl thres disch vcc
+* Internal 5k-5k-5k reference divider
+Rdiv1 vcc ctrl 5k
+Rdiv2 ctrl n_lo 5k
+Rdiv3 n_lo gnd 5k
+Rtrig trig gnd 10Meg
+Rthres thres gnd 10Meg
+Rrst reset vcc 100k
+* Smooth hysteretic latch state driven by THRES vs CTRL and TRIG vs n_lo
+B_drv n_drv gnd V = 0.5*(1 + tanh(15*(V(n_lo,gnd) - V(trig,gnd)))) - 0.5*(1 + tanh(15*(V(thres,gnd) - V(ctrl,gnd))))
+Rlat n_drv n_q 1k
+Clat n_q gnd 20n
+* Output buffer gated by active-low RESET
+B_out n_out_int gnd V = max(0, V(vcc,gnd) - 1.2) * 0.5*(1 + tanh(8*V(n_q,gnd))) * 0.5*(1 + tanh(10*(V(reset,gnd) - 0.7)))
+Rout n_out_int out 35
+* Open-collector discharge transistor (conducts when OUT is low)
+B_dis disch gnd I = V(disch,gnd) / (15 + 1e6 * 0.5*(1 + tanh(8*V(n_q,gnd))))
+.ends X_NE555
+.model Q_2N3904 NPN(IS=6.734e-15 BF=250 NF=1.0 VAF=74.03 IKF=0.06678 ISE=6.734e-15 NE=1.259 BR=0.7371 NR=1.0 RB=10 RC=1 RE=0.3 CJE=4.493p CJC=3.638p TF=301.2p TR=239.5n)
+.control
+op
+print all
+quit
+.endc
+.end

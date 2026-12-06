@@ -1,0 +1,38 @@
+name: QingPingDiao CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install ngspice simulator
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ngspice
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          version: "latest"
+
+      - name: Set up Python 3.11 and sync dependencies
+        run: |
+          uv python install 3.11
+          uv sync --extra dev
+
+      - name: Run ruff lint check
+        run: uv run ruff check src tests examples
+
+      - name: Run full pytest suite
+        run: uv run pytest -v
+
+      - name: Run portable closed-loop example
+        run: uv run python examples/rc_filter_closed_loop.py

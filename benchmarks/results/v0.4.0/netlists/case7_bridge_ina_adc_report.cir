@@ -1,0 +1,97 @@
+* QingPingDiao SPICE netlist - case7_bridge_ina_adc
+.temp 25
+* --- Components ---
+X_U_LDO V5_IN 0 AVDD_3V3 X_AMS1117_3V3
+C_P1 V5_IN C_P1_esr 10u
+R_ESR_C_P1 C_P1_esr 0 0.017
+C_P2 V5_IN C_P2_esr 100n
+R_ESR_C_P2 C_P2_esr 0 0.02
+L_AVDD AVDD_3V3 L_AVDD_dcr 10u
+R_DCR_L_AVDD L_AVDD_dcr AVDD_FILT 0.2
+C_P3 AVDD_FILT C_P3_esr 22u
+R_ESR_C_P3 C_P3_esr 0 0.017
+C_P4 AVDD_FILT C_P4_esr 100n
+R_ESR_C_P4 C_P4_esr 0 0.02
+C_P5 AVDD_FILT C_P5_esr 10n
+R_ESR_C_P5 C_P5_esr 0 0.02
+R_BR1 AVDD_FILT BR_P 10k
+R_BR2 BR_P 0 10k
+R_BR3 AVDD_FILT BR_N 10k
+R_BR4 BR_N 0 10k
+R_ESD1 VSIG_IN INA_INP 100
+R_ESD2 BR_N INA_INN 100
+D_TVS1 0 INA_INP D_SMBJ5V0A
+D_TVS2 0 INA_INN D_SMBJ5V0A
+C_BR_DIFF INA_INP C_BR_DIFF_esr 10n
+R_ESR_C_BR_DIFF C_BR_DIFF_esr INA_INN 0.02
+X_U1 INA_INP INA_N1 V5_IN 0 INA_O1 X_OP07
+X_U2 INA_INN INA_N2 V5_IN 0 INA_O2 X_OP07
+R_GAIN INA_N1 INA_N2 10k
+R_INA1 INA_O1 INA_N1 10k
+R_INA2 INA_O2 INA_N2 10k
+X_U3 INA_D_P INA_D_N V5_IN 0 V_INA_OUT X_OP07
+R_INA3 INA_O1 INA_D_P 10k
+R_INA4 INA_D_P BR_P 10k
+R_INA5 INA_O2 INA_D_N 10k
+R_INA6 INA_D_N V_INA_OUT 10k
+C_OP_DEC1 V5_IN C_OP_DEC1_esr 100n
+R_ESR_C_OP_DEC1 C_OP_DEC1_esr 0 0.02
+R_F1 V_INA_OUT SK_MID 10
+R_F2 SK_MID SK_INP 30k
+C_F1 SK_MID C_F1_esr 100n
+R_ESR_C_F1 C_F1_esr VFILT 0.02
+C_F2 SK_INP C_F2_esr 10n
+R_ESR_C_F2 C_F2_esr 0 0.02
+X_U4 SK_INP VFILT V5_IN 0 VFILT X_LM358
+R_ADC VFILT ADC_PIN 220
+C_ADC ADC_PIN C_ADC_esr 4.7n
+R_ESR_C_ADC C_ADC_esr 0 0.02
+R_ADC_LOAD ADC_PIN 0 100k
+* --- Stimuli ---
+V5 V5_IN 0 DC 5.0
+VSIG VSIG_IN 0 DC 1.65 AC 1.0 0.0
+* --- Models & Subcircuits ---
+.subckt X_AMS1117_3V3 vin gnd vout
+Riq vin gnd 1k
+* Smooth dropout-limited voltage regulation (Vref=3.3V, Vdrop=1.1V)
+B_vreg n_reg gnd V = 0.5*(0.5*((V(vin,gnd)-1.1)+3.3 - sqrt(((V(vin,gnd)-1.1)-3.3)^2 + 1e-4)) + sqrt((0.5*((V(vin,gnd)-1.1)+3.3 - sqrt(((V(vin,gnd)-1.1)-3.3)^2 + 1e-4)))^2 + 1e-6))
+Vsense n_reg n_int DC 0
+Rout n_int vout 0.05
+B_iin vin gnd I = max(0, I(Vsense))
+.ends X_AMS1117_3V3
+.model D_SMBJ5V0A D(IS=2e-12 RS=0.35 N=1.15 BV=6.4 IBV=1m CJO=450p VJ=0.75 M=0.33)
+.subckt X_OP07 inp inn vcc vee out
+Rin inp inn 30Meg
+Rcm_p inp vee 500Meg
+Rcm_n inn vee 500Meg
+Riq vcc vee 20k
+G1 0 n_gain inp inn 2m
+R1 n_gain 0 100Meg
+C1 n_gain 0 530p
+B_mid n_mid 0 V = 0.5*(V(vcc) + V(vee))
+B_half n_half 0 V = max(0.05, 0.5*(V(vcc) - V(vee)) - 1.2)
+B_clamp n_int 0 V = V(n_mid) + V(n_half)*tanh((V(n_gain) - V(n_mid))/V(n_half))
+Rout n_int out 60
+.ends X_OP07
+.subckt X_LM358 inp inn vcc vee out
+Rin inp inn 2e6
+Ricmp inp vee 1e9
+Ricmn inn vee 1e9
+Rq vcc vee 10k
+* Single-pole gain stage: Aol=1e5 (100dB), f_p=10Hz => GBW=1MHz
+G1 0 n_gain inp inn 1e-1
+Rpole n_gain 0 1e6
+Cpole n_gain 0 15.915n
+* Smooth rail-clamped output stage (Voh=VCC-1.5V, Vol=VEE+0.05V)
+B_out n_drv 0 V = 0.5*((V(vcc)-1.5)+(V(vee)+0.05)) + 0.5*max(0.1, (V(vcc)-1.5)-(V(vee)+0.05))*tanh(V(n_gain)/max(0.05, 0.5*((V(vcc)-1.5)-(V(vee)+0.05))))
+Rout n_drv out 50
+.ends X_LM358
+.control
+set wr_vecnames
+set wr_singlescale
+option numdgt=7
+ac dec 100 10 1e+06
+wrdata qpd_sim_out.txt v(VFILT)
+quit
+.endc
+.end

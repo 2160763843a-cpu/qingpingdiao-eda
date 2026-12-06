@@ -1,12 +1,20 @@
 # 清平调 · QingPingDiao
 
+[![CI](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml/badge.svg)](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml)
+![Version](https://img.shields.io/badge/version-v0.4.0-blue)
+![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)
+![Tests](https://img.shields.io/badge/pytest-245%20passed-22c55e)
+![License](https://img.shields.io/badge/license-MIT-green)
+
 **参赛赛道：AI Agent 赛道** | `#嘉立创EDA AI生态热身赛` `#嘉立创EDA CLI API AI硬件开发工具生态热身赛`
 
 > **清**（清纹波、清噪声、清收敛异常）· **平**（平频响、平瞬态、平热与 SOA 应力）· **调**（参数与拓扑自动调优双向闭环）
 
+![清平调 ngspice-47 实测闭环波形对比](docs/assets/closed_loop_showcase.svg)
+
 ### 核心定位：清平调 = 嘉立创EDA 缺失的原生仿真引擎
 
-面向 **嘉立创EDA专业版（JLCEDA Pro 4.1.118+，已实测 4.1.126.e878aa07）** 的 AI 驱动原生电路仿真、极限边界根因定位与参数/拓扑自动调优 Agent（当前版本：`v0.3.0`）。清平调将嘉立创EDA专业版官方仿真接口（`eda.sch_ManufactureData.getSimulationNetlistFile('Ngspice')` 网表导出与 `eda.sch_SimulationEngine.pushData` 结果回推）与内置 `ngspice-47` 仿真内核、无 GUI 离线 `.eprj3`/`.esch2`/`.epcb2` 解析与外科手术式 ECO 回写深度打通，形成“原理图 → SPICE 仿真 → 根因定位 → E 系列/SOA 调优 → ECO/拓扑回写 → 原生结果回推”的完整闭环。
+面向 **嘉立创EDA专业版（JLCEDA Pro 4.1.118+，已实测 4.1.126.e878aa07）** 的 AI 驱动原生电路仿真、极限边界根因定位与参数/拓扑自动调优 Agent（当前版本：`v0.4.0`）。清平调将嘉立创EDA专业版官方仿真接口（`eda.sch_SimulationEngine.pushData` 结果回推与 GUI 画布下 `eda.sch_ManufactureData.getSimulationNetlistFile('Ngspice')` 网表导出）与内置 `ngspice-47` 仿真内核、无 GUI 离线 `.eprj3`/`.esch2`/`.epcb2` 解析与外科手术式 ECO 回写深度打通，形成“原理图 → SPICE 仿真 → 根因定位 → E 系列/SOA 调优 → ECO/拓扑回写 → 原生结果回推”的完整闭环。
 
 ---
 
@@ -44,20 +52,20 @@
   - **实测前置条件（如实说明）**：`getSimulationNetlistFile` 依赖已打开且激活的原理图画布页签；在无人值守纯 Headless CLI 模式下打开本地 `.eprj3` 目录且未登录激活画布时，`dmt_Project.getReadyState()` 保持 `"notLoaded"`，该 API 返回 `undefined`。因此清平调在 GUI 激活画布场景下通过 `export_simulation_netlist(..., open_first_schematic=True)` 直接调用官方网表导出，在纯 Headless/CI 无画布场景下自动无感回退至离线 `.esch2` 解析 + `ngspice-47` 引擎，确保 100% 可复现。
 - **官方 API 与清平调封装方法区分**：`EdaCliClient.add_schematic_component_and_wires` 与 `update_component_attribute` 均为**清平调自定义封装方法**（底层编排官方 `eda.sch_SourcePrimitiveComponent.*`、`eda.sch_SourcePrimitiveWire.*`、`eda.sch_SourceDocument.waitForPersistReady` 与 `eda.sch_Document.waitForAllDocsConsistent` API），非嘉立创原生 API 名称。
 
-### 3. 网表一致性交叉校验（离线 `.esch2` vs 生成 Ngspice 网表）
+### 3. 拓扑等价性交叉校验（剔除主动注入寄生项后）与可复现 `.cir` 物证
 
-`src/qingpingdiao/eda/netlist_diff.py` 提供通用 SPICE 网表与离线 `.esch2` 解析结果的逐器件数值/拓扑一致性比对（同时支持直接接入 GUI 导出的官方 Ngspice 网表）。以下为 `case1_power_regulator`（8/8，**100.0% CONSISTENT**）的实测比对输出（`case2_opamp_filter` 同步验证 6/6 器件 **100.0% CONSISTENT**）：
+> **透明说明**：由于纯 Headless CLI 模式下 `getSimulationNetlistFile` 尚需 GUI 激活画布（见上节），下表为 Headless 环境下使用 [`src/qingpingdiao/eda/netlist_diff.py`](src/qingpingdiao/eda/netlist_diff.py) 对 **离线 `.esch2` 解析拓扑 vs `NgspiceRunner.build_netlist(include_parasitics=True)` 生成网表** 的实测交叉校验（而非 Headless 官方导出网表比对）。默认 `collapse_parasitics=True` 会自动折叠清平调主动注入的 4 个预期串联寄生元件（`R_DCR_L1`, `R_ESR_C1`, `R_ESR_C3`, `R_ESR_C_OUT`）并还原原理图拓扑节点（若传 `collapse_parasitics=False` 则严格列出这 4 个预期寄生差异）：
 
 | Metric | Value |
 | :--- | :--- |
-| `case1_power_regulator` Ngspice Netlist Components | 8 |
+| `case1_power_regulator` Ngspice Netlist Components (collapsed) | 8 |
 | `case1_power_regulator` Offline `.esch2` Components | 8 |
-| Matched Designators | 8 |
-| Exact Matches (Value + Connectivity) | 8 |
+| Injected Parasitics Collapsed (Expected) | **4** (`R_DCR_L1`, `R_ESR_C1`, `R_ESR_C3`, `R_ESR_C_OUT`) |
+| Matched Designators / Exact Topological Matches | 8 / 8 |
 | Value Mismatches / Connectivity Mismatches | 0 / 0 |
-| Consistency | **100.0% (CONSISTENT)** |
+| Topological Equivalence (after collapsing expected parasitics) | **100.0% (CONSISTENT)** |
 
-| Designator | Ngspice Value | Offline `.esch2` Value | Ngspice Nodes | Offline `.esch2` Nodes | Status |
+| Designator | Ngspice Value | Offline `.esch2` Value | Collapsed Nodes | Offline `.esch2` Nodes | Status |
 | :--- | :--- | :--- | :--- | :--- | :---: |
 | `C1` | `10u` | `10u` | `VIN, 0` | `VIN, 0` | **PASS** |
 | `C3` | `100n` | `100n` | `VOUT, 0` | `VOUT, 0` | **PASS** |
@@ -67,6 +75,8 @@
 | `R2` | `1k` | `1k` | `VOUT, 0` | `VOUT, 0` | **PASS** |
 | `R_LOAD` | `100` | `100` | `VFILT, 0` | `VFILT, 0` | **PASS** |
 | `U1` | `X_AMS1117_3V3` | `AMS1117-3.3` | `VIN, 0, VREG_3V3` | `VIN, 0, VREG_3V3` | **PASS** |
+
+- **可复现 SPICE `.cir` 网表物证归档**：Case 5～9 实跑产出的完整 `.cir` 网表已入仓归档至 [`benchmarks/results/v0.4.0/netlists/`](benchmarks/results/v0.4.0/netlists/)，可直接用任意 `ngspice` 独立运行复现。
 
 ---
 
@@ -237,7 +247,9 @@ uv run qpd bench \
   --out benchmarks/results
 ```
 
-执行完成后，将在 `benchmarks/results/SUMMARY.md` 自动生成包含 Pass Rate、平均轮次、平均耗时与可复现命令的 Markdown 兼容性矩阵。
+执行完成后，将在指定输出目录下自动生成 `SUMMARY.md`（包含 Pass Rate、平均轮次、平均耗时与可复现命令；仓库已归档版本见 [`benchmarks/results/v0.2.0/SUMMARY.md`](benchmarks/results/v0.2.0/SUMMARY.md) 与 [`benchmarks/results/v0.4.0/SUMMARY.md`](benchmarks/results/v0.4.0/SUMMARY.md)）。
+
+![清平调多厂商实测通过率总览](docs/assets/multi_vendor_matrix.svg)
 
 ### 已归档的多厂商实测兼容矩阵（`v0.2.0` 归档批次 · Case 1–4 工业级案例）
 
@@ -289,7 +301,7 @@ uv run qpd bench \
 
 ## 目标验收表（竞赛评审标准 1-to-1 映射）
 
-| 评审维度 | 核心模块与实现路径 | 可复现验证命令 | 实测验收指标（v0.3.0） |
+| 评审维度 | 核心模块与实现路径 | 可复现验证命令 | 实测验收指标（v0.4.0） |
 | :--- | :--- | :--- | :--- |
 | **1. 嘉立创 EDA 双通道深度接入与双向 ECO 闭环** | 离线通道：`src/qingpingdiao/eda/eprj3_parser.py`、`src/qingpingdiao/eda/eprj3_writer.py`、`src/qingpingdiao/eda/eprj3_topology_writer.py`、`src/qingpingdiao/eda/netlist_diff.py`（`.eprj3`/`.esch2` 无损解析、原子参数 ECO 回写、无重叠 10-grid 拓扑元件/导线插入、网表一致性比对）<br>在线通道：`src/qingpingdiao/eda/cli_client.py` + `src/qingpingdiao/eda/detector.py`（`lceda-pro` Headless CLI：`format validate`、`SCH_Drc`、官方 `sch_SimulationEngine.pushData` 与 `sch_ManufactureData.getSimulationNetlistFile('Ngspice')`、清平调 `EdaCliClient.add_schematic_component_and_wires` 封装官方 `SCH_Source*`/`sch_*` API），离线优雅降级 | `uv run qpd inspect benchmarks/case1_power_regulator/case1_power_regulator.eprj3`<br>`uv run pytest tests/test_eprj3.py tests/test_topo_writeback.py tests/test_eda_cli.py tests/test_b1_native_sim.py tests/test_b3_snubber_bounds.py -v` | 5 套黄金 `.eprj3` 工程 100% 解析；参数 ECO 与拓扑回写落盘后二次重载复验 **PASS**；`lceda-pro` 4.1.126 原生 `pushData` 4 类事件实机通过，网表比对 100% 一致，离线降级全覆盖 |
 | **2. 内置 SPICE 仿真内核、真实寄生与收敛自愈** | `src/qingpingdiao/spice/provisioner.py`、`src/qingpingdiao/spice/runner.py`、`src/qingpingdiao/spice/parasitics.py`、`src/qingpingdiao/spice/models.py`、`src/qingpingdiao/spice/convergence.py` | `uv run qpd setup-ngspice`<br>`uv run pytest tests/test_spice_runner.py tests/test_spice_models.py tests/test_v02_parasitics_opt.py -v` | 内置 `ngspice-47`；支持 `.op` / `.dc` / `.ac` / `.tran` / 三温（`-40/25/85°C`）/ 蒙特卡洛；自动注入电感 DCR 与电容 ESR；三级模型补全（Tier-1/2/3）与多级收敛自愈 |

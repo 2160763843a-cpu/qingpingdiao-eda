@@ -26,6 +26,8 @@ _REDUNDANT_PREFIX_RE = re.compile(r"^([A-Z])_\1([A-Z0-9_]*)$")
 _X_SUBCKT_UNDERSCORE_RE = re.compile(r"^X_([A-Z][A-Z0-9_]*)$")
 _XU_PREFIX_RE = re.compile(r"^X(U\d+[A-Z0-9_]*|IC\d+[A-Z0-9_]*|Q\d+[A-Z0-9_]*|M\d+[A-Z0-9_]*|D\d+[A-Z0-9_]*)$")
 _ELEMENT_NAME_RE = re.compile(r"^[RCLDQMJXVI][A-Za-z0-9_.\-$]+$", re.IGNORECASE)
+_PARASITIC_ELEMENT_RE = re.compile(r"^(?:R_ESR_|R_DCR_|R_PCB_|L_PCB_|C_PCB_)", re.IGNORECASE)
+_PARASITIC_NODE_SUFFIXES: tuple[str, ...] = ("_ESR", "_DCR", "_PCB")
 
 
 class NetlistComponent(BaseModel):
@@ -75,6 +77,8 @@ class NetlistDiffReport(BaseModel):
     component_diffs: list[ComponentDiffItem] = Field(default_factory=list)
     is_consistent: bool = False
     consistency_pct: float = 0.0
+    parasitics_collapsed: bool = False
+    injected_parasitic_elements: list[str] = Field(default_factory=list)
 
     def to_markdown_table(self) -> str:
         """Render the structured diff as a Markdown summary and component comparison table."""
@@ -98,10 +102,21 @@ class NetlistDiffReport(BaseModel):
             f"| Value Mismatches | {len(self.value_mismatches)} |",
             f"| Connectivity Mismatches | {len(self.connectivity_mismatches)} |",
             f"| Consistency | {self.consistency_pct:.1f}% ({'CONSISTENT' if self.is_consistent else 'DIFF'}) |",
-            "",
-            "| Designator | Official Value | Offline Value | Official Nodes | Offline Nodes | Status | Notes |",
-            "| --- | --- | --- | --- | --- | --- | --- |",
         ]
+        if self.parasitics_collapsed:
+            inj_text = (
+                f"{len(self.injected_parasitic_elements)} ({', '.join(self.injected_parasitic_elements)})"
+                if self.injected_parasitic_elements
+                else "0"
+            )
+            lines.append(f"| Injected Parasitics Collapsed | {inj_text} |")
+        lines.extend(
+            [
+                "",
+                "| Designator | Official Value | Offline Value | Official Nodes | Offline Nodes | Status | Notes |",
+                "| --- | --- | --- | --- | --- | --- | --- |",
+            ]
+        )
         for item in self.component_diffs:
             off_val = item.official_value if item.official_value is not None else "—"
             loc_val = item.offline_value if item.offline_value is not None else "—"
@@ -383,6 +398,48 @@ def _load_offline_components(
     return parse_spice_netlist_components(offline_source, include_sources=include_sources)
 
 
+def _collapse_injected_parasitics(
+    comps: list[NetlistComponent],
+    suffixes: tuple[str, ...] = _PARASITIC_NODE_SUFFIXES,
+) -> tuple[list[NetlistComponent], list[str]]:
+    """Collapse series parasitic elements (R_ESR_*, R_DCR_*, R_PCB_*) back to schematic topology nodes."""
+    upper_suffixes = tuple(s.upper() for s in suffixes)
+    node_alias: dict[str, str] = {}
+    injected: list[str] = []
+    kept: list[NetlistComponent] = []
+
+    for c in comps:
+        if _PARASITIC_ELEMENT_RE.match(c.designator):
+            injected.append(c.designator)
+            if len(c.nodes) == 2:
+                n0, n1 = c.nodes
+                n0_p = any(n0.endswith(sfx) for sfx in upper_suffixes)
+                n1_p = any(n1.endswith(sfx) for sfx in upper_suffixes)
+                if n0_p and not n1_p:
+                    node_alias[n0] = n1
+                elif n1_p and not n0_p:
+                    node_alias[n1] = n0
+            continue
+        kept.append(c)
+
+    if not node_alias:
+        return kept, sorted(injected)
+
+    def _resolve_node(node: str) -> str:
+        seen: set[str] = set()
+        cur = node
+        while cur in node_alias and cur not in seen:
+            seen.add(cur)
+            cur = node_alias[cur]
+        return cur
+
+    collapsed = [
+        c.model_copy(update={"nodes": [_resolve_node(n) for n in c.nodes]})
+        for c in kept
+    ]
+    return collapsed, sorted(injected)
+
+
 def compare_netlists(
     official_netlist: str,
     offline_source: SchematicModel | str | Path,
@@ -391,12 +448,26 @@ def compare_netlists(
     offline_label: str = "Offline .esch2 Netlist",
     value_rtol: float = 1e-4,
     include_sources: bool = False,
+    collapse_parasitics: bool = True,
+    ignore_parasitic_suffixes: tuple[str, ...] | list[str] = _PARASITIC_NODE_SUFFIXES,
 ) -> NetlistDiffReport:
-    """Compare an official Ngspice netlist against QingPingDiao's offline .esch2 netlist."""
+    """Compare an Ngspice netlist against QingPingDiao's offline .esch2 netlist.
+
+    When ``collapse_parasitics=True`` (default), series parasitic elements actively injected
+    by QingPingDiao (e.g. ``R_ESR_*``, ``R_DCR_*``, ``R_PCB_*``) and their intermediate nodes
+    (``*_esr``, ``*_dcr``, ``*_pcb``) are folded back to the schematic topology so topological
+    equivalence is verified transparently while listing every collapsed parasitic element.
+    """
     official_comps = parse_spice_netlist_components(
         official_netlist,
         include_sources=include_sources,
     )
+    injected_parasitics: list[str] = []
+    if collapse_parasitics:
+        official_comps, injected_parasitics = _collapse_injected_parasitics(
+            official_comps,
+            suffixes=tuple(ignore_parasitic_suffixes),
+        )
     offline_comps = _load_offline_components(
         offline_source,
         include_sources=include_sources,
@@ -505,4 +576,6 @@ def compare_netlists(
         component_diffs=diffs,
         is_consistent=is_consistent,
         consistency_pct=consistency_pct,
+        parasitics_collapsed=collapse_parasitics,
+        injected_parasitic_elements=injected_parasitics,
     )
