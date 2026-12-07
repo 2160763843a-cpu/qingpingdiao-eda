@@ -48,23 +48,42 @@ _DEFAULT_WRDATA_FILE = "qpd_sim_out.txt"
 
 
 def _sanitize_node(node: str) -> str:
-    """Normalize a net/node name into a valid ngspice node identifier."""
+    """Normalize a net/node name into a valid ngspice node identifier without collapsing +/- rails."""
     cleaned = node.strip()
     if not cleaned or cleaned.lower() in _GROUND_ALIASES:
         return "0"
+    cleaned = cleaned.replace("+", "_P").replace("-", "_N")
     sanitized = re.sub(r"[^A-Za-z0-9_]", "_", cleaned)
+    sanitized = re.sub(r"_+", "_", sanitized).strip("_")
     return sanitized or "0"
+
+
+_DNP_VALUES = frozenset({"NC", "DNP", "DNI", "NF", "NM", "OPEN", "NOT POPULATED", "空贴", "不焊"})
+
+
+def _is_dnp_value(raw: str) -> bool:
+    return raw.strip().upper() in _DNP_VALUES
 
 
 def _normalize_override_value(raw: str) -> str:
     """Convert an engineering value string like '100nF' or '1.6k' to a SPICE token."""
     stripped = raw.strip()
-    if not stripped:
-        return stripped
-    parsed = parse_engineering_value(stripped)
-    if parsed is not None:
-        return format_spice_value(parsed)
-    return stripped
+    if not stripped or _is_dnp_value(stripped):
+        return ""
+    try:
+        parsed = parse_engineering_value(stripped)
+        if parsed is not None:
+            return format_spice_value(parsed)
+    except ValueError:
+        pass
+    # Handle potentiometer taper codes like B50K, A10K, B100K
+    m_pot = re.search(r"\b[AB](\d+(?:\.\d+)?[kKmM]?)\b", stripped)
+    if m_pot:
+        try:
+            return format_spice_value(parse_engineering_value(m_pot.group(1)))
+        except ValueError:
+            pass
+    return ""
 
 
 def _infer_prefix(designator: str, resolved: ResolvedModel | None) -> str:
@@ -746,6 +765,9 @@ class NgspiceRunner:
             )
 
             if is_passive:
+                if _is_dnp_value(comp.value) and overrides.get(comp.designator.upper()) is None:
+                    lines.append(f"* SKIPPED DNP/NC component {comp.designator} ({comp.value})")
+                    continue
                 if rm is not None and rm.part_type == "switch" and len(nodes) > 2:
                     nodes = nodes[:2]
                 override_raw = overrides.get(comp.designator.upper())
@@ -756,9 +778,11 @@ class NgspiceRunner:
                 elif comp.numeric_value is not None:
                     val_str = format_spice_value(comp.numeric_value)
                 elif rm is not None and rm.model_name:
-                    val_str = rm.model_name
+                    val_str = _normalize_override_value(rm.model_name) or rm.model_name
                 else:
-                    val_str = _normalize_override_value(comp.value) or "1k"
+                    val_str = _normalize_override_value(comp.value)
+                if not val_str:
+                    val_str = "10k" if prefix == "R" else ("100n" if prefix == "C" else "10u")
                 if len(nodes) == 2 and prefix in _PASSIVE_PREFIXES:
                     p_cfg = ParasiticConfig(enabled=request.include_parasitics)
                     fp = comp.footprint or comp.attributes.get("Footprint", "")
@@ -772,11 +796,43 @@ class NgspiceRunner:
                             cfg=p_cfg,
                         )
                     )
+                elif len(nodes) == 3 and prefix == "R":
+                    # 3-pin potentiometer modeled at 50% wiper midpoint
+                    try:
+                        half_v = format_spice_value(max(parse_engineering_value(val_str) * 0.5, 1.0))
+                    except ValueError:
+                        half_v = "5k"
+                    lines.append(f"{inst_name}_A {nodes[0]} {nodes[1]} {half_v}")
+                    lines.append(f"{inst_name}_B {nodes[1]} {nodes[2]} {half_v}")
+                elif len(nodes) >= 2 and prefix in _PASSIVE_PREFIXES:
+                    lines.append(f"{inst_name} {nodes[0]} {nodes[1]} {val_str}")
                 else:
-                    lines.append(f"{inst_name} {' '.join(nodes)} {val_str}")
+                    lines.append(f"* SKIPPED 1-pin passive {comp.designator} ({comp.value})")
             elif rm is not None and rm.model_name:
-                if ".subckt" in rm.subckt_or_model_card.lower() and not inst_name.upper().startswith("X"):
-                    inst_name = f"X_{des_clean}"
+                if ".subckt" in rm.subckt_or_model_card.lower():
+                    if not inst_name.upper().startswith("X"):
+                        inst_name = f"X_{des_clean}"
+                    # Align node count with .subckt port count when unused pins are left unconnected
+                    expected_ports = len(rm.pin_order) if rm.pin_order else 0
+                    if expected_ports > 0 and len(nodes) != expected_ports:
+                        if len(nodes) < expected_ports:
+                            pin_map = {p.pin_number: _sanitize_node(p.spice_node or p.net_name) for p in comp.pins}
+                            padded: list[str] = []
+                            nc_nodes: list[str] = []
+                            for idx_p, pname in enumerate(rm.pin_order, 1):
+                                if pname in pin_map:
+                                    padded.append(pin_map[pname])
+                                elif str(idx_p) in pin_map:
+                                    padded.append(pin_map[str(idx_p)])
+                                else:
+                                    nc_n = f"NC_{des_clean}_{idx_p}"
+                                    padded.append(nc_n)
+                                    nc_nodes.append(nc_n)
+                            nodes = padded
+                            for nc_n in nc_nodes:
+                                lines.append(f"R_NC_{nc_n} {nc_n} 0 1G")
+                        else:
+                            nodes = nodes[:expected_ports]
                 lines.append(f"{inst_name} {' '.join(nodes)} {rm.model_name}")
             else:
                 lines.append(f"* SKIPPED unsupported component {comp.designator} ({comp.value})")

@@ -649,6 +649,132 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
             """
         ),
     ),
+    BuiltinModelEntry(
+        canonical_name="NE5532",
+        model_name="X_NE5532_DUAL",
+        part_type="opamp",
+        spice_prefix="X",
+        pin_order=("1", "2", "3", "4", "5", "6", "7", "8"),
+        aliases=(
+            "NE5532",
+            "NE5532DR",
+            "NE5532P",
+            "NE5532N",
+            "TL082",
+            "TL082CDR",
+            "TL082CP",
+            "OPA2134",
+            "HGV8552",
+        ),
+        notes=(
+            (
+                "8-pin dual low-noise audio op-amp macro (pin order 1=OUT1, 2=IN1-, 3=IN1+, "
+                "4=VEE, 5=IN2+, 6=IN2-, 7=OUT2, 8=VCC; GBW=10MHz, Aol=100dB)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_NE5532_DUAL out1 inn1 inp1 vee inp2 inn2 out2 vcc
+            * Supply quiescent draw
+            Rq vcc vee 4k
+            * Channel 1 (Aol=1e5, fp=100Hz => GBW=10MHz)
+            Rin1 inp1 inn1 300k
+            Ricm1p inp1 vee 1e8
+            Ricm1n inn1 vee 1e8
+            G1 0 ng1 inp1 inn1 1e-1
+            Rp1 ng1 0 1e6
+            Cp1 ng1 0 1.5915n
+            B_o1 nd1 0 V = 0.5*((V(vcc)-1.2)+(V(vee)+1.2)) + 0.5*max(0.2, (V(vcc)-1.2)-(V(vee)+1.2))*tanh(V(ng1)/max(0.1, 0.5*((V(vcc)-1.2)-(V(vee)+1.2))))
+            Ro1 nd1 out1 30
+            * Channel 2 (Aol=1e5, fp=100Hz => GBW=10MHz)
+            Rin2 inp2 inn2 300k
+            Ricm2p inp2 vee 1e8
+            Ricm2n inn2 vee 1e8
+            G2 0 ng2 inp2 inn2 1e-1
+            Rp2 ng2 0 1e6
+            Cp2 ng2 0 1.5915n
+            B_o2 nd2 0 V = 0.5*((V(vcc)-1.2)+(V(vee)+1.2)) + 0.5*max(0.2, (V(vcc)-1.2)-(V(vee)+1.2))*tanh(V(ng2)/max(0.1, 0.5*((V(vcc)-1.2)-(V(vee)+1.2))))
+            Ro2 nd2 out2 30
+            .ends X_NE5532_DUAL
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="RS624",
+        model_name="X_QUAD_OPAMP14",
+        part_type="opamp",
+        spice_prefix="X",
+        pin_order=("1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14"),
+        aliases=(
+            "RS624",
+            "RS624XQ",
+            "RS724",
+            "RS724XQ",
+            "TLV2374",
+            "TLV2374IPWR",
+            "LM324",
+            "LM324DR",
+        ),
+        notes=(
+            (
+                "14-pin quad rail-to-rail op-amp macro (1=OUTA, 2=INA-, 3=INA+, 4=VCC, "
+                "5=INB+, 6=INB-, 7=OUTB, 8=OUTC, 9=INC-, 10=INC+, 11=VEE, 12=IND+, 13=IND-, 14=OUTD; GBW=7MHz)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_QUAD_OPAMP14 out1 inn1 inp1 vcc inp2 inn2 out2 out3 inn3 inp3 vee inp4 inn4 out4
+            Rq vcc vee 6k
+            * Ch A
+            Rin1 inp1 inn1 1e9
+            G1 0 ng1 inp1 inn1 1e-1
+            Rp1 ng1 0 1e6
+            Cp1 ng1 0 2.273n
+            B_o1 nd1 0 V = 0.5*((V(vcc)-0.05)+(V(vee)+0.05)) + 0.5*max(0.1, (V(vcc)-0.05)-(V(vee)+0.05))*tanh(V(ng1)/max(0.05, 0.5*((V(vcc)-0.05)-(V(vee)+0.05))))
+            Ro1 nd1 out1 40
+            * Ch B
+            Rin2 inp2 inn2 1e9
+            G2 0 ng2 inp2 inn2 1e-1
+            Rp2 ng2 0 1e6
+            Cp2 ng2 0 2.273n
+            B_o2 nd2 0 V = 0.5*((V(vcc)-0.05)+(V(vee)+0.05)) + 0.5*max(0.1, (V(vcc)-0.05)-(V(vee)+0.05))*tanh(V(ng2)/max(0.05, 0.5*((V(vcc)-0.05)-(V(vee)+0.05))))
+            Ro2 nd2 out2 40
+            * Ch C
+            Rin3 inp3 inn3 1e9
+            G3 0 ng3 inp3 inn3 1e-1
+            Rp3 ng3 0 1e6
+            Cp3 ng3 0 2.273n
+            B_o3 nd3 0 V = 0.5*((V(vcc)-0.05)+(V(vee)+0.05)) + 0.5*max(0.1, (V(vcc)-0.05)-(V(vee)+0.05))*tanh(V(ng3)/max(0.05, 0.5*((V(vcc)-0.05)-(V(vee)+0.05))))
+            Ro3 nd3 out3 40
+            * Ch D
+            Rin4 inp4 inn4 1e9
+            G4 0 ng4 inp4 inn4 1e-1
+            Rp4 ng4 0 1e6
+            Cp4 ng4 0 2.273n
+            B_o4 nd4 0 V = 0.5*((V(vcc)-0.05)+(V(vee)+0.05)) + 0.5*max(0.1, (V(vcc)-0.05)-(V(vee)+0.05))*tanh(V(ng4)/max(0.05, 0.5*((V(vcc)-0.05)-(V(vee)+0.05))))
+            Ro4 nd4 out4 40
+            .ends X_QUAD_OPAMP14
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="CJ78M05",
+        model_name="X_78M05",
+        part_type="ldo",
+        spice_prefix="X",
+        pin_order=("1", "2", "3"),
+        aliases=("CJ78M05", "CJ78M05_C9070", "78M05", "LM78M05", "L7805", "LM7805"),
+        notes=("5.0V 500mA fixed linear regulator behavioral macro (pin 1=IN, 2=GND, 3=OUT).",),
+        card=_card(
+            """
+            .subckt X_78M05 vin gnd vout
+            Riq vin gnd 1.2k
+            B_reg n_reg gnd V = min(5.0, max(0, V(vin,gnd) - 1.5))
+            Rout n_reg vout 0.15
+            .ends X_78M05
+            """
+        ),
+    ),
 )
 
 

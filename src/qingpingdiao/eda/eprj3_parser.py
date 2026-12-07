@@ -873,7 +873,14 @@ def resolve_project_sheets(project_path: str | Path) -> tuple[str, Path, list[tu
 
 
 def parse_eprj3_project(project_path: str | Path) -> SchematicModel:
-    """Parse an EasyEDA Pro .eprj3 project (single- or multi-sheet) into a SchematicModel."""
+    """Parse an EasyEDA Pro .eprj3 project (or .epro2/.epru V3 archive) into a SchematicModel."""
+    p = Path(project_path)
+    if p.is_file() and p.suffix.lower() in {".epro2", ".epru"}:
+        from qingpingdiao.eda.epro2_parser import parse_epro2_project
+
+        sch, _ = parse_epro2_project(p)
+        return sch
+
     project_name, eprj_file, sheet_entries = resolve_project_sheets(project_path)
     multi_sheet = len(sheet_entries) > 1
 

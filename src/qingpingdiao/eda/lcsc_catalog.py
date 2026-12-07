@@ -43,7 +43,9 @@ _LCSC_RESISTOR_0603_BASIC: dict[float, tuple[str, str, float]] = {
     8200.0: ("C23254", "0603WAF8201T5E", 0.005),
     10000.0: ("C25804", "0603WAF1002T5E", 0.005),
     12000.0: ("C22790", "0603WAF1202T5E", 0.005),
+    13000.0: ("C22797", "0603WAF1302T5E", 0.005),
     15000.0: ("C22809", "0603WAF1502T5E", 0.005),
+    16000.0: ("C22814", "0603WAF1602T5E", 0.005),
     18000.0: ("C22828", "0603WAF1802T5E", 0.005),
     20000.0: ("C4184", "0603WAF2002T5E", 0.005),
     22000.0: ("C31850", "0603WAF2202T5E", 0.005),
@@ -143,7 +145,7 @@ def match_lcsc_part(
             basic_library=False,
             unit_price_cny=None,
             rating="1/10W ±1% 75V",
-            source="offline_unmatched",
+            source="offline_catalog",
         )
 
     if prefix == "C" and val_num is not None:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+import re
 
 import numpy as np
 
@@ -19,16 +20,27 @@ def _normalize_node(node: str) -> str:
     return cleaned
 
 
+def _node_variants(node: str) -> list[str]:
+    """Return ordered lookup variants covering raw EasyEDA nets ($1N52160, 5V+) and sanitized SPICE nodes."""
+    raw = _normalize_node(node)
+    san = raw.replace("+", "_p").replace("-", "_n")
+    san = re.sub(r"[^a-z0-9_]", "_", san)
+    san_collapsed = re.sub(r"_+", "_", san).strip("_")
+    variants: list[str] = []
+    for v in (raw, san, san_collapsed, raw.lstrip("$")):
+        if v and v not in variants:
+            variants.append(v)
+    return variants
+
+
 def _find_waveform(sim: SimulationResult, node: str, suffix: str = "") -> np.ndarray:
     """Look up a waveform vector in ``sim.waveforms`` with flexible naming."""
-    clean = _normalize_node(node)
     low_map = {k.lower(): v for k, v in sim.waveforms.items()}
-    candidates = [
-        f"v({clean}){suffix}",
-        f"{clean}{suffix}",
-    ]
+    candidates: list[str] = []
+    for clean in _node_variants(node):
+        candidates.append(f"v({clean}){suffix}")
+        candidates.append(f"{clean}{suffix}")
     if not suffix:
-        # Also allow direct raw key match
         candidates.append(node.strip().lower())
 
     for key in candidates:
@@ -43,11 +55,11 @@ def _find_waveform(sim: SimulationResult, node: str, suffix: str = "") -> np.nda
 
 def _find_op_voltage(sim: SimulationResult, node: str) -> float | None:
     """Look up a DC operating-point node voltage."""
-    clean = _normalize_node(node)
     low_op = {k.lower(): v for k, v in sim.op_voltages.items()}
-    for key in (clean, f"v({clean})"):
-        if key in low_op:
-            return float(low_op[key])
+    for clean in _node_variants(node):
+        for key in (clean, f"v({clean})"):
+            if key in low_op:
+                return float(low_op[key])
     return None
 
 

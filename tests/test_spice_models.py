@@ -202,7 +202,7 @@ def test_tier2_behavioral_macro_synthesis_all_categories() -> None:
             _comp("M1", "IRF540N"),
             _comp("Q10", "BSS84"),
             _comp("Q11", "BC547"),
-            _comp("U10", "NE5532"),
+            _comp("U10", "AD8065"),
             _comp("U11", "XC6206P332MR"),
             _comp("U12", "MP1584EN"),
             _comp("U13", "MY_CUSTOM_REG"),

@@ -53,11 +53,25 @@ def decode_lcsc_passive_value(raw: str, prefix: str) -> str | None:
                 pf_val = sig * (10**exp)
                 return format_spice_value(pf_val * 1e-12)
     elif prefix == "R":
-        m_waf = re.search(r"WAF(\d{3})(\d)", text)
-        if m_waf:
-            ohms = int(m_waf.group(1)) * (10 ** int(m_waf.group(2)))
+        # UNI-ROYAL 4-digit (0603WAF1002T5E, 0805W8F1002T5E_C17414) -> 100 * 10^2 = 10k
+        m_waf4 = re.search(r"W[A842]F(\d{3})(\d)", text)
+        if m_waf4:
+            ohms = int(m_waf4.group(1)) * (10 ** int(m_waf4.group(2)))
             return format_spice_value(float(ohms))
-        m_r = re.search(r"(\d+)R(\d+)", text)
+        # UNI-ROYAL 3-digit (0603WAF220JT5E) -> 22 * 10^0 = 22
+        m_waf3 = re.search(r"W[A842]F(\d{2})(\d)[A-Z]", text)
+        if m_waf3:
+            ohms = int(m_waf3.group(1)) * (10 ** int(m_waf3.group(2)))
+            return format_spice_value(float(ohms))
+        # Yageo RT/RC series (RT0603BRD0720KL -> 20k, RT0603BRD071KL -> 1k, RC0603FR-074K7L -> 4.7k)
+        m_yageo = re.search(r"(?:RT|RC)\d{4}[A-Z]{2,3}-?07(\d+(?:[RKM]\d*)?[RKM]?)L\b", text)
+        if m_yageo:
+            tok = m_yageo.group(1)
+            try:
+                return format_spice_value(parse_engineering_value(tok))
+            except ValueError:
+                pass
+        m_r = re.search(r"(?:^|[^A-Z0-9])(\d+)R(\d+)(?:[^A-Z0-9]|$)", text)
         if m_r:
             return format_spice_value(float(f"{m_r.group(1)}.{m_r.group(2)}"))
     return None

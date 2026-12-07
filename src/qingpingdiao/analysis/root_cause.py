@@ -64,28 +64,37 @@ def _detect_load_resistors(
 def _passive_prefix(comp: SchematicComponent, resolved_map: dict[str, str]) -> str | None:
     """Return 'R', 'C', or 'L' if ``comp`` is a perturbable passive component, else None."""
     des_up = comp.designator.strip().upper()
+    if des_up.startswith(("LED", "USB", "SW", "CONN", "CON", "CN", "TP", "KEY", "BTN")):
+        return None
     if des_up in resolved_map:
         prefix = resolved_map[des_up]
         return prefix[0].upper() if (prefix and prefix[0].upper() in _PASSIVE_PREFIXES) else None
-    if des_up.startswith(("LED", "USB", "SW", "CONN", "CON")):
-        return None
     for ch in des_up:
         if ch.isalpha():
             return ch if ch in _PASSIVE_PREFIXES else None
     return None
 
 
-def _component_nominal_value(comp: SchematicComponent) -> float | None:
+def _component_nominal_value(
+    comp: SchematicComponent,
+    resolved_model_name: str | None = None,
+    *,
+    passive_kind: str | None = None,
+) -> float | None:
     """Resolve the numeric nominal value of a passive component."""
     if comp.numeric_value is not None and comp.numeric_value > 0:
         return float(comp.numeric_value)
-    if comp.value:
-        try:
-            parsed = parse_engineering_value(comp.value)
-        except ValueError:
-            return None
-        if parsed is not None and parsed > 0:
-            return float(parsed)
+    for raw in (comp.value, resolved_model_name or ""):
+        if raw:
+            try:
+                parsed = parse_engineering_value(raw)
+            except ValueError:
+                continue
+            if parsed is not None and parsed > 0:
+                return float(parsed)
+    # Match runner.py fallback for unlabelled footprints like 'Res_0603'
+    if passive_kind == "R" and comp.value and comp.value.strip().upper() not in {"NC", "DNP", "DNI"}:
+        return 10000.0
     return None
 
 
@@ -119,15 +128,25 @@ def rank_sensitivity(
     resolved_prefix = {
         m.designator.upper(): m.spice_prefix
         for m in resolved.models
+        if m.confidence == "passive_native" and m.part_type in {"resistor", "capacitor", "inductor"}
+    }
+    resolved_model_names = {
+        m.designator.upper(): m.model_name
+        for m in resolved.models
         if m.confidence == "passive_native"
     }
     frac = max(1e-4, abs(float(perturb_pct)) / 100.0)
     items: list[SensitivityItem] = []
 
     for comp in schematic.components:
-        if _passive_prefix(comp, resolved_prefix) is None:
+        pkind = _passive_prefix(comp, resolved_prefix)
+        if pkind is None:
             continue
-        nom = _component_nominal_value(comp)
+        nom = _component_nominal_value(
+            comp,
+            resolved_model_names.get(comp.designator.upper()),
+            passive_kind=pkind,
+        )
         if nom is None:
             continue
 
@@ -162,9 +181,12 @@ def rank_sensitivity(
         else:
             continue
 
-        sensitivity_pct = (
-            (impact_delta / abs(base_val)) * 100.0 if abs(base_val) > 1e-12 else 0.0
+        denom = (
+            abs(base_val)
+            if abs(base_val) >= 0.05
+            else max(abs(metric_target.target_value), 1.0)
         )
+        sensitivity_pct = (impact_delta / denom) * 100.0
 
         items.append(
             SensitivityItem(
@@ -198,18 +220,40 @@ def hunt_worst_corners(
     base_request: SimulationRequest,
     targets: list[MetricTarget],
     runner: NgspiceRunner,
+    *,
+    param_overrides: dict[str, str] | None = None,
+    sensitivity: list[SensitivityItem] | None = None,
 ) -> list[CornerResult]:
-    """Evaluate temperature and/or Monte Carlo corners and sort failing corners first."""
+    """Evaluate temperature, tolerance/EVA, and load corners; sort failing corners first."""
     results: list[CornerResult] = []
+    base_ov = {k.upper(): v for k, v in (param_overrides or {}).items()}
     resolved_prefix = {
         m.designator.upper(): m.spice_prefix
+        for m in resolved.models
+        if m.confidence == "passive_native" and m.part_type in {"resistor", "capacitor", "inductor"}
+    }
+    resolved_model_names = {
+        m.designator.upper(): m.model_name
         for m in resolved.models
         if m.confidence == "passive_native"
     }
     passives: list[tuple[str, float]] = []
     for comp in schematic.components:
-        if _passive_prefix(comp, resolved_prefix) is not None:
-            nom = _component_nominal_value(comp)
+        pkind = _passive_prefix(comp, resolved_prefix)
+        if pkind is not None:
+            ov_raw = base_ov.get(comp.designator.upper())
+            nom: float | None = None
+            if ov_raw:
+                try:
+                    nom = parse_engineering_value(ov_raw)
+                except ValueError:
+                    nom = None
+            if nom is None:
+                nom = _component_nominal_value(
+                    comp,
+                    resolved_model_names.get(comp.designator.upper()),
+                    passive_kind=pkind,
+                )
             if nom is not None:
                 passives.append((comp.designator, nom))
 
@@ -220,6 +264,9 @@ def hunt_worst_corners(
         temp_c: float | None = None,
         overrides: dict[str, str] | None = None,
     ) -> CornerResult:
+        merged_ov = dict(param_overrides or {})
+        if overrides:
+            merged_ov.update(overrides)
         sub_req = base_request.model_copy(
             update={
                 "sim_type": (
@@ -245,7 +292,7 @@ def hunt_worst_corners(
             schematic,
             resolved,
             sub_req,
-            param_overrides=overrides,
+            param_overrides=merged_ov or None,
             temperature_c=temp_c,
         )
         sim_res = runner.run_netlist(netlist, sub_req)
@@ -281,7 +328,6 @@ def hunt_worst_corners(
                 _run_corner(f"T={temp:g}C", {"temp_c": temp}, temp_c=temp)
             )
     else:
-        # Evaluate temperature corners plus passive tolerance extremes
         temps = (
             list(base_request.temperatures)
             if len(base_request.temperatures) > 1
@@ -293,13 +339,35 @@ def hunt_worst_corners(
             )
 
         tol = base_request.mc_tolerance if base_request.mc_tolerance > 0 else 0.05
-        if passives:
+        # Sensitivity-guided Extreme Value Analysis (EVA): oppose +sens and -sens directions
+        # so resistor ratios (Rf/Rin) do not artificially cancel out.
+        sens_nonzero = [s for s in (sensitivity or []) if abs(s.impact_delta) > 1e-9]
+        passive_map = {des: nom for des, nom in passives}
+        if sens_nonzero:
+            top_sens = sens_nonzero[:6]
+            for label, direction in (("EVA_Worst_Low", -1.0), ("EVA_Worst_High", 1.0)):
+                eva_ov: dict[str, str] = {}
+                for s in top_sens:
+                    nom = passive_map.get(s.designator)
+                    if nom is None:
+                        continue
+                    sign = 1.0 if s.impact_delta >= 0 else -1.0
+                    # Use 1% resistor tolerance for realistic precision SMD EVA
+                    step = min(tol, 0.01) if s.designator.upper().startswith("R") else tol
+                    scale = 1.0 + direction * sign * step
+                    eva_ov[s.designator] = format_spice_value(max(nom * scale, 1e-18))
+                if eva_ov:
+                    results.append(_run_corner(label, dict(eva_ov), overrides=eva_ov))
+        elif passives:
             for label, scale in (("tol_min", 1.0 - tol), ("tol_max", 1.0 + tol)):
                 overrides = {
                     des: format_spice_value(max(nom * scale, 1e-18))
                     for des, nom in passives
                 }
-                params: dict[str, str | float] = {"scale": round(scale, 4), **overrides}
+                preview = dict(list(overrides.items())[:6])
+                if len(overrides) > 6:
+                    preview["others"] = f"+{len(overrides) - 6} passives"
+                params = {"scale": round(scale, 4), **preview}
                 results.append(_run_corner(label, params, overrides=overrides))
 
         load_resistors = _detect_load_resistors(schematic, resolved_prefix)

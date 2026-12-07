@@ -144,9 +144,9 @@ def _estimate_via_inductance_nh(hole_diameter_mil: float, stackup: PcbStackup) -
 
 
 def find_project_pcb(project_path: str | Path) -> Path | None:
-    """Locate the primary `.epcb2` file associated with a `.eprj3` project or folder."""
+    """Locate the primary `.epcb2` (or `.epro2`/`.epru`) PCB source associated with a project."""
     p = Path(project_path)
-    if p.is_file() and p.suffix.lower() == ".epcb2":
+    if p.is_file() and p.suffix.lower() in {".epcb2", ".epro2", ".epru"}:
         return p
     proj_dir = p.parent if p.is_file() else p
     pcb_dir = proj_dir / "pcb"
@@ -161,10 +161,17 @@ def find_project_pcb(project_path: str | Path) -> Path | None:
 
 
 def parse_epcb2(pcb_path: str | Path) -> PcbParasiticModel:
-    """Parse a JLCEDA Pro `.epcb2` file and extract per-net R/L/C trace & via parasitics."""
+    """Parse a JLCEDA Pro `.epcb2` (or `.epro2`/`.epru`) file and extract per-net R/L/C parasitics."""
     path = Path(pcb_path)
     if not path.is_file():
         raise FileNotFoundError(f"PCB file not found: {path}")
+    if path.suffix.lower() in {".epro2", ".epru"}:
+        from qingpingdiao.eda.epro2_parser import parse_epro2_project
+
+        _, pcb_model = parse_epro2_project(path)
+        if pcb_model is None:
+            raise ValueError(f"No PCB document found inside archive: {path}")
+        return pcb_model
 
     stackup = PcbStackup()
     tracks: list[PcbTrackSegment] = []

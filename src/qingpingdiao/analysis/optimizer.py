@@ -524,20 +524,47 @@ def optimize_parameters(
     kinds: list[Literal["R", "C", "L"]] = []
     notes: list[str] = []
 
+    resolved_model_names = {
+        m.designator.upper(): m.model_name
+        for m in resolved.models
+        if m.confidence == "passive_native"
+    }
+
     for des in tunable_designators:
         comp = schematic.get_component(des)
         if comp is None:
             notes.append(f"Skipped unknown designator '{des}'.")
             continue
+        kind = _infer_kind(comp.designator)
         nom = comp.numeric_value
+        if nom is None:
+            for raw in (comp.value, resolved_model_names.get(comp.designator.upper(), "")):
+                if raw:
+                    try:
+                        parsed = parse_engineering_value(raw)
+                    except ValueError:
+                        continue
+                    if parsed is not None and parsed > 0:
+                        nom = parsed
+                        break
         if nom is None and comp.value:
-            nom = parse_engineering_value(comp.value)
+            from qingpingdiao.spice.models import decode_lcsc_passive_value
+
+            dec = decode_lcsc_passive_value(comp.value, kind)
+            if dec:
+                try:
+                    nom = parse_engineering_value(dec)
+                except ValueError:
+                    nom = None
+        if nom is None and kind in {"R", "C", "L"}:
+            # Match runner.py default fallback for unlabelled footprints like 'Res_0603'
+            nom = 10000.0 if kind == "R" else (1e-7 if kind == "C" else 1e-5)
         if nom is None or nom <= 0:
             notes.append(f"Skipped '{des}': non-positive or unparseable nominal value.")
             continue
         valid_designators.append(comp.designator)
         init_vals.append(float(nom))
-        kinds.append(_infer_kind(comp.designator))
+        kinds.append(kind)
 
     if not valid_designators or not targets:
         soa_checks = check_soa_derating(schematic, before_sim) if before_sim.ok else []
