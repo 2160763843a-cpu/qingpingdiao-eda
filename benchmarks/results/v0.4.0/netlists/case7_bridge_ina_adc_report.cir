@@ -36,8 +36,8 @@ R_INA5 INA_O2 INA_D_N 10k
 R_INA6 INA_D_N V_INA_OUT 10k
 C_OP_DEC1 V5_IN C_OP_DEC1_esr 100n
 R_ESR_C_OP_DEC1 C_OP_DEC1_esr 0 0.02
-R_F1 V_INA_OUT SK_MID 10
-R_F2 SK_MID SK_INP 30k
+R_F1 V_INA_OUT SK_MID 2.2k
+R_F2 SK_MID SK_INP 43k
 C_F1 SK_MID C_F1_esr 100n
 R_ESR_C_F1 C_F1_esr VFILT 0.02
 C_F2 SK_INP C_F2_esr 10n
@@ -65,8 +65,9 @@ Rin inp inn 30Meg
 Rcm_p inp vee 500Meg
 Rcm_n inn vee 500Meg
 Riq vcc vee 20k
+* Single-pole gain stage: gm=2mS, R1=1G => Aol=2e6 (126dB), C1=530p => GBW~600kHz
 G1 0 n_gain inp inn 2m
-R1 n_gain 0 100Meg
+R1 n_gain 0 1G
 C1 n_gain 0 530p
 B_mid n_mid 0 V = 0.5*(V(vcc) + V(vee))
 B_half n_half 0 V = max(0.05, 0.5*(V(vcc) - V(vee)) - 1.2)

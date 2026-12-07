@@ -6,7 +6,6 @@
   "total_case_runs": 36,
   "total_case_passes": 32,
   "overall_case_pass_rate_pct": 88.9,
-  "note_unavailable_upstream": "google_gemini (gemini/gemini-3.5-flash) returned HTTP 502 / upstream timeout on local gateway during this run and is excluded from passed vendor count.",
   "vendors": [
     {
       "provider": "deepseek",
@@ -98,7 +97,7 @@
           "trace_file": "traces/moonshot_kimi__case4_fault_tolerance.trace.json"
         }
       },
-      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider moonshot_kimi --model workbuddy/kimi-k3.1-pro --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider moonshot_kimi --model workbuddy/kimi-k3.1-pro --base-url http://<gateway-host>/v1 --api-key-env GATEWAY_API_KEY"
     },
     {
       "provider": "xiaomi_mimo",
@@ -144,7 +143,7 @@
           "trace_file": "traces/xiaomi_mimo__case4_fault_tolerance.trace.json"
         }
       },
-      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider xiaomi_mimo --model workbuddy/mimo-v2.6-pro --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider xiaomi_mimo --model workbuddy/mimo-v2.6-pro --base-url http://<gateway-host>/v1 --api-key-env GATEWAY_API_KEY"
     },
     {
       "provider": "stepfun",
@@ -190,7 +189,7 @@
           "trace_file": "traces/stepfun__case4_fault_tolerance.trace.json"
         }
       },
-      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider stepfun --model workbuddy/step-5 --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider stepfun --model workbuddy/step-5 --base-url http://<gateway-host>/v1 --api-key-env GATEWAY_API_KEY"
     },
     {
       "provider": "tencent_hunyuan",
@@ -236,7 +235,7 @@
           "trace_file": "traces/tencent_hunyuan__case4_fault_tolerance.trace.json"
         }
       },
-      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider tencent_hunyuan --model workbuddy/hy4std --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider tencent_hunyuan --model workbuddy/hy4std --base-url http://<gateway-host>/v1 --api-key-env GATEWAY_API_KEY"
     },
     {
       "provider": "alibaba_qwen",
@@ -282,7 +281,7 @@
           "trace_file": "traces/alibaba_qwen__case4_fault_tolerance.trace.json"
         }
       },
-      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider alibaba_qwen --model qoder/qmodel_38max --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider alibaba_qwen --model qoder/qmodel_38max --base-url http://<gateway-host>/v1 --api-key-env GATEWAY_API_KEY"
     },
     {
       "provider": "zhipu_glm",
@@ -328,7 +327,7 @@
           "trace_file": "traces/zhipu_glm__case4_fault_tolerance.trace.json"
         }
       },
-      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider zhipu_glm --model workbuddy/glm-5.4 --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider zhipu_glm --model workbuddy/glm-5.4 --base-url http://<gateway-host>/v1 --api-key-env GATEWAY_API_KEY"
     },
     {
       "provider": "minimax",
@@ -374,7 +373,7 @@
           "trace_file": "traces/minimax__case4_fault_tolerance.trace.json"
         }
       },
-      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider minimax --model workbuddy/minimax-m4 --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider minimax --model workbuddy/minimax-m4 --base-url http://<gateway-host>/v1 --api-key-env GATEWAY_API_KEY"
     },
     {
       "provider": "google_gemini",
@@ -420,7 +419,7 @@
           "trace_file": "traces/google_gemini__case4_fault_tolerance.trace.json"
         }
       },
-      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider google_gemini --model ai-studio/gemini-3.8-flash --base-url http://127.0.0.1:3425/v1 --api-key-env MAGPIE_API_KEY"
+      "repro_command": "uv run qpd run \"benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3\" --provider google_gemini --model ai-studio/gemini-3.8-flash --base-url http://<gateway-host>/v1 --api-key-env GATEWAY_API_KEY"
     }
   ]
 }

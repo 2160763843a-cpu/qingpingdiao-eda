@@ -171,15 +171,11 @@ def _compute_passed(evidence: list[tuple[str, dict[str, Any]]]) -> bool:
             return all(isinstance(m, dict) and bool(m.get("passed")) for m in after_metrics)
         return False
 
-    # 3. Diagnostic-only workflows (e.g. fault-injection cases or already-passing baselines)
+    # 3. Diagnostic-only workflows: fatal safe-refusal is already handled in (0).
+    # Ordinary warning/error findings without subsequent optimization/writeback MUST NOT pass;
+    # only an already-passing baseline (all metrics passed) may pass without edits.
     if diag_calls:
         last_diag = diag_calls[-1]
-        findings = last_diag.get("topology_findings") or []
-        if any(
-            isinstance(f, dict) and f.get("severity") in {"warning", "error", "fatal"}
-            for f in findings
-        ):
-            return True
         metrics = last_diag.get("metrics") or []
         if last_diag.get("ok") is True and metrics:
             return all(isinstance(m, dict) and bool(m.get("passed")) for m in metrics)

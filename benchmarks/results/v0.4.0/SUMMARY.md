@@ -6,7 +6,7 @@
 
 | 案例 ID | 接入通道 | 模型 | 结果 | 轮次 | 耗时 | 脱敏轨迹 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :--- |
-| `case6_buck_pdn_4layer` | 官方直连 | `deepseek-chat` | **PASS** | 9 | 32.15s | `traces/deepseek__case6_buck_pdn_4layer.trace.json` |
-| `case7_bridge_ina_adc` | 官方直连 | `deepseek-chat` | **PASS** | 7 | 37.77s | `traces/deepseek__case7_bridge_ina_adc.trace.json` |
-| `case8_hbridge_motor_drv` | 官方直连 | `deepseek-chat` | **PASS** | 7 | 30.15s | `traces/deepseek__case8_hbridge_motor_drv.trace.json` |
-| `case9_breath555_real_board` | 官方直连 | `deepseek-chat` | **PASS** | 7 | 23.58s | `traces/deepseek__case9_breath555_real_board.trace.json` |
+| `case6_buck_pdn_4layer` | 官方直连 | `deepseek-chat` | **PASS** | 11 | 43.72s | `traces/deepseek__case6_buck_pdn_4layer.trace.json` |
+| `case7_bridge_ina_adc` | 官方直连 | `deepseek-chat` | **PASS** | 7 | 64.12s | `traces/deepseek__case7_bridge_ina_adc.trace.json` |
+| `case8_hbridge_motor_drv` | 官方直连 | `deepseek-chat` | **PASS** | 7 | 89.99s | `traces/deepseek__case8_hbridge_motor_drv.trace.json` |
+| `case9_breath555_real_board` | 官方直连 | `deepseek-chat` | **PASS** | 9 | 39.45s | `traces/deepseek__case9_breath555_real_board.trace.json` |

@@ -36,3 +36,6 @@ jobs:
 
       - name: Run portable closed-loop example
         run: uv run python examples/rc_filter_closed_loop.py
+
+      - name: Verify benchmark pipeline (dry-run)
+        run: uv run qpd bench --models benchmarks/models.example.yaml --cases benchmarks/cases.yaml --out /tmp/qpd_dry --dry-run

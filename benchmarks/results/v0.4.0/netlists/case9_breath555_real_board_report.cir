@@ -50,22 +50,22 @@ Rbat n_bat bat 0.25
 .ends X_TP4056
 .model D_LED_RED D(IS=1.2e-19 RS=4.5 N=1.85 BV=5.0 IBV=10u CJO=20p VJ=1.6 M=0.33 EG=1.9)
 .subckt X_NE555 gnd trig out reset ctrl thres disch vcc
-* Internal 5k-5k-5k reference divider
+* Internal 5k-5k-5k reference divider (V(ctrl)=2/3 VCC, V(n_lo)=1/3 VCC)
 Rdiv1 vcc ctrl 5k
 Rdiv2 ctrl n_lo 5k
 Rdiv3 n_lo gnd 5k
 Rtrig trig gnd 10Meg
 Rthres thres gnd 10Meg
 Rrst reset vcc 100k
-* Smooth hysteretic latch state driven by THRES vs CTRL and TRIG vs n_lo
-B_drv n_drv gnd V = 0.5*(1 + tanh(15*(V(n_lo,gnd) - V(trig,gnd)))) - 0.5*(1 + tanh(15*(V(thres,gnd) - V(ctrl,gnd))))
+* Smooth positive-feedback hysteretic latch driven by TRIG vs n_lo, THRES vs CTRL, and active-low RESET
+B_drv n_drv gnd V = 1.0*tanh(6*V(n_q,gnd)) + 0.85*(1 + tanh(40*(V(n_lo,gnd) - V(trig,gnd)))) - 0.85*(1 + tanh(40*(V(thres,gnd) - V(ctrl,gnd)))) - 0.85*(1 + tanh(20*(0.7 - V(reset,gnd))))
 Rlat n_drv n_q 1k
-Clat n_q gnd 20n
+Clat n_q gnd 5n
 * Output buffer gated by active-low RESET
-B_out n_out_int gnd V = max(0, V(vcc,gnd) - 1.2) * 0.5*(1 + tanh(8*V(n_q,gnd))) * 0.5*(1 + tanh(10*(V(reset,gnd) - 0.7)))
+B_out n_out_int gnd V = max(0, V(vcc,gnd) - 1.2) * 0.5*(1 + tanh(12*V(n_q,gnd))) * 0.5*(1 + tanh(10*(V(reset,gnd) - 0.7)))
 Rout n_out_int out 35
-* Open-collector discharge transistor (conducts when OUT is low)
-B_dis disch gnd I = V(disch,gnd) / (15 + 1e6 * 0.5*(1 + tanh(8*V(n_q,gnd))))
+* Open-collector discharge transistor (conducts when OUT is low; conductance form keeps R_dis ~15 ohm until latch snaps)
+B_dis disch gnd I = V(disch,gnd) * (1e-6 + 0.0667 * 0.5*(1 - tanh(20*V(n_q,gnd))))
 .ends X_NE555
 .model Q_2N3904 NPN(IS=6.734e-15 BF=250 NF=1.0 VAF=74.03 IKF=0.06678 ISE=6.734e-15 NE=1.259 BR=0.7371 NR=1.0 RB=10 RC=1 RE=0.3 CJE=4.493p CJC=3.638p TF=301.2p TR=239.5n)
 .control

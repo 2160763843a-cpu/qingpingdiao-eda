@@ -37,8 +37,8 @@ CASE2_EPRJ3 = REPO_ROOT / "benchmarks" / "case2_opamp_filter" / "case2_opamp_fil
 # ---------------------------------------------------------------------------
 
 
-def test_export_simulation_netlist_calls_official_api_and_returns_dict() -> None:
-    client = EdaCliClient(executable="D:/lceda-pro/lceda-pro.EXE")
+def test_export_simulation_netlist_calls_official_api_and_returns_dict(tmp_path: Path) -> None:
+    client = EdaCliClient(executable=tmp_path / "lceda-pro")
     captured: dict[str, Any] = {}
 
     def fake_invoke(session_id: str, code: str, args: Any = None, timeout_ms: int = 60000) -> Any:
@@ -73,14 +73,14 @@ def test_export_simulation_netlist_calls_official_api_and_returns_dict() -> None
     assert "R1 VIN VOUT 1.5k" in res["content"]
 
 
-def test_export_simulation_netlist_rejects_invalid_type() -> None:
-    client = EdaCliClient(executable="D:/lceda-pro/lceda-pro.EXE")
+def test_export_simulation_netlist_rejects_invalid_type(tmp_path: Path) -> None:
+    client = EdaCliClient(executable=tmp_path / "lceda-pro")
     with pytest.raises(ValueError, match="Unsupported simulation netlist_type"):
         client.export_simulation_netlist("sess-1", netlist_type="LTspice")
 
 
-def test_export_ngspice_netlist_delegates_to_export_simulation_netlist() -> None:
-    client = EdaCliClient(executable="D:/lceda-pro/lceda-pro.EXE")
+def test_export_ngspice_netlist_delegates_to_export_simulation_netlist(tmp_path: Path) -> None:
+    client = EdaCliClient(executable=tmp_path / "lceda-pro")
     with patch.object(
         client,
         "export_simulation_netlist",
@@ -96,8 +96,10 @@ def test_export_ngspice_netlist_delegates_to_export_simulation_netlist() -> None
     "event_type",
     sorted(SPICE_PUSH_EVENT_TYPES | DYNAMIC_PUSH_EVENT_TYPES),
 )
-def test_push_simulation_result_supports_all_official_event_types(event_type: str) -> None:
-    client = EdaCliClient(executable="D:/lceda-pro/lceda-pro.EXE")
+def test_push_simulation_result_supports_all_official_event_types(
+    tmp_path: Path, event_type: str
+) -> None:
+    client = EdaCliClient(executable=tmp_path / "lceda-pro")
     captured: dict[str, Any] = {}
 
     def fake_invoke(session_id: str, code: str, args: Any = None, timeout_ms: int = 60000) -> Any:
@@ -116,8 +118,8 @@ def test_push_simulation_result_supports_all_official_event_types(event_type: st
     assert res["event_type"] == event_type
 
 
-def test_push_simulation_result_validates_event_type_and_payload() -> None:
-    client = EdaCliClient(executable="D:/lceda-pro/lceda-pro.EXE")
+def test_push_simulation_result_validates_event_type_and_payload(tmp_path: Path) -> None:
+    client = EdaCliClient(executable=tmp_path / "lceda-pro")
     with pytest.raises(ValueError, match="Unsupported simulation push event_type"):
         client.push_simulation_result("sess-1", {}, event_type="UNKNOWN_EVENT")
     with pytest.raises(TypeError, match="payload must be a dict"):
@@ -301,6 +303,85 @@ def test_netlist_diff_collapses_injected_parasitics_transparently() -> None:
     assert not raw_strict.is_consistent
     assert len(raw_strict.only_in_official) == 4
     assert len(raw_strict.connectivity_mismatches) == 4
+
+
+def test_compare_netlists_rejects_polarized_and_multipin_swaps() -> None:
+    """Reversed diode, MOSFET, and op-amp pin orders MUST fail consistency check."""
+    official = """
+* Official
+D1 VIN VOUT D_1N4148
+M1 DRAIN GATE SRC 0 M_2N7002
+X_U1 INP INN VCC 0 VOUT X_OP07
+R1 VIN VOUT 10k
+.end
+"""
+    # R1 swapped is allowed (symmetric 2-pin), but D1/M1/U1 swapped MUST fail!
+    offline = """
+* Offline with reversed polarized/multi-pin devices
+D1 VOUT VIN 1N4148
+M1 SRC GATE DRAIN 0 M_2N7002
+X_U1 INN INP VCC 0 VOUT OP07C
+R1 VOUT VIN 10k
+.end
+"""
+    report = compare_netlists(official, offline)
+    assert report.is_consistent is False
+    assert set(report.connectivity_mismatches) == {"D1", "M1", "U1"}
+    assert report.value_mismatches == []
+    assert report.exact_matches == 1  # Only symmetric R1 matches
+    by_des = {d.designator: d for d in report.component_diffs}
+    for des in ("D1", "M1", "U1"):
+        assert by_des[des].status == "connectivity_mismatch"
+        assert "polarized/multi-pin order mismatch" in by_des[des].notes
+
+
+def test_compare_netlists_rejects_short_numeric_model_substring_mismatch() -> None:
+    """OP07 must not falsely match OP070, while OP07 vs OP07C still matches."""
+    official = """
+X_U1 INP INN VCC 0 VOUT X_OP07
+X_U2 INP INN VCC 0 VOUT X_OP07
+.end
+"""
+    offline = """
+X_U1 INP INN VCC 0 VOUT OP070
+X_U2 INP INN VCC 0 VOUT OP07C
+.end
+"""
+    report = compare_netlists(official, offline)
+    assert report.is_consistent is False
+    assert report.value_mismatches == ["U1"]
+    assert report.exact_matches == 1
+
+
+def test_compare_netlists_collapses_chained_parasitics_and_keeps_normal_parts() -> None:
+    """Chained R_PCB/L_PCB/R_ESR parasitics collapse via Union-Find without dropping normal parts."""
+    official = """
+* Official with chained parasitics + shunt parasitic cap + normal R_PCB_SENSE
+R_ESR_C1 VOUT_PCB2 C1_ESR 0.02
+L_PCB_1 VOUT_PCB1 VOUT_PCB2 2n
+R_PCB_1 VOUT VOUT_PCB1 0.05
+C_PCB_1 VOUT_PCB1 0 3p
+C1 C1_ESR 0 10u
+R_PCB_SENSE VIN VOUT 10k
+.end
+"""
+    offline = """
+* Clean schematic
+C1 VOUT 0 10uF
+R_PCB_SENSE VIN VOUT 10k
+.end
+"""
+    report = compare_netlists(official, offline, collapse_parasitics=True)
+    assert report.is_consistent is True
+    assert report.consistency_pct == pytest.approx(100.0)
+    assert report.official_component_count == 2
+    assert set(report.matched_designators) == {"C1", "R_PCB_SENSE"}
+    assert set(report.injected_parasitic_elements) == {
+        "C_PCB_1",
+        "L_PCB_1",
+        "R_ESR_C1",
+        "R_PCB_1",
+    }
 
 
 # ---------------------------------------------------------------------------

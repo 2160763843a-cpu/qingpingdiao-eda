@@ -144,6 +144,22 @@ def test_case7_bridge_ina_adc_closed_loop(tmp_path: Path) -> None:
     opt = optimize_parameters(sch, res, req, targets, ["R_F1", "R_F2"], runner, series="E24")
     assert opt.ok and all(m.passed for m in opt.after_metrics)
 
+    def _parse_ohms(raw: str) -> float:
+        s = raw.strip().lower().replace("ohm", "").replace("ω", "")
+        mult = 1.0
+        if s.endswith("meg"):
+            mult, s = 1e6, s[:-3]
+        elif s.endswith("k"):
+            mult, s = 1e3, s[:-1]
+        elif s.endswith("m"):
+            mult, s = 1e-3, s[:-1]
+        return float(s) * mult
+
+    rf1_ohms = _parse_ohms(opt.tuned_values["R_F1"])
+    rf2_ohms = _parse_ohms(opt.tuned_values["R_F2"])
+    assert rf1_ohms >= 100.0 and rf2_ohms >= 100.0, f"Unrealistic resistor values: {opt.tuned_values}"
+    assert max(rf1_ohms, rf2_ohms) / min(rf1_ohms, rf2_ohms) <= 20.0, f"Extreme R_F1/R_F2 ratio: {opt.tuned_values}"
+
     eco = apply_parameter_updates(proj, opt.tuned_values, backup=True)
     assert eco.success
 
@@ -158,11 +174,34 @@ def test_case7_bridge_ina_adc_closed_loop(tmp_path: Path) -> None:
     assert mc_reports[0].total_runs == 15
     assert 0.0 <= mc_reports[0].yield_pct <= 100.0
 
-    # Synthetic 12-bit SAR ADC + C99 IIR co-sim verification on noisy filtered waveform
-    times = [i * 1e-4 for i in range(80)]
-    import math
-    analog_v = [1.65 + 0.12 * math.sin(2.0 * math.pi * 1500.0 * t) for t in times]
-    cosim = simulate_adc_firmware_cosim(times, analog_v, vref_v=3.3, adc_bits=12, iir_alpha=0.25)
+    # Real ngspice .tran simulation with sinusoidal input + high-frequency ripple -> 12-bit SAR ADC + C99 IIR co-sim
+    tran_req = SimulationRequest(
+        sim_type="tran",
+        stimuli=[
+            StimulusSpec(name="V5", node_pos="V5_IN", node_neg="0", kind="dc", params={"dc": 5.0}),
+            StimulusSpec(
+                name="VSIG",
+                node_pos="VSIG_IN",
+                node_neg="0",
+                kind="sine",
+                params={"vo": 1.65, "va": 0.25, "freq": 1200.0},
+            ),
+        ],
+        probe_nodes=["VFILT", "ADC_PIN"],
+        tran_step="50u",
+        tran_stop="10m",
+    )
+    tran_sim = runner.run_netlist(runner.build_netlist(sch_after, res_after, tran_req), tran_req)
+    assert tran_sim.ok
+    assert len(tran_sim.x_values) >= 50
+    adc_key = next(k for k in tran_sim.waveforms if "adc_pin" in k.lower())
+    cosim = simulate_adc_firmware_cosim(
+        tran_sim.x_values,
+        tran_sim.waveforms[adc_key],
+        vref_v=3.3,
+        adc_bits=12,
+        iir_alpha=0.25,
+    )
     assert cosim.ripple_reduction_pct > 25.0
 
 
@@ -174,6 +213,9 @@ def test_case8_hbridge_motor_drv_snubber_closed_loop(tmp_path: Path) -> None:
 
     sch = parse_eprj3_project(proj)
     assert len(sch.components) == 40
+    comp_by_des = {c.designator: c for c in sch.components}
+    assert comp_by_des["Q1"].value == "IRLZ44N"
+    assert comp_by_des["Q4"].value == "AO3401"
     res = resolve_models(sch)
     assert res.missing_designators == []
 
@@ -190,7 +232,7 @@ def test_case8_hbridge_motor_drv_snubber_closed_loop(tmp_path: Path) -> None:
                 params={"v1": 0.0, "v2": 5.0, "td": "2u", "tr": "20n", "tf": "20n", "pw": "25u", "per": "50u"},
             ),
         ],
-        probe_nodes=["SW_A", "ISNS_OUT"],
+        probe_nodes=["SW_A", "SW_B", "ISNS_OUT"],
         tran_step="50n",
         tran_stop="100u",
     )
@@ -199,6 +241,8 @@ def test_case8_hbridge_motor_drv_snubber_closed_loop(tmp_path: Path) -> None:
     runner = NgspiceRunner()
     before_sim = runner.run_netlist(runner.build_netlist(sch, res, req), req)
     assert before_sim.ok
+    swb_key = next(k for k in before_sim.waveforms if "sw_b" in k.lower())
+    assert sum(before_sim.waveforms[swb_key]) / len(before_sim.waveforms[swb_key]) > 11.0
     before_m = evaluate_targets(before_sim, targets)
     assert not before_m[0].passed
     assert before_m[0].measured > 80.0
@@ -274,3 +318,17 @@ def test_case9_breath555_real_board_closed_loop(tmp_path: Path) -> None:
     after_m = evaluate_targets(after_sim, targets)
     assert after_m[0].passed
     assert 2.18 <= after_m[0].measured <= 2.42
+
+    # Verify NE555 transient simulation converges cleanly on the real BREATH-555 board
+    tran_req = SimulationRequest(
+        sim_type="tran",
+        stimuli=[StimulusSpec(name="VUSB", node_pos="VBUS", node_neg="0", kind="dc", params={"dc": 5.0})],
+        probe_nodes=["VBAT", "VCC_SW", "CHG_LED_A", "OUT_555", "CAP_NODE"],
+        tran_step="100u",
+        tran_stop="10m",
+    )
+    tran_sim = runner.run_netlist(runner.build_netlist(sch_after, resolve_models(sch_after), tran_req), tran_req)
+    assert tran_sim.ok
+    assert len(tran_sim.x_values) >= 20
+    wf_keys_lower = {k.lower() for k in tran_sim.waveforms}
+    assert "v(out_555)" in wf_keys_lower and "v(cap_node)" in wf_keys_lower

@@ -190,6 +190,10 @@ def _infer_physical_bounds(
         return 4.7, 1000.0
     if kind == "C" and "SNUB" in des_u:
         return 100e-12, 1e-6
+    if kind == "R" and not any(tok in des_u for tok in ("SHUNT", "LOAD")):
+        lo = max(100.0, init_val / 1000.0)
+        hi = max(lo * 10.0, init_val * 1000.0)
+        return lo, hi
 
     return init_val / 1000.0, init_val * 1000.0
 
@@ -564,6 +568,18 @@ def optimize_parameters(
     best_u = u0.copy()
     best_vals = [float(10.0 ** float(u)) for u in u0]
 
+    def _spread_penalty(u_vec: list[float] | np.ndarray) -> float:
+        if len(valid_designators) < 2:
+            return 0.0
+        pen = 2e-3 * float(np.mean((np.asarray(u_vec, dtype=float) - u0) ** 2))
+        for k_type in ("R", "C", "L"):
+            same_u = [float(u) for u, k in zip(u_vec, kinds) if k == k_type]
+            if len(same_u) >= 2:
+                spread = max(same_u) - min(same_u)
+                if spread > 0.9:
+                    pen += 4.0 * (spread - 0.9) ** 2
+        return pen
+
     def _objective(u_vec: np.ndarray) -> float:
         nonlocal eval_count, best_loss, best_u, best_vals
         eval_count += 1
@@ -581,7 +597,10 @@ def optimize_parameters(
             return 1e6
 
         evals = evaluate_targets(sim, targets)
-        loss = _compute_multi_target_loss(targets, evals)
+        # Gentle log-space regularization breaks flat-plateau degeneracy (e.g. R_F1*R_F2=const
+        # in Sallen-Key filters) so the optimizer prefers balanced, near-nominal values over
+        # extreme component ratios while remaining negligible compared to spec violations.
+        loss = _compute_multi_target_loss(targets, evals) + _spread_penalty(clamped_u)
         if loss < best_loss:
             best_loss = loss
             best_u = clamped_u.copy()
@@ -632,7 +651,12 @@ def optimize_parameters(
         sim = runner.run_schematic(schematic, resolved, request, param_overrides=overrides)
         evals = evaluate_targets(sim, targets)
         soa = check_soa_derating(schematic, sim) if sim.ok else []
-        loss = _compute_multi_target_loss(targets, evals) if sim.ok else 1e6
+        loss = (
+            _compute_multi_target_loss(targets, evals)
+            + _spread_penalty([math.log10(v) for v, _ in combo])
+            if sim.ok
+            else 1e6
+        )
         all_passed = sim.ok and all(m.passed for m in evals)
         soa_ok = sim.ok and all(s.status != "FAIL" for s in soa)
         soa_clean = sim.ok and all(s.status == "PASS" for s in soa)

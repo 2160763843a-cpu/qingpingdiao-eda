@@ -179,7 +179,10 @@ def _reg_query_str(winreg_mod: object, key: object, value_name: str) -> str | No
 
 
 def _iter_common_dir_candidates() -> Iterable[Path]:
-    """Yield candidate executable paths from common installation directories on C:/D:/E:."""
+    """Yield candidate executable paths from common Windows installation directories on C:/D:/E:."""
+    if sys.platform != "win32":
+        return
+
     dir_patterns = (
         "lceda-pro",
         "easyeda-pro",

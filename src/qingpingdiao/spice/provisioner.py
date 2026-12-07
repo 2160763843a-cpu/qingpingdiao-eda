@@ -5,6 +5,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 from typing import Literal
@@ -14,6 +15,8 @@ from pydantic import BaseModel, Field
 from qingpingdiao.config import project_root, resolve_ngspice_path
 
 _VERSION_RE = re.compile(r"ngspice[- ]+([0-9]+(?:\.[0-9]+)*)", re.IGNORECASE)
+# Fallback version for automated Windows SourceForge provisioning when no local ngspice
+# (e.g. system ngspice-47 on Linux/macOS or pre-installed .tools/ngspice) is detected.
 _DEFAULT_NGSPICE_VERSION = "44.2"
 
 
@@ -138,9 +141,16 @@ def provision_ngspice(
 ) -> NgspiceInfo:
     """Download and extract official Windows ``ngspice`` into ``target_dir``.
 
-    Uses ``curl -L -A Wget/1.21.4`` and ``tar -xf`` (built-in on Windows 10/11).
-    If a working binary already exists in ``target_dir`` and ``force`` is False,
-    returns it without re-downloading.
+    On Windows 10/11, uses built-in ``curl -L -A Wget/1.21.4`` and ``tar -xf`` to fetch
+    the official 64-bit ``.7z`` release (default fallback ``44.2``; any installed version
+    such as ``ngspice-47`` is supported and preferred when already available).
+
+    On Linux/macOS, automated Windows ``.7z`` provisioning is not applicable—install the
+    system ``ngspice`` package (e.g. ``sudo apt install ngspice`` or ``brew install ngspice``)
+    or point ``NGSPICE_PATH`` to your binary, and :func:`find_ngspice` will use it directly.
+
+    If a working binary already exists in ``target_dir`` (or on ``PATH`` for non-Windows)
+    and ``force`` is False, returns it without re-downloading.
     """
     install_dir = target_dir if target_dir is not None else (project_root() / ".tools" / "ngspice")
 
@@ -150,6 +160,16 @@ def provision_ngspice(
             info = find_ngspice(existing)
             if info.ready:
                 return info
+
+    if sys.platform != "win32" and download_url is None:
+        sys_info = find_ngspice()
+        if sys_info.ready:
+            return sys_info
+        raise RuntimeError(
+            "Automated ngspice .7z provisioning is Windows-only. On Linux/macOS, install "
+            "system ngspice (e.g. `sudo apt install ngspice` or `brew install ngspice`) "
+            "or set the NGSPICE_PATH environment variable."
+        )
 
     curl_bin = shutil.which("curl")
     tar_bin = shutil.which("tar")

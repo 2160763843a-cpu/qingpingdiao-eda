@@ -5,65 +5,72 @@
   "model": "deepseek-chat",
   "case_id": "case9_breath555_real_board",
   "passed": true,
-  "turns": 7,
-  "duration_s": 23.58,
+  "turns": 9,
+  "duration_s": 39.45,
   "error": null,
   "tool_calls": [
     {
       "step": 1,
       "tool_name": "check_environment",
       "ok": true,
-      "duration_ms": 782.45,
-      "result_summary": "{\"version\":\"0.3.0\",\"lceda_cli_path\":\"D:/lceda-pro/lceda-pro.EXE\",\"ngspice_path\":\"D:/EDA agent/.tools/ngspice/Spice64/bin/ngspice_con.exe\",\"offline_eprj3_ready\":true,\"ngspice_ready\":true}"
+      "duration_ms": 2282.83,
+      "result_summary": "{\"version\":\"0.4.0\",\"lceda_cli_path\":\"<lceda-cli>\",\"ngspice_path\":\"<ngspice-bin>\",\"offline_eprj3_ready\":true,\"ngspice_ready\":true}"
     },
     {
       "step": 2,
       "tool_name": "inspect_eprj3",
       "ok": true,
-      "duration_ms": 42.59,
+      "duration_ms": 116.69,
       "result_summary": "components=28, nets=28"
     },
     {
       "step": 3,
       "tool_name": "resolve_spice_models",
       "ok": true,
-      "duration_ms": 21.98,
+      "duration_ms": 92.04,
       "result_summary": "{\"models\":[{\"designator\":\"USB1\",\"raw_value\":\"USB-C-SMD_TYPE-C-16PIN-2MD-073\",\"part_type\":\"connector\",\"spice_prefix\":\"\",\"model_name\":\"\",\"subckt_or_model_card\":\"\",\"confidence\":\"passive_native\",\"assumptions\":[\"Mechanical connector/header US..."
     },
     {
       "step": 4,
-      "tool_name": "diagnose_root_cause",
+      "tool_name": "run_circuit_simulation",
       "ok": true,
-      "duration_ms": 2230.48,
-      "result_summary": "ok=True, metrics=1, topology_findings=8"
+      "duration_ms": 234.78,
+      "result_summary": "{\"ok\":true,\"sim_type\":\"op\",\"netlist\":\"* QingPingDiao SPICE netlist - BREATH-555\\n.temp 25\\n* --- Components ---\\n* INTERFACE connector USB1 (USB-C-SMD_TYPE-C-16PIN-2MD-073)\\nR1 CC1 0 5.1k\\nR2 CC2 0 5.1k\\nX_U1 0 PROG 0 VBUS VBAT STDBY_N C..."
     },
     {
       "step": 5,
-      "tool_name": "optimize_circuit",
+      "tool_name": "diagnose_root_cause",
       "ok": true,
-      "duration_ms": 2256.55,
-      "result_summary": "ok=True, tuned={'R4': '330'}"
+      "duration_ms": 4706.96,
+      "result_summary": "ok=True, metrics=1, topology_findings=8"
     },
     {
       "step": 6,
-      "tool_name": "apply_eco_and_verify",
+      "tool_name": "optimize_circuit",
       "ok": true,
-      "duration_ms": 2266.06,
-      "result_summary": "verified=True, metrics=1/1 passed"
+      "duration_ms": 3959.53,
+      "result_summary": "ok=True, tuned={'R4': '330'}"
     },
     {
       "step": 7,
-      "tool_name": "analyze_post_layout_and_yield",
+      "tool_name": "apply_eco_and_verify",
       "ok": true,
-      "duration_ms": 1448.74,
-      "result_summary": "{\"ok\":true,\"pcb_found\":\"runs/v04_pro_bench_deepseek_v3/deepseek_deepseek-chat/case9_breath555_real_board/project/pcb/PCB1.epcb2\",\"post_layout\":{\"pcb_file\":\"runs\\\\v04_pro_bench_deepseek_v3\\\\deepseek_deepseek-chat\\\\case9_breath555_real_boa..."
+      "duration_ms": 5952.61,
+      "result_summary": "verified=True, metrics=1/1 passed"
     },
     {
       "step": 8,
+      "tool_name": "analyze_post_layout_and_yield",
+      "ok": true,
+      "duration_ms": 3892.74,
+      "result_summary": "{\"ok\":true,\"pcb_found\":\"<run-dir>/case9_breath555_real_board/project/pcb/PCB1.epcb2\",\"post_layout\":{\"pcb_file\":\"<local-path>"
+    },
+    {
+      "step": 9,
       "tool_name": "generate_diagnostic_report",
       "ok": true,
-      "duration_ms": 4.59,
-      "result_summary": "ok=True, output_path=runs/v04_pro_bench_deepseek_v3/deepseek_deepseek-chat/case9_breath555_real_board/report.html, bytes=58895"
+      "duration_ms": 7.01,
+      "result_summary": "ok=True, output_path=<run-dir>/case9_breath555_real_board/report.html, bytes=58712"
     }
   ]
 }

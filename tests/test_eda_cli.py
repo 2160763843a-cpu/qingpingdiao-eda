@@ -73,11 +73,12 @@ def test_parse_help_output_jlceda_and_easyeda() -> None:
     ],
 )
 def test_probe_eda_executable_capability_flags(
+    tmp_path: Path,
     help_stdout: str,
     expected_source: bool,
     expected_wait: bool,
 ) -> None:
-    exe = Path("D:/lceda-pro/lceda-pro.exe")
+    exe = tmp_path / "lceda-pro"
     with patch("qingpingdiao.eda.detector.subprocess.run", return_value=_completed(help_stdout)) as mock_run:
         info = probe_eda_executable(exe)
 
@@ -171,6 +172,13 @@ def test_detect_eda_cli_returns_none_when_not_found(monkeypatch: pytest.MonkeyPa
         assert detect_eda_cli() is None
 
 
+def test_iter_common_dir_candidates_skips_non_win32(monkeypatch: pytest.MonkeyPatch) -> None:
+    from qingpingdiao.eda.detector import _iter_common_dir_candidates
+
+    monkeypatch.setattr("qingpingdiao.eda.detector.sys.platform", "linux")
+    assert list(_iter_common_dir_candidates()) == []
+
+
 # ---------------------------------------------------------------------------
 # cli_client.py unit tests
 # ---------------------------------------------------------------------------
@@ -185,8 +193,8 @@ def test_client_init_raises_when_not_detected() -> None:
     assert exc_info.value.code == "CLI_NOT_FOUND"
 
 
-def test_doctor_and_mode_query() -> None:
-    client = EdaCliClient(executable="D:/lceda-pro/lceda-pro.exe")
+def test_doctor_and_mode_query(tmp_path: Path) -> None:
+    client = EdaCliClient(executable=tmp_path / "lceda-pro")
     responses = [
         _completed(json.dumps({"ok": True, "value": {"connected": True, "bridgeVersion": "4.1.126"}})),
         _completed(json.dumps({"ok": True, "value": {"mode": "HALF_OFFLINE"}})),
@@ -201,8 +209,8 @@ def test_doctor_and_mode_query() -> None:
     assert mock_run.call_args_list[1].args[0][1:] == ["mode", "query"]
 
 
-def test_open_close_and_session_context_always_destroys() -> None:
-    client = EdaCliClient(executable="D:/lceda-pro/lceda-pro.exe")
+def test_open_close_and_session_context_always_destroys(tmp_path: Path) -> None:
+    client = EdaCliClient(executable=tmp_path / "lceda-pro")
     calls: list[list[str]] = []
 
     def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -223,8 +231,8 @@ def test_open_close_and_session_context_always_destroys() -> None:
     assert calls[1][1:] == ["session", "close", "--session", "sess-42", "--destroy"]
 
 
-def test_invoke_js_uses_temp_code_file_and_cleans_up() -> None:
-    client = EdaCliClient(executable="D:/lceda-pro/lceda-pro.exe")
+def test_invoke_js_uses_temp_code_file_and_cleans_up(tmp_path: Path) -> None:
+    client = EdaCliClient(executable=tmp_path / "lceda-pro")
     captured: dict[str, Any] = {}
 
     def fake_run(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[str]:
@@ -247,8 +255,8 @@ def test_invoke_js_uses_temp_code_file_and_cleans_up() -> None:
     assert not Path(captured["code_file_arg"]).exists()
 
 
-def test_high_level_js_helpers() -> None:
-    client = EdaCliClient(executable="D:/lceda-pro/lceda-pro.exe")
+def test_high_level_js_helpers(tmp_path: Path) -> None:
+    client = EdaCliClient(executable=tmp_path / "lceda-pro")
     invoked: list[tuple[str, str, Any]] = []
 
     def fake_invoke(session_id: str, code: str, args: Any = None, timeout_ms: int = 60000) -> Any:
@@ -279,8 +287,8 @@ def test_high_level_js_helpers() -> None:
     assert "eda.sch_Drc.check()" in invoked[3][1]
 
 
-def test_format_validate_normalizes_path() -> None:
-    client = EdaCliClient(executable="D:/lceda-pro/lceda-pro.exe")
+def test_format_validate_normalizes_path(tmp_path: Path) -> None:
+    client = EdaCliClient(executable=tmp_path / "lceda-pro")
     payload = {"ok": True, "value": {"ok": True, "docs": [{"docType": "SCHEMATIC"}]}}
     with patch("qingpingdiao.eda.cli_client.subprocess.run", return_value=_completed(json.dumps(payload))) as mock_run:
         res = client.format_validate(r"D:\EDA agent\samples\rc_filter_demo\sch\Schematic1\P1.esch2")
@@ -294,8 +302,8 @@ def test_format_validate_normalizes_path() -> None:
     ]
 
 
-def test_non_ok_envelope_raises_typed_error() -> None:
-    client = EdaCliClient(executable="D:/lceda-pro/lceda-pro.exe")
+def test_non_ok_envelope_raises_typed_error(tmp_path: Path) -> None:
+    client = EdaCliClient(executable=tmp_path / "lceda-pro")
     err_json = json.dumps(
         {
             "ok": False,
@@ -316,8 +324,8 @@ def test_non_ok_envelope_raises_typed_error() -> None:
     assert exc_info.value.returncode == 1
 
 
-def test_invalid_json_and_timeout_raise_eda_cli_error() -> None:
-    client = EdaCliClient(executable="D:/lceda-pro/lceda-pro.exe")
+def test_invalid_json_and_timeout_raise_eda_cli_error(tmp_path: Path) -> None:
+    client = EdaCliClient(executable=tmp_path / "lceda-pro")
 
     with (
         patch(
@@ -367,10 +375,10 @@ def test_live_eda_cli_detect_mode_and_format_validate() -> None:
 # ---------------------------------------------------------------------------
 
 
-def test_mcp_inspect_eprj3_online_drc_and_offline_degradation() -> None:
+def test_mcp_inspect_eprj3_online_drc_and_offline_degradation(tmp_path: Path) -> None:
     sample_project = REPO_ROOT / "samples" / "rc_filter_demo" / "rc_filter_demo.eprj3"
     fake_install = EdaInstallation(
-        executable=Path("D:/lceda-pro/lceda-pro.exe"),
+        executable=tmp_path / "lceda-pro",
         edition="JLCEDA Pro",
         version="4.1.126",
         source_api_supported=True,
@@ -402,11 +410,11 @@ def test_mcp_inspect_eprj3_online_drc_and_offline_degradation() -> None:
     assert len(degraded["components"]) >= 2
 
 
-def test_cli_inspect_online_flag_with_mocked_drc() -> None:
+def test_cli_inspect_online_flag_with_mocked_drc(tmp_path: Path) -> None:
     sample_project = REPO_ROOT / "samples" / "rc_filter_demo" / "rc_filter_demo.eprj3"
     runner = CliRunner()
     fake_install = EdaInstallation(
-        executable=Path("D:/lceda-pro/lceda-pro.exe"),
+        executable=tmp_path / "lceda-pro",
         edition="JLCEDA Pro",
         version="4.1.126",
         source_api_supported=True,

@@ -16,7 +16,8 @@ from qingpingdiao.eda.eprj3_parser import (
     parse_eprj3_project,
     parse_esch2_sheet,
 )
-from qingpingdiao.eda.models import SchematicModel
+from qingpingdiao.eda.models import PinConnection, SchematicModel
+from qingpingdiao.spice.builtin_models import lookup_builtin_model
 
 _SYMMETRIC_TWO_PIN_PREFIXES: frozenset[str] = frozenset({"R", "C", "L"})
 _SOURCE_PREFIXES: frozenset[str] = frozenset({"V", "I"})
@@ -304,16 +305,48 @@ def parse_spice_netlist_components(
     return components
 
 
+def _order_schematic_pins(comp_pins: list[PinConnection], pin_order: tuple[str, ...] | None) -> list[str]:
+    """Order schematic component pins into canonical SPICE pin order when known."""
+    pins = list(comp_pins)
+    if not pins:
+        return []
+    if pin_order:
+        ordered_nodes: list[str] = []
+        used_indices: set[int] = set()
+        for target in pin_order:
+            target_l = target.strip().lower()
+            matched_idx: int | None = None
+            for idx, pin in enumerate(pins):
+                if idx in used_indices:
+                    continue
+                if (
+                    str(pin.pin_name).strip().lower() == target_l
+                    or str(pin.pin_number).strip().lower() == target_l
+                ):
+                    matched_idx = idx
+                    break
+            if matched_idx is not None:
+                used_indices.add(matched_idx)
+                ordered_nodes.append(normalize_spice_node(pins[matched_idx].spice_node))
+        for idx, pin in enumerate(pins):
+            if idx not in used_indices:
+                ordered_nodes.append(normalize_spice_node(pin.spice_node))
+        return ordered_nodes
+
+    sorted_pins = sorted(
+        pins,
+        key=lambda p: (0, int(p.pin_number)) if str(p.pin_number).isdigit() else (1, str(p.pin_number)),
+    )
+    return [normalize_spice_node(p.spice_node) for p in sorted_pins]
+
+
 def components_from_schematic_model(schematic: SchematicModel) -> list[NetlistComponent]:
     """Extract normalized :class:`NetlistComponent` entries from an offline :class:`SchematicModel`."""
     items: list[NetlistComponent] = []
     for comp in schematic.components:
-        pins = sorted(
-            comp.pins,
-            key=lambda p: (0, int(p.pin_number)) if str(p.pin_number).isdigit() else (1, str(p.pin_number)),
-        )
-        nodes = [normalize_spice_node(p.spice_node) for p in pins]
         raw_val = comp.spice_value or comp.value or comp.manufacturer_part or ""
+        builtin = lookup_builtin_model(raw_val) if raw_val else None
+        nodes = _order_schematic_pins(comp.pins, builtin.pin_order if builtin else None)
         norm_val, num_val = normalize_component_value(raw_val)
         if num_val is None and comp.numeric_value is not None:
             num_val = float(comp.numeric_value)
@@ -335,8 +368,8 @@ def components_from_schematic_model(schematic: SchematicModel) -> list[NetlistCo
 
 
 def _canonicalize_model_token(token: str) -> str:
-    """Normalize a SPICE model/subckt name for fuzzy semantic equivalence."""
-    s = token.strip().upper().removeprefix("X_")
+    """Normalize a SPICE model/subckt name for semantic equivalence."""
+    s = re.sub(r"^[XDQMJ]_", "", token.strip().upper())
     # Normalize voltage shorthand like 3V3 -> 3.3, 1V8 -> 1.8 before stripping punctuation
     s = re.sub(r"(\d)V(\d)", r"\1\2", s)
     return re.sub(r"[^A-Z0-9]", "", s)
@@ -359,7 +392,17 @@ def _values_match(
         return True
     off_c = _canonicalize_model_token(off_s)
     loc_c = _canonicalize_model_token(loc_s)
-    return bool(off_c and loc_c and (off_c == loc_c or off_c in loc_c or loc_c in off_c))
+    if not off_c or not loc_c:
+        return False
+    if off_c == loc_c:
+        return True
+    # Allow alphabetic package/grade suffixes (e.g. LM358 vs LM358DR, 1N4148 vs 1N4148WS),
+    # while rejecting numeric extensions (e.g. OP07 vs OP070) and short arbitrary substrings.
+    shorter, longer = (off_c, loc_c) if len(off_c) <= len(loc_c) else (loc_c, off_c)
+    if len(shorter) >= 4 and longer.startswith(shorter):
+        suffix = longer[len(shorter) :]
+        return bool(suffix) and suffix[0].isalpha()
+    return False
 
 
 def _nodes_match(official: NetlistComponent, offline: NetlistComponent) -> tuple[bool, str]:
@@ -368,13 +411,14 @@ def _nodes_match(official: NetlistComponent, offline: NetlistComponent) -> tuple
         return True, ""
     if (
         official.prefix in _SYMMETRIC_TWO_PIN_PREFIXES
+        and offline.prefix in _SYMMETRIC_TWO_PIN_PREFIXES
         and len(official.nodes) == 2
         and len(offline.nodes) == 2
         and Counter(official.nodes) == Counter(offline.nodes)
     ):
         return True, "symmetric 2-pin order swapped"
     if Counter(official.nodes) == Counter(offline.nodes):
-        return True, "pin order differs (same connected net set)"
+        return False, "polarized/multi-pin order mismatch"
     return False, "node connectivity differs"
 
 
@@ -398,43 +442,79 @@ def _load_offline_components(
     return parse_spice_netlist_components(offline_source, include_sources=include_sources)
 
 
+def _is_parasitic_node(node: str, upper_suffixes: tuple[str, ...]) -> bool:
+    """Return True if ``node`` is an injected parasitic intermediate node (e.g. *_ESR, *_DCR, *_PCB*)."""
+    up = node.upper()
+    for sfx in upper_suffixes:
+        if up.endswith(sfx):
+            return True
+        idx = up.find(sfx)
+        if idx > 0:
+            tail = up[idx + len(sfx) :]
+            if tail and (tail[0] == "_" or tail[0].isdigit()) and re.fullmatch(r"_?[0-9A-Z_]+", tail):
+                return True
+    return False
+
+
 def _collapse_injected_parasitics(
     comps: list[NetlistComponent],
     suffixes: tuple[str, ...] = _PARASITIC_NODE_SUFFIXES,
 ) -> tuple[list[NetlistComponent], list[str]]:
-    """Collapse series parasitic elements (R_ESR_*, R_DCR_*, R_PCB_*) back to schematic topology nodes."""
+    """Collapse series parasitic elements (R_ESR_*, R_DCR_*, R_PCB_*, L_PCB_*) back to schematic nodes.
+
+    Uses Union-Find so arbitrarily chained series parasitics collapse cleanly to their
+    non-parasitic schematic node, and only removes parasitic elements that touch at least
+    one parasitic intermediate node (never dropping normal schematic components).
+    """
     upper_suffixes = tuple(s.upper() for s in suffixes)
-    node_alias: dict[str, str] = {}
+    parent: dict[str, str] = {}
     injected: list[str] = []
     kept: list[NetlistComponent] = []
 
+    def _find(node: str) -> str:
+        root = node
+        while parent.get(root, root) != root:
+            root = parent[root]
+        cur = node
+        while parent.get(cur, cur) != root:
+            nxt = parent[cur]
+            parent[cur] = root
+            cur = nxt
+        return root
+
+    def _union(n0: str, n1: str) -> None:
+        r0 = _find(n0)
+        r1 = _find(n1)
+        if r0 == r1:
+            return
+        r0_p = _is_parasitic_node(r0, upper_suffixes)
+        r1_p = _is_parasitic_node(r1, upper_suffixes)
+        if r0_p and not r1_p:
+            parent[r0] = r1
+        elif (r1_p and not r0_p) or r0 <= r1:
+            parent[r1] = r0
+        else:
+            parent[r0] = r1
+
     for c in comps:
-        if _PARASITIC_ELEMENT_RE.match(c.designator):
+        if (
+            _PARASITIC_ELEMENT_RE.match(c.designator)
+            and len(c.nodes) == 2
+            and any(_is_parasitic_node(n, upper_suffixes) for n in c.nodes)
+        ):
             injected.append(c.designator)
-            if len(c.nodes) == 2:
-                n0, n1 = c.nodes
-                n0_p = any(n0.endswith(sfx) for sfx in upper_suffixes)
-                n1_p = any(n1.endswith(sfx) for sfx in upper_suffixes)
-                if n0_p and not n1_p:
-                    node_alias[n0] = n1
-                elif n1_p and not n0_p:
-                    node_alias[n1] = n0
+            # Series parasitics (R/L) merge their two terminals; shunt parasitic caps (C_PCB_*)
+            # are removed without shorting the signal net to ground/return.
+            if c.prefix in {"R", "L"}:
+                _union(c.nodes[0], c.nodes[1])
             continue
         kept.append(c)
 
-    if not node_alias:
+    if not parent:
         return kept, sorted(injected)
 
-    def _resolve_node(node: str) -> str:
-        seen: set[str] = set()
-        cur = node
-        while cur in node_alias and cur not in seen:
-            seen.add(cur)
-            cur = node_alias[cur]
-        return cur
-
     collapsed = [
-        c.model_copy(update={"nodes": [_resolve_node(n) for n in c.nodes]})
+        c.model_copy(update={"nodes": [_find(n) for n in c.nodes]})
         for c in kept
     ]
     return collapsed, sorted(injected)

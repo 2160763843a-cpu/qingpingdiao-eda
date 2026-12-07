@@ -3,7 +3,7 @@
 [![CI](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml/badge.svg)](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml)
 ![Version](https://img.shields.io/badge/version-v0.4.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)
-![Tests](https://img.shields.io/badge/pytest-245%20passed-22c55e)
+![Tests](https://img.shields.io/badge/pytest-250%20passed-22c55e)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 **参赛赛道：AI Agent 赛道** | `#嘉立创EDA AI生态热身赛` `#嘉立创EDA CLI API AI硬件开发工具生态热身赛`
@@ -20,7 +20,7 @@
 
 ## 演示视频入口
 
-- **完整功能与端到端闭环演示视频**：> _[待上传演示视频链接 — 将展示 `qpd doctor` 实机自检、JLCEDA Pro 4.1.126 原生仿真接口实测、5 套工业级案例自动调优与离线 HTML 诊断报告]_
+- **完整功能与端到端闭环演示视频**：> _[待上传演示视频链接 — 将展示 `qpd doctor` 实机自检、JLCEDA Pro 4.1.126 原生仿真接口实测、9 套工业级案例（5 套基础基准 + 4 套 Pro 旗舰压测集）自动调优与离线 HTML 诊断报告]_
 
 ---
 
@@ -118,8 +118,8 @@ flowchart TB
 2. **开箱即用的内置 `ngspice` 仿真内核、真实寄生建模与收敛自愈**：
    - 支持 `qpd setup-ngspice` 一键配置官方稳定版 `ngspice-47`，支持 `.op` / `.tran` / `.ac` / 极限温度扫描（`-40°C / 25°C / 85°C`）/ 蒙特卡洛容差与良率（Cpk）分析 / 嵌入式混合信号激励。
    - **真实无源寄生参数建模（`src/qingpingdiao/spice/parasitics.py`）**：按封装与容值自动注入电容 ESR（MLCC `~0.02Ω`、大容量电解电容 `~0.15Ω`）与功率电感 DCR（`~0.05Ω`），真实还原电源纹波与阻尼特性，支持 `include_parasitics` 一键开关对比。
-   - 内置**三级 SPICE 模型补全**（Tier-1 标准库 → Tier-2 参数化行为级宏模型并标注置信度 → Tier-3 缺失安全告警）与多级不收敛自动自愈引擎（GMIN stepping / source stepping / UIC / gear 积分回退）。
-3. **两阶段耦合多参数优化、真实原理图拓扑回写与 PCB 后仿真（v0.3.0）**：
+   - 内置**三级 SPICE 模型补全**（Tier-1 标准库 → Tier-2 参数化行为级宏模型并标注置信度 → Tier-3 缺失安全告警）与多级不收敛自动自愈引擎（GMIN stepping / source stepping / UIC / gear 积分回退）。**模型边界透明说明**：内置 `LM2596` 与 `TP4056` 为**稳态/平均化行为级宏模型**（面向 DC 反馈环路调优与 PDN 压降分析，不包含高频开关纹波或完整 CC/CV 充电曲线）。
+3. **两阶段耦合多参数优化、真实原理图拓扑回写与 PCB 后仿真（v0.4.0）**：
    - **两阶段混合多参数耦合优化器（LHS + Powell + E12/E24/E96 离散联合寻优）**：Stage 1 在对数空间执行确定性拉丁超立方多起点搜索与 Powell 多目标优化；Stage 2 在 E12/E24/E96 邻域联合网格/坐标精修并校验 0402/0603/0805 SOA 降额，选出安全裕度最高的真实可采购器件组合。
    - **真实原理图级拓扑回写（`src/qingpingdiao/eda/eprj3_topology_writer.py`）**：支持向 `.esch2` 自动寻位（无重叠 10-grid 槽位）插入真实器件、符号库、导线与网络标签（`decoupling_cap` 去耦电容、`rc_snubber` 吸收网络、`bias_divider` 偏置分压、`series_damping` 串联阻尼），并支持 `lceda-pro` 在线 CLI 写回；对电源-地短路与悬空引脚等 `fatal` 故障严格执行**安全拒改（`safe_to_auto_fix=False`）**。
    - **PCB 后仿真与立创基础库 BOM 选型**：解析 `.epcb2` 铜线/过孔/层叠 RLC 寄生并反标至关键网络，输出 Pre/Post-Layout 波形对比、蒙特卡洛良率直方图/Cpk 与立创基础库 C 编号 BOM Diff。
@@ -196,14 +196,14 @@ uv run qpd bench \
 
 ```bash
 uv run pytest -v
-uv run ruff check src tests
+uv run ruff check src tests examples
 ```
 
 ---
 
-## 5 套工业级可运行测试案例说明表（v0.3.0）
+## 9 套工业级可运行测试案例说明表（v0.4.0：5 套基础基准 + 4 套 Pro 旗舰压测集）
 
-项目在 `benchmarks/` 目录下内置 **5 套**开箱即用的工业级标准嘉立创 `.eprj3` 黄金标杆工程（Case 1–4 批测清单见 [`benchmarks/cases.yaml`](benchmarks/cases.yaml)，Case 5 多级子系统+PCB 后仿真配置见 [`benchmarks/case5_power_amp_adc/case.yaml`](benchmarks/case5_power_amp_adc/case.yaml)），所有器件均具备清晰 `POLY` 外框可在 JLCEDA Pro GUI 中直接打开渲染，全面覆盖电源寄生建模、二阶耦合有源滤波、MOSFET 感性开关吸收网络回写、异常容错以及 20 器件多级子系统 PCB 后仿真与良率分析五大典型场景：
+项目在 `benchmarks/` 目录下内置 **9 套工业级案例（5 套基础基准 + 4 套 Pro 旗舰压测集）** 开箱即用的标准嘉立创 `.eprj3` 黄金标杆工程。下表为 5 套基础基准工程（Case 1–4 批测清单见 [`benchmarks/cases.yaml`](benchmarks/cases.yaml)，Case 5 多级子系统+PCB 后仿真配置见 [`benchmarks/case5_power_amp_adc/case.yaml`](benchmarks/case5_power_amp_adc/case.yaml)），所有器件均具备清晰 `POLY` 外框可在 JLCEDA Pro GUI 中直接打开渲染，全面覆盖电源寄生建模、二阶耦合有源滤波、MOSFET 感性开关吸收网络回写、异常容错以及 20 器件多级子系统 PCB 后仿真与良率分析五大典型场景：
 
 | 案例 ID | 工业级场景与核心器件 | 验证重点 | 一键复现命令 | 调优/修补前 (Baseline) | 调优/修补后 (Expected) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
@@ -219,12 +219,12 @@ uv run ruff check src tests
 
 | 案例 ID | 工程规模与真实硬件场景 | 配套 PCB 与核心验收能力 | 一键复现命令 | 调优/修补前 (Baseline) | 调优/修补后 (Expected & DeepSeek 实测) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`case6_buck_pdn_4layer`** | **38 器件 · 24V→5V 工业 Buck 开关电源 + EMI π 型滤波 + 环路补偿**<br>`LM2596` + `SS34` + EMI/输出 LC + 多支路负载 | **4 层 PDN `.epcb2`**（24 段铜线、16 过孔，含内层 `15/16`）<br>E24 反馈调优 + 4 层 PDN 后仿真 + 0603/1206 SOA 降额 + 立创 BOM Diff | `uv run pytest tests/test_v04_pro_benchmarks.py -k case6 -v` | `VOUT_5V = 2.705 V`（**FAIL**，目标 `5.0V ±3%`） | E24 调优 `R_FB1: 1.2k → 3k`；`VOUT_5V ≈ 4.92 V`（**PASS**）；反标 4 层 PDN 寄生；DeepSeek 官方直连 **PASS (9t, 32.15s)** |
-| **`case7_bridge_ina_adc`** | **35 器件 · 三运放惠斯通电桥精密采集前端 + ESD/TVS + 12-bit ADC**<br>`AMS1117-3.3` + `3×OP07` INA + `SMBJ5.0A` + `LM358` Sallen-Key | **2 层模拟/数字分地 `.epcb2`**（18 段铜线、12 过孔）<br>双参数耦合调优 + 蒙特卡洛良率/Cpk + 12-bit SAR ADC/C99 三曲线协同 | `uv run pytest tests/test_v04_pro_benchmarks.py -k case7 -v` | `fc = 592.9 Hz`、`peaking = 4.34 dB`（**FAIL**，目标 `500Hz ±5%` & `≤0.5dB`） | 联合调优 `R_F1`+`R_F2` 双指标 **PASS**；蒙特卡洛量产良率与 12-bit ADC/C99 纹波抑制实测通过；DeepSeek 官方直连 **PASS (7t, 37.77s)** |
-| **`case8_hbridge_motor_drv`** | **40 器件 · 功率 MOSFET H 桥电机驱动 + 低侧电流采样放大 + 感性反冲**<br>`2N7002`/`AO3400` H 桥 + `SS34` 续流 + `LM358` 采样运放 | **2 层大电流功率 `.epcb2`**（22 段宽铜线、14 过孔）<br>20kHz PWM 感性关断振铃 + B3 规范化 RC 吸收网络回写与边界约束 | `uv run pytest tests/test_v04_pro_benchmarks.py -k case8 -v` | `SW_A` 关断尖峰 `25.99 V`（过冲 `117.5%` **FAIL**，目标 `≤50%`） | 写入 `R_SNUB1(47Ω)`+`C_SNUB1(10nF)`（无重复前缀），重载复验过冲骤降至 `<50%` **PASS**；DeepSeek 官方直连 **PASS (7t, 30.15s)** |
-| **`case9_breath555_real_board`** | **28 真实立创器件 · 本机 JLCEDA Pro 真机建成 `BREATH-555` 改版闭环**<br>Type-C + `TP4056` + `NE555P` + `MMBT3904` + 4 路呼吸 LED | **真机 100% 实布 0-DRC `PCB1.epcb2`**（194 段铜线、2 过孔）<br>立创 EIA 料号解码 + 接插件/开关安全建模 + `.bak` 原子回写 | `uv run pytest tests/test_v04_pro_benchmarks.py -k case9 -v` | `R4 = 15Ω` 致充电指示 LED 过流 `44.1 mA`（`V(CHG_LED_A) = 4.34 V` **FAIL**） | E24 调优 `R4: 15Ω → 330Ω`；`V(CHG_LED_A) = 2.301 V`（`8.2 mA` 安全 **PASS**）；DeepSeek 官方直连 **PASS (7t, 23.58s)** |
+| **`case6_buck_pdn_4layer`** | **38 器件 · 24V→5V 工业 Buck 开关电源 + EMI π 型滤波 + 环路补偿**<br>`LM2596` + `SS34` + EMI/输出 LC + 多支路负载 | **4 层 PDN `.epcb2`**（24 段铜线、16 过孔，含内层 `15/16`）<br>E24 反馈调优 + 4 层 PDN 后仿真 + 0603/1206 SOA 降额 + 立创 BOM Diff | `uv run pytest tests/test_v04_pro_benchmarks.py -k case6 -v` | `VOUT_5V = 2.705 V`（**FAIL**，目标 `5.0V ±3%`） | E24 调优 `R_FB1: 1.2k → 3k`；`VOUT_5V ≈ 4.90 V`（**PASS**）；反标 4 层 PDN 寄生；DeepSeek 官方直连 **PASS (11t, 43.72s)** |
+| **`case7_bridge_ina_adc`** | **35 器件 · 三运放惠斯通电桥精密采集前端 + ESD/TVS + 12-bit ADC**<br>`AMS1117-3.3` + `3×OP07` INA + `SMBJ5.0A` + `LM358` Sallen-Key | **2 层模拟/数字分地 `.epcb2`**（18 段铜线、12 过孔）<br>双参数耦合调优 + 蒙特卡洛良率/Cpk + 真实 `.tran` 12-bit SAR ADC/C99 协同 | `uv run pytest tests/test_v04_pro_benchmarks.py -k case7 -v` | `fc = 592.9 Hz`、`peaking = 4.34 dB`（**FAIL**，目标 `500Hz ±5%` & `≤0.5dB`） | 联合调优 `R_F1(2.2k)`+`R_F2(43k)` 双指标 **PASS**（`fc=490.1 Hz`, `peaking=0.00 dB`）；蒙特卡洛良率与真实 `.tran` ADC/C99 纹波抑制通过；DeepSeek 官方直连 **PASS (7t, 64.12s)** |
+| **`case8_hbridge_motor_drv`** | **40 器件 · 真桥式功率 MOSFET H 桥电机驱动 + 低侧电流采样放大 + 感性反冲**<br>`IRLZ44N` 低侧 + `AO3401` 高侧 PMOS（`R_MOT`+`L_MOT` 跨接 `SW_A ↔ SW_B`）+ `SS34` 续流 + `LM358` 采样运放 | **2 层大电流功率 `.epcb2`**（22 段宽铜线、14 过孔）<br>20kHz PWM 感性关断振铃 + B3 规范化 RC 吸收网络回写与边界约束 | `uv run pytest tests/test_v04_pro_benchmarks.py -k case8 -v` | `SW_A` 关断尖峰 `24.90 V`（过冲 `108.4%` **FAIL**，目标 `≤50%`） | 写入 `R_SNUB1(47Ω)`+`C_SNUB1(10nF)`（无重复前缀），重载复验 `Vpeak=11.96 V`、过冲骤降至 `0.10%` **PASS**；DeepSeek 官方直连 **PASS (7t, 89.99s)** |
+| **`case9_breath555_real_board`** | **28 真实立创器件 · 本机 JLCEDA Pro 真机建成 `BREATH-555` 改版闭环**<br>Type-C + `TP4056` + `NE555P` + `MMBT3904` + 4 路呼吸 LED | **真机 100% 实布 0-DRC `PCB1.epcb2`**（194 段铜线、2 过孔）<br>立创 EIA 料号解码 + `NE555` 瞬态振荡校验 + `.bak` 原子回写 | `uv run pytest tests/test_v04_pro_benchmarks.py -k case9 -v` | `R4 = 15Ω` 致充电指示 LED 过流 `44.1 mA`（`V(CHG_LED_A) = 4.34 V` **FAIL**） | E24 调优 `R4: 15Ω → 330Ω`；`V(CHG_LED_A) = 2.301 V`（`8.2 mA` 安全 **PASS**）；DeepSeek 官方直连 **PASS (9t, 39.45s)** |
 
-> **DeepSeek 官方直连旗舰压测归档（`v0.4.0`）**：完整 4/4（**100% PASS**，平均 7.5 轮、30.9s）脱敏轨迹与矩阵已归档至 [`benchmarks/results/v0.4.0/SUMMARY.md`](benchmarks/results/v0.4.0/SUMMARY.md) 与 [`benchmarks/results/v0.4.0/matrix.json`](benchmarks/results/v0.4.0/matrix.json)。
+> **DeepSeek 官方直连旗舰压测归档（`v0.4.0`）**：完整 4/4（**100% PASS**，平均 8.5 轮、59.32s）脱敏轨迹与矩阵已归档至 [`benchmarks/results/v0.4.0/SUMMARY.md`](benchmarks/results/v0.4.0/SUMMARY.md) 与 [`benchmarks/results/v0.4.0/matrix.json`](benchmarks/results/v0.4.0/matrix.json)。
 
 ---
 
@@ -303,11 +303,11 @@ uv run qpd bench \
 
 | 评审维度 | 核心模块与实现路径 | 可复现验证命令 | 实测验收指标（v0.4.0） |
 | :--- | :--- | :--- | :--- |
-| **1. 嘉立创 EDA 双通道深度接入与双向 ECO 闭环** | 离线通道：`src/qingpingdiao/eda/eprj3_parser.py`、`src/qingpingdiao/eda/eprj3_writer.py`、`src/qingpingdiao/eda/eprj3_topology_writer.py`、`src/qingpingdiao/eda/netlist_diff.py`（`.eprj3`/`.esch2` 无损解析、原子参数 ECO 回写、无重叠 10-grid 拓扑元件/导线插入、网表一致性比对）<br>在线通道：`src/qingpingdiao/eda/cli_client.py` + `src/qingpingdiao/eda/detector.py`（`lceda-pro` Headless CLI：`format validate`、`SCH_Drc`、官方 `sch_SimulationEngine.pushData` 与 `sch_ManufactureData.getSimulationNetlistFile('Ngspice')`、清平调 `EdaCliClient.add_schematic_component_and_wires` 封装官方 `SCH_Source*`/`sch_*` API），离线优雅降级 | `uv run qpd inspect benchmarks/case1_power_regulator/case1_power_regulator.eprj3`<br>`uv run pytest tests/test_eprj3.py tests/test_topo_writeback.py tests/test_eda_cli.py tests/test_b1_native_sim.py tests/test_b3_snubber_bounds.py -v` | 5 套黄金 `.eprj3` 工程 100% 解析；参数 ECO 与拓扑回写落盘后二次重载复验 **PASS**；`lceda-pro` 4.1.126 原生 `pushData` 4 类事件实机通过，网表比对 100% 一致，离线降级全覆盖 |
+| **1. 嘉立创 EDA 双通道深度接入与双向 ECO 闭环** | 离线通道：`src/qingpingdiao/eda/eprj3_parser.py`、`src/qingpingdiao/eda/eprj3_writer.py`、`src/qingpingdiao/eda/eprj3_topology_writer.py`、`src/qingpingdiao/eda/netlist_diff.py`（`.eprj3`/`.esch2` 无损解析、原子参数 ECO 回写、无重叠 10-grid 拓扑元件/导线插入、网表一致性比对）<br>在线通道：`src/qingpingdiao/eda/cli_client.py` + `src/qingpingdiao/eda/detector.py`（`lceda-pro` Headless CLI：`format validate`、`SCH_Drc`、官方 `sch_SimulationEngine.pushData` 与 `sch_ManufactureData.getSimulationNetlistFile('Ngspice')`、清平调 `EdaCliClient.add_schematic_component_and_wires` 封装官方 `SCH_Source*`/`sch_*` API），离线优雅降级 | `uv run qpd inspect benchmarks/case1_power_regulator/case1_power_regulator.eprj3`<br>`uv run pytest tests/test_eprj3.py tests/test_topo_writeback.py tests/test_eda_cli.py tests/test_b1_native_sim.py tests/test_b3_snubber_bounds.py -v` | 9 套工业级案例（5 套基础基准 + 4 套 Pro 旗舰压测集）`.eprj3` 工程 100% 解析；参数 ECO 与拓扑回写落盘后二次重载复验 **PASS**；`lceda-pro` 4.1.126 原生 `pushData` 4 类事件实机通过，网表比对 100% 一致，离线降级全覆盖 |
 | **2. 内置 SPICE 仿真内核、真实寄生与收敛自愈** | `src/qingpingdiao/spice/provisioner.py`、`src/qingpingdiao/spice/runner.py`、`src/qingpingdiao/spice/parasitics.py`、`src/qingpingdiao/spice/models.py`、`src/qingpingdiao/spice/convergence.py` | `uv run qpd setup-ngspice`<br>`uv run pytest tests/test_spice_runner.py tests/test_spice_models.py tests/test_v02_parasitics_opt.py -v` | 内置 `ngspice-47`；支持 `.op` / `.dc` / `.ac` / `.tran` / 三温（`-40/25/85°C`）/ 蒙特卡洛；自动注入电感 DCR 与电容 ESR；三级模型补全（Tier-1/2/3）与多级收敛自愈 |
 | **3. 根因定位、极限边界搜寻与参数/拓扑自动调优** | `src/qingpingdiao/analysis/root_cause.py`（Tornado 灵敏度 + 温度/容差/轻重载极限 Corner）、`src/qingpingdiao/analysis/optimizer.py`（LHS + Powell + E12/E24/E96 联合寻优 + `check_soa_derating` 0402/0603/0805 SOA 降额）、`src/qingpingdiao/analysis/topology.py`（`fatal` 安全拒改） | `uv run pytest tests/test_diagnosis_opt.py tests/test_topology_embedded.py tests/test_benchmarks_e2e.py -v` | Case 1 `VOUT: 1.319V → ~1.96V`（误差 `<2%`）；Case 2 耦合调优 `R1+R2` 同时命中 `fc=1000Hz±5%` & `peaking≤0.5dB` 并回写 `100nF` 去耦电容；Case 3 写入 `47Ω+10nF` RC 吸收网络使 `VDS` 过冲骤降 `>35%`；Case 4 检出 `tier3_missing` + `POWER_GND_SHORT`/`FLOATING_PIN` 并严格拒改 |
 | **4. 嵌入式软硬件协同与可复现交付物** | `src/qingpingdiao/analysis/embedded.py`（PWM/阶跃激励 + STM32/ESP32 ADC 采样周期、C99 IIR 代码生成 + **12-bit SAR ADC 量化与 C99 滤波三曲线联合波形**）、`src/qingpingdiao/analysis/report.py`（单文件离线交互式 HTML 报告 + 同名 `.cir` SPICE 网表导出） | `uv run qpd post-layout benchmarks/case5_power_amp_adc/case5_power_amp_adc.eprj3 --out runs/v03_demo/case5_report.html`<br>`uv run pytest tests/test_report.py tests/test_v03_post_layout_yield_cosim.py -v` | 生成可编译 `QPD_ADC_FILTER_H`；实测 12-bit ADC + C99 IIR 联合仿真将 252.7 mV 纹波抑制至 130.1 mV（**抑制 48.5%**）；单文件 HTML 同屏呈现 Pre/Post-Layout、蒙特卡洛直方图、ADC 三曲线与立创 BOM Diff |
-| **5. PCB 后仿真、蒙特卡洛良率与立创基础库闭环（v0.3.0）** | `src/qingpingdiao/eda/epcb2_parser.py`（`.epcb2` 铜线/过孔/层叠 RLC 提取）、`src/qingpingdiao/analysis/post_layout.py`（PCB 寄生反标与改版建议）、`src/qingpingdiao/analysis/root_cause.py`（`run_monte_carlo_yield` 良率/Cpk）、`src/qingpingdiao/eda/lcsc_catalog.py`（立创基础库 C 编号选型）、`benchmarks/case5_power_amp_adc/`（20 器件多级子系统 + 已布线 `.epcb2`） | `uv run qpd post-layout benchmarks/case5_power_amp_adc/case5_power_amp_adc.eprj3 --mc-runs 25`<br>`uv run pytest tests/test_v03_post_layout_yield_cosim.py -v` | 20 器件多级子系统实跑：提取 10 段铜线 + 11 过孔并反标 5 条关键网络；输出蒙特卡洛良率直方图与 Cpk；自动匹配立创基础库 `R1→C4184 (20k)`、`R2→C23191 (510)`；MCP 扩展至 **10 个闭环工具** |
+| **5. PCB 后仿真、蒙特卡洛良率与立创基础库闭环（v0.4.0）** | `src/qingpingdiao/eda/epcb2_parser.py`（`.epcb2` 铜线/过孔/层叠 RLC 提取）、`src/qingpingdiao/analysis/post_layout.py`（PCB 寄生反标与改版建议）、`src/qingpingdiao/analysis/root_cause.py`（`run_monte_carlo_yield` 良率/Cpk）、`src/qingpingdiao/eda/lcsc_catalog.py`（立创基础库 C 编号选型）、`benchmarks/case5_power_amp_adc/`（20 器件多级子系统 + 已布线 `.epcb2`） | `uv run qpd post-layout benchmarks/case5_power_amp_adc/case5_power_amp_adc.eprj3 --mc-runs 25`<br>`uv run pytest tests/test_v03_post_layout_yield_cosim.py -v` | 20 器件多级子系统实跑：提取 10 段铜线 + 11 过孔并反标 5 条关键网络；输出蒙特卡洛良率直方图与 Cpk；自动匹配立创基础库 `R1→C4184 (20k)`、`R2→C23191 (510)`；MCP 扩展至 **10 个闭环工具** |
 | **6. “一核双端”架构与多模型高兼容批测** | `src/qingpingdiao/mcp_server.py`（`FastMCP` **10 个闭环工具** + 按工程路径隔离的会话缓存）、`skills/qingpingdiao/SKILL.md`、`src/qingpingdiao/cli.py`（`qpd`）、`src/qingpingdiao/agent/orchestrator.py`（OpenAI & Anthropic 双协议 + `reasoning_content` 透传）、`src/qingpingdiao/agent/benchmark.py`（完整工程树沙箱隔离 + 密钥零泄露脱敏） | `uv run qpd bench --models benchmarks/models.yaml --cases benchmarks/cases.yaml --out runs/bench_repro`<br>`uv run pytest tests/test_agent_orchestrator.py tests/test_benchmark.py tests/test_smoke.py -v` | 实测 **9 家主流厂商**（DeepSeek 官方直连 + 8 家本地 OpenAI 兼容网关路由）：**5 家 4/4 全通过（100%）**，全量案例通过率 **32/36（88.9%）**；脱敏证据归档于 `benchmarks/results/v0.2.0/` |
 | **7. 工程质量、旗舰复杂压测与一键复现保障** | 全量自动化测试（`tests/` 含 `tests/test_v04_pro_benchmarks.py`）+ 旗舰压测清单（`benchmarks/cases_pro.yaml`）+ 旗舰实测归档（`benchmarks/results/v0.4.0/SUMMARY.md`）+ 便携式闭环脚本（`examples/rc_filter_closed_loop.py`）+ 静态代码检查（`ruff`） | `uv run pytest -v`<br>`uv run ruff check src tests examples`<br>`uv run python examples/rc_filter_closed_loop.py` | 全量单测与 9 套案例 E2E 回归 **100% PASS**；DeepSeek 官方直连旗舰集 Case 6～9 **4/4 (100% PASS)**；`ruff check src tests examples` 零告警 |
 

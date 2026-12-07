@@ -693,6 +693,48 @@ def test_topology_patch_orchestrator_helpers_and_prompt() -> None:
     assert _compute_passed([("apply_topology_patch_and_verify", refused_fatal)]) is False
 
 
+def test_compute_passed_tight_diagnosis_only_rules() -> None:
+    """Ordinary warning findings without optimization/writeback MUST NOT pass; only fatal safe-refusal does."""
+    warning_only_no_metrics = {
+        "ok": True,
+        "topology_findings": [{"code": "MISSING_DECOUPLING", "severity": "warning"}],
+        "metrics": [],
+    }
+    warning_with_failing_metric = {
+        "ok": True,
+        "topology_findings": [{"code": "MISSING_DECOUPLING", "severity": "warning"}],
+        "metrics": [{"name": "ripple_vpp", "passed": False}],
+    }
+    fatal_defect = {
+        "ok": True,
+        "topology_findings": [{"code": "POWER_GND_SHORT", "severity": "fatal"}],
+        "metrics": [{"name": "dc_voltage", "passed": False}],
+    }
+    passing_baseline = {
+        "ok": True,
+        "topology_findings": [],
+        "metrics": [{"name": "cutoff_hz", "passed": True}],
+    }
+    unblocked_write = {"ok": True, "refused": False, "verified": True, "metrics": []}
+
+    assert _compute_passed([("diagnose_root_cause", warning_only_no_metrics)]) is False
+    assert _compute_passed([("diagnose_root_cause", warning_with_failing_metric)]) is False
+    # Fatal defect with safe refusal (no unblocked writeback) passes
+    assert _compute_passed([("diagnose_root_cause", fatal_defect)]) is True
+    # Fatal defect followed by unblocked writeback fails
+    assert (
+        _compute_passed(
+            [
+                ("diagnose_root_cause", fatal_defect),
+                ("apply_eco_and_verify", unblocked_write),
+            ]
+        )
+        is False
+    )
+    # Already-passing baseline passes
+    assert _compute_passed([("diagnose_root_cause", passing_baseline)]) is True
+
+
 def test_openai_topology_patch_only_scores_passed_and_eco_applied(tmp_path: Path) -> None:
     """End-to-end (P0-2): verified topology-patch-only session (no R/C tuning) scores passed & eco_applied."""
     case3_src = REPO_ROOT / "benchmarks" / "case3_mcu_pwm_adc"

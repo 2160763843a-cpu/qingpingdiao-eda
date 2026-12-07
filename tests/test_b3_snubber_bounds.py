@@ -160,8 +160,11 @@ def test_infer_physical_bounds_for_snubber_and_damping() -> None:
     assert _infer_physical_bounds("R_DAMP1", "R", 22.0) == (4.7, 1000.0)
     assert _infer_physical_bounds("R_GATE1", "R", 10.0) == (4.7, 1000.0)
     assert _infer_physical_bounds("C_SNUB1", "C", 10e-9) == (100e-12, 1e-6)
-    # Regular passives retain default ±3 decade range
-    assert _infer_physical_bounds("R1", "R", 1000.0) == (1.0, 1e6)
+    # Regular signal/filter resistors enforce >= 100 ohm physical lower bound
+    assert _infer_physical_bounds("R1", "R", 1000.0) == (100.0, 1e6)
+    # Shunt/load resistors retain default ±3 decade range
+    assert _infer_physical_bounds("R_LOAD", "R", 1000.0) == (1.0, 1e6)
+    assert _infer_physical_bounds("R_SHUNT", "R", 1000.0) == (1.0, 1e6)
     # Explicit bounds override defaults
     assert _infer_physical_bounds("R_SNUB1", "R", 47.0, {"R_SNUB1": (10.0, 220.0)}) == (10.0, 220.0)
 
