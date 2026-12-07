@@ -1,0 +1,217 @@
+{
+  "ok": true,
+  "provider": "google_gemini",
+  "model": "ai-studio/gemini-4-hydrogen",
+  "project_path": "runs/bench_v042_batch_a/google_gemini_ai-studio_gemini-4-hydrogen/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3",
+  "goal": "Simulate the 20kHz PWM 2N7002 MOSFET inductive switching driver (L1=10uH, VBUS=12V) exhibiting strong VDS ringing/overshoot, apply real schematic-level RC snubber topology write-back (R_SNUB1=47, C_SNUB1=10nF) onto VDS-GND in .esch2 to slash transient VDS overshoot below 50% (overshoot_pct <= 50%), and generate STM32/ESP32 ADC sample-cycle and C99 IIR firmware code.",
+  "final_answer": "### Diagnostic & Topology Patch Summary (`case3_mcu_pwm_adc`)\n\n#### 1. Baseline Diagnosis (`tran`, 20 kHz PWM: 0–5 V, `pw=25us`, `per=50us`, `VBUS=12V`)\n- **Schematic inspected**: `runs/bench_v042_batch_a/google_gemini_ai-studio_gemini-4-hydrogen/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3` (sheet `P1.esch2`, 7 initial components: `R_G=100`, `Q1=2N7002`, `R_LOAD=50`, `L1=10uH`, `C_PAR=1nF`, `R_SENSE=10k`, `C_ADC=100nF`).\n- **Baseline VDS overshoot (`overshoot_pct` on `VDS`)**: **118.68%** (**FAIL**, above max 50%).\n- **Root cause (`EXCESSIVE_RINGING`)**: Underdamped LC resonance between `L1` (10 uH) and `C_PAR` (1 nF) during `Q1` (2N7002) inductive switching (`Vpp = 26.204 V`, 11 oscillation crossings).\n- **Sensitivity ranking on `overshoot_pct`**: `R_LOAD` (-7.54%), `L1` (+3.91%), `C_PAR` (-3.89%).\n\n#### 2. Schematic-Level RC Snubber Topology Write-Back & Verification\n- **Action applied via `apply_topology_patch_and_verify`**: Inserted `R_SNUB1 = 47` and `C_SNUB1 = 10nF` in series between `VDS` and `GND` (via new net `SNUB_1`) directly into `P1.esch2` (backup saved at `P1.esch2.bak`).\n- **Post-patch verification (`tran`)**:\n  - `overshoot_pct` on `VDS`: **0.0232%** (**PASS**, <= 50% target).\n  - Re-inspection via `inspect_eprj3` confirms `R_SNUB1` and `C_SNUB1` are cleanly connected (`issues: []`).\n- **Monte Carlo Yield (`mc_runs=30`)**:\n  - Pass count: **30 / 30 (100.0% yield)**, mean = `0.023235%`, min = `0.021596%`, max = `0.024473%`, std = `0.000722%`, `Cpk = 23065.0`.\n\n#### 3. 12-bit ADC + C99 IIR Co-Simulation & Firmware Recommendations\n- **ADC Co-Simulation (`ADC_PIN`, 12-bit, `Vref = 3.3 V`, `LSB = 0.8059 mV`, `alpha = 0.15`)**:\n  - `analog_v` at `ADC_PIN` ranges from `11.436 V` to `12.000 V` (raw ripple `0.2813 Vpp`) because `R_SENSE=10k` and `C_ADC=100nF` form a single-pole RC filter without a lower voltage-divider resistor to GND—causing the 3.3 V ADC input to clamp at `3.3 V` (`adc_quantized_v = 3.3 V`, `filtered_ripple_vpp = 0.0 V`). *Recommendation: add a lower divider resistor (e.g. `3.3k` from `ADC_PIN` to `GND`) if full-scale 0–12 V sensing within 3.3 V is desired in hardware.*\n- **STM32 / ESP32 ADC Sample-Cycle Configuration**:\n  - External source impedance seen by the ADC pin: $R_{\\text{ext}} = R_{\\text{SENSE}} = 10\\text{ k}\\Omega$ bypassed locally by $C_{\\text{ADC}} = 100\\text{ nF}$ ($\\tau_{\\text{RC}} = 1.0\\text{ ms}$, $f_{-3\\text{dB}} \\approx 159.2\\text{ Hz}$).\n  - Because $C_{\\text{ADC}} = 100\\text{ nF} \\gg C_{\\text{SH}}$ ($\\sim 5\\text{ pF}$–$10\\text{ pF}$ internal sample-and-hold capacitor), charge sharing holds the droop well below $\\frac{1}{2}\\text{ LSB}$ ($10\\text{ pF} / 100\\text{ nF} = 10^{-4} < 1/8192$). For $R_{\\text{ext}} = 10\\text{ k}\\Omega$ steady-state settling to 12-bit ($\\ln(2^{13}) \\approx 9.01$ time constants):\n    - **STM32** (e.g. STM32F4/G4, $f_{\\text{ADC}} = 30\\text{ MHz}$, $T_{\\text{ADC}} = 33.3\\text{ ns}$, $R_{\\text{ADC}} \\approx 1\\text{ k}\\Omega$, $C_{\\text{SH}} \\approx 5\\text{ pF}$): $\\tau_{\\text{SH}} = (10\\text{ k}\\Omega + 1\\text{ k}\\Omega)\\cdot 5\\text{ pF} = 55\\text{ ns}$, $t_s \\ge 9.01 \\times 55\\text{ ns} \\approx 496\\text{ ns} \\rightarrow$ use **`ADC_SAMPLETIME_28CYCLES`** ($\\approx 933\\text{ ns}$, or `24.5`/`47.5` cycles on G4) for safe margin; with $C_{\\text{ADC}}=100\\text{ nF}$ reservoir, keep conversion rate $\\le 1\\text{ kS/s}$–$10\\text{ kS/s}$ or add an op-amp buffer.\n    - **ESP32** (SAR ADC, `ADC_ATTEN_DB_11` / `ADC_ATTEN_DB_12` for full-scale ~3.1–3.3 V, 12-bit `ADC_WIDTH_BIT_12`): configure **`adc_oneshot`** or **`adc_continuous`** at $\\le 20\\text{ kHz}$ with hardware/software calibration (`adc_cali_create_scheme_curve_fitting` / `line_fitting`) and 150–300 ns+ acquisition window (`sample_freq_hz = 20000`).\n\n- **C99 IIR Filter Firmware (`iir_alpha = 0.15`, matching `analyze_post_layout_and_yield`)**:\n```c\n#include <stdint.h>\n\n#define ADC_BITS        12u\n#define ADC_MAX_COUNTS  ((1u << ADC_BITS) - 1u) /* 4095 */\n#define ADC_VREF_V      3.3f\n#define IIR_ALPHA       0.15f\n\ntypedef struct {\n    float y_prev;\n    uint8_t initialized;\n} iir_lpf_t;\n\nstatic inline float iir_lpf_update(iir_lpf_t *state, uint16_t raw_adc)\n{\n    float v_in = ((float)raw_adc * ADC_VREF_V) / (float)ADC_MAX_COUNTS;\n    if (!state->initialized) {\n        state->y_prev = v_in;\n        state->initialized = 1u;\n        return v_in;\n    }\n    /* y[n] = alpha * x[n] + (1 - alpha) * y[n-1] */\n    state->y_prev = IIR_ALPHA * v_in + (1.0f - IIR_ALPHA) * state->y_prev;\n    return state->y_prev;\n}\n```\n\n#### 4. Diagnostic Report Generated\n- Output file: `runs/bench_v042_batch_a/google_gemini_ai-studio_gemini-4-hydrogen/case3_mcu_pwm_adc/report.html` (`539,061` bytes).",
+  "passed": true,
+  "turns": 8,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "runs/bench_v042_batch_a/google_gemini_ai-studio_gemini-4-hydrogen/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3"
+      },
+      "result_summary": "components=7, nets=7",
+      "ok": true,
+      "duration_ms": 37.79
+    },
+    {
+      "step": 2,
+      "tool_name": "resolve_spice_models",
+      "arguments": {
+        "path": "runs/bench_v042_batch_a/google_gemini_ai-studio_gemini-4-hydrogen/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3"
+      },
+      "result_summary": "{\"models\":[{\"designator\":\"R_G\",\"raw_value\":\"100\",\"part_type\":\"resistor\",\"spice_prefix\":\"R\",\"model_name\":\"100\",\"subckt_or_model_card\":\"\",\"confidence\":\"passive_native\",\"assumptions\":[],\"pin_order\":[\"1\",\"2\"]},{\"designator\":\"Q1\",\"raw_value\":...",
+      "ok": true,
+      "duration_ms": 15.56
+    },
+    {
+      "step": 3,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "runs/bench_v042_batch_a/google_gemini_ai-studio_gemini-4-hydrogen/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12.0
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V2",
+            "node_neg": "0",
+            "node_pos": "PWM_IN",
+            "params": {
+              "v1": 0.0,
+              "v2": 5.0,
+              "td": "5u",
+              "tr": "20n",
+              "tf": "20n",
+              "pw": "25u",
+              "per": "50u"
+            }
+          }
+        ],
+        "supply_v": 12,
+        "targets": [
+          {
+            "max_value": 50,
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 20,
+            "unit": "%"
+          }
+        ]
+      },
+      "result_summary": "ok=True, metrics=1, topology_findings=3",
+      "ok": true,
+      "duration_ms": 4271.59
+    },
+    {
+      "step": 4,
+      "tool_name": "apply_topology_patch_and_verify",
+      "arguments": {
+        "actions": [
+          {
+            "designator_prefix": "SNUB1",
+            "kind": "rc_snubber",
+            "reason": "Damp 2N7002 inductive switching VDS ringing (L1=10uH, C_PAR=1nF) to reduce transient VDS overshoot below 50%.",
+            "return_net": "GND",
+            "target_net": "VDS",
+            "values": {
+              "R": "47",
+              "C": "10nF"
+            }
+          }
+        ],
+        "backup": true,
+        "path": "runs/bench_v042_batch_a/google_gemini_ai-studio_gemini-4-hydrogen/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V2",
+            "node_neg": "0",
+            "node_pos": "PWM_IN",
+            "params": {
+              "per": "50u",
+              "pw": "25u",
+              "td": "5u",
+              "tf": "20n",
+              "tr": "20n",
+              "v1": 0,
+              "v2": 5
+            }
+          }
+        ],
+        "targets": [
+          {
+            "max_value": 50,
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 20,
+            "unit": "%"
+          }
+        ]
+      },
+      "result_summary": "verified=True, added=['R_SNUB1', 'C_SNUB1'], metrics=1/1 passed",
+      "ok": true,
+      "duration_ms": 3316.82
+    },
+    {
+      "step": 5,
+      "tool_name": "analyze_post_layout_and_yield",
+      "arguments": {
+        "adc_node": "ADC_PIN",
+        "mc_runs": 30,
+        "path": "runs/bench_v042_batch_a/google_gemini_ai-studio_gemini-4-hydrogen/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3",
+        "run_adc_cosim": true,
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V2",
+            "node_neg": "0",
+            "node_pos": "PWM_IN",
+            "params": {
+              "per": "50u",
+              "pw": "25u",
+              "td": "5u",
+              "tf": "20n",
+              "tr": "20n",
+              "v1": 0,
+              "v2": 5
+            }
+          }
+        ],
+        "targets": [
+          {
+            "max_value": 50,
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 20,
+            "unit": "%"
+          }
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"pcb_found\":null,\"post_layout\":null,\"monte_carlo\":[{\"metric_name\":\"overshoot_pct\",\"node\":\"VDS\",\"unit\":\"%\",\"total_runs\":30,\"pass_count\":30,\"yield_pct\":100.0,\"mean\":0.023235,\"std\":0.000722,\"min_val\":0.021596,\"max_val\":0.024473,\"...",
+      "ok": true,
+      "duration_ms": 6630.39
+    },
+    {
+      "step": 6,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "runs/bench_v042_batch_a/google_gemini_ai-studio_gemini-4-hydrogen/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3"
+      },
+      "result_summary": "components=9, nets=8",
+      "ok": true,
+      "duration_ms": 17.55
+    },
+    {
+      "step": 7,
+      "tool_name": "generate_diagnostic_report",
+      "arguments": {
+        "output_path": "runs/bench_v042_batch_a/google_gemini_ai-studio_gemini-4-hydrogen/case3_mcu_pwm_adc/report.html",
+        "report_data": {
+          "goal_summary": "Simulate 20kHz PWM 2N7002 inductive switching driver (L1=10uH, VBUS=12V), apply schematic-level RC snubber topology write-back (R_SNUB1=47, C_SNUB1=10nF) onto VDS-GND in P1.esch2 to slash transient VDS overshoot below 50% (achieved 0.023%, down from 118.68%), and run 12-bit ADC + C99 IIR co-simulation.",
+          "passed": true,
+          "project_name": "case3_mcu_pwm_adc"
+        }
+      },
+      "result_summary": "ok=True, output_path=runs/bench_v042_batch_a/google_gemini_ai-studio_gemini-4-hydrogen/case3_mcu_pwm_adc/report.html, bytes=539061",
+      "ok": true,
+      "duration_ms": 52.9
+    }
+  ],
+  "report_path": "runs/bench_v042_batch_a/google_gemini_ai-studio_gemini-4-hydrogen/case3_mcu_pwm_adc/report.html",
+  "eco_applied": true,
+  "error": null,
+  "duration_s": 93.026
+}

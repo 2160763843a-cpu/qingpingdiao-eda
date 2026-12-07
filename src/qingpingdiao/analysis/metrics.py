@@ -401,6 +401,30 @@ def _measure_single_target(sim: SimulationResult, target: MetricTarget) -> float
     raise ValueError(f"Unsupported metric target name: '{target.name}'")
 
 
+_UPPER_BOUND_METRICS = frozenset({
+    "overshoot_pct",
+    "peak_overshoot_pct",
+    "tran_overshoot_pct",
+    "overshoot_v",
+    "tran_overshoot_v",
+    "peaking_db",
+    "ac_peaking_db",
+    "passband_peaking_db",
+    "peaking",
+    "ripple_vpp",
+    "tran_ripple_vpp",
+    "ripple",
+    "droop_v",
+    "tran_droop_v",
+    "droop",
+    "droop_pct",
+    "tran_droop_pct",
+    "settling_time",
+    "settling_time_s",
+    "tran_settling_time",
+})
+
+
 def evaluate_targets(
     sim: SimulationResult,
     targets: list[MetricTarget],
@@ -449,7 +473,15 @@ def evaluate_targets(
             failures.append(f"below min {target.min_value:g}{target.unit}")
         if target.max_value is not None and measured > target.max_value:
             failures.append(f"above max {target.max_value:g}{target.unit}")
-        if target.tolerance_pct is not None:
+
+        # For one-sided upper-bound metrics (e.g., overshoot_pct <= 50%, peaking_db <= 0.5 dB),
+        # lower is strictly better: do not penalize values below max_value via ±tolerance_pct.
+        is_one_sided_upper = (
+            target.max_value is not None
+            and target.min_value is None
+            and target.name.strip().lower() in _UPPER_BOUND_METRICS
+        )
+        if target.tolerance_pct is not None and not is_one_sided_upper:
             if error_pct is not None:
                 if abs(error_pct) > target.tolerance_pct:
                     failures.append(

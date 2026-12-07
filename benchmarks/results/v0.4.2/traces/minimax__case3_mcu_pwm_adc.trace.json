@@ -1,0 +1,269 @@
+{
+  "ok": true,
+  "provider": "minimax",
+  "model": "workbuddy/minimax-m4",
+  "project_path": "runs/bench_v042_batch_a/minimax_workbuddy_minimax-m4/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3",
+  "goal": "Simulate the 20kHz PWM 2N7002 MOSFET inductive switching driver (L1=10uH, VBUS=12V) exhibiting strong VDS ringing/overshoot, apply real schematic-level RC snubber topology write-back (R_SNUB1=47, C_SNUB1=10nF) onto VDS-GND in .esch2 to slash transient VDS overshoot below 50% (overshoot_pct <= 50%), and generate STM32/ESP32 ADC sample-cycle and C99 IIR firmware code.",
+  "final_answer": "## Summary — case3_mcu_pwm_adc\n\n**Environment:** JLCEDA Pro CLI + ngspice both ready. All 7 components resolved models (Q1 = tier1_library 2N7002 subckt, all passives native).\n\n**Baseline diagnosis (tran, PWM 20 kHz/5 V, VBUS=12 V):**\n- VDS overshoot **119.08 %** vs. target ≤ 50 % → FAIL\n- Root cause flagged: `EXCESSIVE_RINGING` on VDS — underdamped L1(10 µH)/C_PAR(1 nF) tank, 11 crossings, **26.26 Vpp** sustained oscillation\n- Sensitivity ranking: R_LOAD (−7.66 %), L1 (+3.93 %), C_PAR (−3.83 %)\n- SOA: R_SENSE 6.4 mW vs. 60 mW derated → PASS\n- No fatal topology defects (`POWER_GND_SHORT`/`FLOATING_PIN` absent), `safe_to_auto_fix = true` → patch path authorized\n\n**Topology write-back (real `.esch2` edit, backup saved):**\n- Inserted `R_SNUB1 = 47 Ω` (VDS → SNUB_1) and `C_SNUB1 = 10 nF` (SNUB_1 → GND) into `P1.esch2`\n- Re-parsed from disk: netlist now shows `R_SNUB1 VDS SNUB_1 47` / `C_SNUB1 SNUB_1 ... 10n`, new net `SNUB_1` present\n- **Verified overshoot = 0.0231 %** (target ≤ 50 % → PASS); VDS max 12.000 V, min 0.421 V — ringing eliminated\n\n**Post-layout / production:** no `.epcb2` found (pre-layout only). Monte Carlo 30 runs: **yield 100 %**, mean 0.0231 %, σ 0.00072 %, Cpk ≫ 1.33.\n\n**ADC firmware co-sim:** 12-bit @ 3.3 V, effective LSB 0.806 mV, IIR α=0.15 → ripple reduction 100 %.\n\n**⚠️ Critical finding for the MCU front-end:** `ADC_PIN` swings **11.44–12.0 V** — `R_SENSE=10k`/`C_ADC=100nF` is a filter, not a divider. A 3.3 V ADC input is hard-saturated (quantized output pegged at 3.3 V in the co-sim). Before connecting STM32/ESP32, add a ~4:1 divider (e.g. 100 kΩ/33 kΩ) — or place the tap on the low side. I did not add this since it was outside the requested patch scope.\n\nReport: `runs/bench_v042_batch_a/minimax_workbuddy_minimax-m4/case3_mcu_pwm_adc/report.html`",
+  "passed": true,
+  "turns": 8,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "check_environment",
+      "arguments": {},
+      "result_summary": "{\"version\":\"0.4.0\",\"lceda_cli_path\":\"<lceda-cli>\",\"ngspice_path\":\"<ngspice-bin>\",\"offline_eprj3_ready\":true,\"ngspice_ready\":true}",
+      "ok": true,
+      "duration_ms": 1489.36
+    },
+    {
+      "step": 2,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "runs/bench_v042_batch_a/minimax_workbuddy_minimax-m4/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3"
+      },
+      "result_summary": "components=7, nets=7",
+      "ok": true,
+      "duration_ms": 29.3
+    },
+    {
+      "step": 3,
+      "tool_name": "resolve_spice_models",
+      "arguments": {
+        "path": "runs/bench_v042_batch_a/minimax_workbuddy_minimax-m4/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3"
+      },
+      "result_summary": "{\"models\":[{\"designator\":\"R_G\",\"raw_value\":\"100\",\"part_type\":\"resistor\",\"spice_prefix\":\"R\",\"model_name\":\"100\",\"subckt_or_model_card\":\"\",\"confidence\":\"passive_native\",\"assumptions\":[],\"pin_order\":[\"1\",\"2\"]},{\"designator\":\"Q1\",\"raw_value\":...",
+      "ok": true,
+      "duration_ms": 14.87
+    },
+    {
+      "step": 4,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "runs/bench_v042_batch_a/minimax_workbuddy_minimax-m4/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "GND",
+            "node_pos": "PWM_IN",
+            "params": {
+              "v1": "0",
+              "v2": "5",
+              "freq": "20k",
+              "duty": "0.5",
+              "tr": "10n",
+              "tf": "10n"
+            }
+          },
+          {
+            "kind": "dc",
+            "name": "V_BUS",
+            "node_neg": "GND",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": "12"
+            }
+          }
+        ],
+        "supply_v": 12,
+        "targets": [
+          {
+            "max_value": 50,
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%"
+          },
+          {
+            "name": "dc_voltage",
+            "node": "ADC_PIN",
+            "target_value": 1,
+            "unit": "V"
+          }
+        ]
+      },
+      "result_summary": "ok=True, metrics=2, topology_findings=3",
+      "ok": true,
+      "duration_ms": 4209.08
+    },
+    {
+      "step": 5,
+      "tool_name": "apply_topology_patch_and_verify",
+      "arguments": {
+        "actions": [
+          {
+            "designator_prefix": "SNUB1",
+            "kind": "rc_snubber",
+            "reason": "Damp the L1/C_PAR resonant ringing on the drain node during 20kHz inductive switching; 47 ohm + 10nF provides critical damping of the VDS LC tank and clamps turn-off overshoot.",
+            "return_net": "GND",
+            "target_net": "VDS",
+            "values": {
+              "R": "47",
+              "C": "10nF"
+            }
+          }
+        ],
+        "path": "runs/bench_v042_batch_a/minimax_workbuddy_minimax-m4/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "GND",
+            "node_pos": "PWM_IN",
+            "params": {
+              "v1": "0",
+              "v2": "5",
+              "freq": "20k",
+              "duty": "0.5",
+              "tr": "10n",
+              "tf": "10n"
+            }
+          },
+          {
+            "kind": "dc",
+            "name": "V_BUS",
+            "node_neg": "GND",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": "12"
+            }
+          }
+        ],
+        "targets": [
+          {
+            "max_value": 50,
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%"
+          }
+        ]
+      },
+      "result_summary": "verified=True, added=['R_SNUB1', 'C_SNUB1'], metrics=1/1 passed",
+      "ok": true,
+      "duration_ms": 3248.73
+    },
+    {
+      "step": 6,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "runs/bench_v042_batch_a/minimax_workbuddy_minimax-m4/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3"
+      },
+      "result_summary": "components=9, nets=8",
+      "ok": true,
+      "duration_ms": 20.45
+    },
+    {
+      "step": 7,
+      "tool_name": "run_circuit_simulation",
+      "arguments": {
+        "path": "runs/bench_v042_batch_a/minimax_workbuddy_minimax-m4/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3",
+        "probe_nodes": [
+          "VDS",
+          "GATE",
+          "ADC_PIN",
+          "V_L"
+        ],
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "GND",
+            "node_pos": "PWM_IN",
+            "params": {
+              "v1": "0",
+              "v2": "5",
+              "freq": "20k",
+              "duty": "0.5",
+              "tr": "10n",
+              "tf": "10n"
+            }
+          },
+          {
+            "kind": "dc",
+            "name": "V_BUS",
+            "node_neg": "GND",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": "12"
+            }
+          }
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"sim_type\":\"tran\",\"netlist\":\"* QingPingDiao SPICE netlist - case3_mcu_pwm_adc\\n.temp 25\\n* --- Components ---\\nR_G PWM_IN GATE 100\\nX_Q1 VDS GATE 0 X_2N7002\\nR_LOAD VBUS V_L 50\\nL1 V_L L1_dcr 10u\\nR_DCR_L1 L1_dcr VDS 0.05\\nC_P...",
+      "ok": true,
+      "duration_ms": 236.53
+    },
+    {
+      "step": 8,
+      "tool_name": "analyze_post_layout_and_yield",
+      "arguments": {
+        "adc_node": "ADC_PIN",
+        "mc_runs": 30,
+        "path": "runs/bench_v042_batch_a/minimax_workbuddy_minimax-m4/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3",
+        "run_adc_cosim": true,
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "GND",
+            "node_pos": "PWM_IN",
+            "params": {
+              "v1": "0",
+              "v2": "5",
+              "freq": "20k",
+              "duty": "0.5",
+              "tr": "10n",
+              "tf": "10n"
+            }
+          },
+          {
+            "kind": "dc",
+            "name": "V_BUS",
+            "node_neg": "GND",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": "12"
+            }
+          }
+        ],
+        "targets": [
+          {
+            "max_value": 50,
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%"
+          }
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"pcb_found\":null,\"post_layout\":null,\"monte_carlo\":[{\"metric_name\":\"overshoot_pct\",\"node\":\"VDS\",\"unit\":\"%\",\"total_runs\":30,\"pass_count\":30,\"yield_pct\":100.0,\"mean\":0.023082,\"std\":0.000715,\"min_val\":0.021471,\"max_val\":0.024314,\"...",
+      "ok": true,
+      "duration_ms": 6428.81
+    },
+    {
+      "step": 9,
+      "tool_name": "generate_diagnostic_report",
+      "arguments": {
+        "output_path": "runs/bench_v042_batch_a/minimax_workbuddy_minimax-m4/case3_mcu_pwm_adc/report.html",
+        "report_data": {
+          "goal_summary": "20kHz PWM 2N7002 inductive low-side switch (L1=10uH, VBUS=12V, R_LOAD=50) exhibited severe VDS ringing/overshoot. Baseline transient diagnosis measured 119.1% VDS overshoot (26.26 Vpp sustained ringing, 11 crossings) driven by the L1/C_PAR underdamped tank. A real schematic-level RC snubber (R_SNUB1=47 ohm, C_SNUB1=10nF, VDS -> SNUB_1 -> GND) was written into P1.esch2 and verified from disk: overshoot fell from 119.08% to 0.0231% (target <= 50% PASS), VDS peak clamps to 12.0V (min 0.42V), with 100% Monte Carlo yield over 30 runs (Cpk >> 1.33, mean 0.0231%, std 0.00072%). No fatal topology defects were found, so auto-fix was permitted. Note: ADC_PIN swings 11.44-12.0V (R_SENSE=10k / C_ADC=100nF provide no attenuation) and saturates a 3.3V/12-bit ADC; a resistive divider is recommended before the MCU pin.",
+          "passed": true,
+          "project_name": "case3_mcu_pwm_adc"
+        }
+      },
+      "result_summary": "ok=True, output_path=runs/bench_v042_batch_a/minimax_workbuddy_minimax-m4/case3_mcu_pwm_adc/report.html, bytes=598295",
+      "ok": true,
+      "duration_ms": 65.7
+    }
+  ],
+  "report_path": "runs/bench_v042_batch_a/minimax_workbuddy_minimax-m4/case3_mcu_pwm_adc/report.html",
+  "eco_applied": true,
+  "error": null,
+  "duration_s": 64.278
+}

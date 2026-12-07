@@ -376,3 +376,42 @@ def test_hunt_worst_corners_includes_load_boundary_corners() -> None:
     assert by_name["Load_Heavy"].metrics[0].measured == pytest.approx(10.0 * 50.0 / 150.0, rel=1e-2)
     assert by_name["Load_Light"].passed is False
     assert by_name["Load_Heavy"].passed is False
+
+
+def test_evaluate_targets_one_sided_upper_bound_not_penalized_by_tolerance() -> None:
+    """One-sided upper-bound metrics (e.g., overshoot_pct <= 50%) must PASS when below max_value
+    even if an LLM supplies target_value=50 and tolerance_pct=0."""
+    t = np.linspace(0.0, 1e-4, 200)
+    # 12 V nominal with ~25% overshoot peak (15 V)
+    v_ok = 12.0 + 3.0 * np.exp(-t / 1e-5) * np.sin(2.0 * math.pi * 1e5 * t)
+    sim_ok = SimulationResult(
+        ok=True,
+        sim_type="tran",
+        x_label="time",
+        x_values=t.tolist(),
+        waveforms={"v(vds)": v_ok.tolist()},
+    )
+    target = MetricTarget(
+        name="overshoot_pct",
+        node="VDS",
+        target_value=50.0,
+        unit="%",
+        tolerance_pct=0.0,
+        max_value=50.0,
+    )
+    eval_ok = evaluate_targets(sim_ok, [target])[0]
+    assert eval_ok.passed is True
+    assert eval_ok.measured < 50.0
+
+    # 12 V nominal with ~75% overshoot peak (21 V) -> must FAIL (> 50%)
+    v_bad = 12.0 + 9.0 * np.exp(-t / 1e-5) * np.sin(2.0 * math.pi * 1e5 * t)
+    sim_bad = SimulationResult(
+        ok=True,
+        sim_type="tran",
+        x_label="time",
+        x_values=t.tolist(),
+        waveforms={"v(vds)": v_bad.tolist()},
+    )
+    eval_bad = evaluate_targets(sim_bad, [target])[0]
+    assert eval_bad.passed is False
+    assert eval_bad.measured > 50.0
