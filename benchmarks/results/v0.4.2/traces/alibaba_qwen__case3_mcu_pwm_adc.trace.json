@@ -1,0 +1,205 @@
+{
+  "ok": true,
+  "provider": "alibaba_qwen",
+  "model": "qwen-cn/qwen4-max",
+  "project_path": "runs/bench_v042_qwen4max/alibaba_qwen_qwen-cn_qwen4-max/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3",
+  "goal": "Simulate the 20kHz PWM 2N7002 MOSFET inductive switching driver (L1=10uH, VBUS=12V) exhibiting strong VDS ringing/overshoot, apply real schematic-level RC snubber topology write-back (R_SNUB1=47, C_SNUB1=10nF) onto VDS-GND in .esch2 to slash transient VDS overshoot below 50% (overshoot_pct <= 50%), and generate STM32/ESP32 ADC sample-cycle and C99 IIR firmware code.",
+  "final_answer": "All done. Full workflow completed with real schematic write-back and verified simulation. Summary:\n\n## Diagnosis → Fix → Verification\n\n**Baseline (tran, VBUS=12V DC, PWM 0→5V @ 20kHz/50% duty):**\n- VDS overshoot: **119.1%** (target ≤50%) — FAIL\n- Root cause: `EXCESSIVE_RINGING` — underdamped L1 (10µH) / C_PAR (1nF) resonance at MOSFET turn-off, 11 zero-crossings, **26.3 Vpp** ringing on VDS\n- Worst corner (Load_Heavy, R_LOAD=25Ω): 300.6% overshoot; sensitivity ranking confirmed passive value tuning alone (best: R_LOAD −7.7%) could never close a 138% error gap → topology patch required\n\n**ECO applied to disk (`P1.esch2`, backup saved as `.esch2.bak`):**\n- Inserted real components **R_SNUB1 = 47Ω** and **C_SNUB1 = 10nF** in series from **VDS → SNUB_1 → GND** (new net `SNUB_1` created)\n\n**Post-patch verification:**\n- VDS overshoot: **0.023%** ✅ PASS (≤50%), ringing eliminated\n- Monte Carlo (30 runs): **100% yield**, mean 0.0231%, σ 0.0007%, max 0.0243% — enormous margin\n\n## ADC / Firmware Co-Simulation (12-bit, Vref=3.3V, α=0.15)\n\n⚠️ **Hardware caveat found by co-sim:** ADC_PIN sits at **11.4–12.0V** (R_SENSE=10k feeds VDS directly into C_ADC=100nF) — far above the 3.3V ADC full-scale, so the quantized output clamps at 3.3V. **Add a divider (e.g., 30kΩ/10kΩ → 12V→3.0V) before the MCU pin** in the next revision. Raw ripple 0.281 Vpp → filtered 0 Vpp (100% reduction with α=0.15).\n\n**Sample-cycle recommendation (STM32/ESP32):**\n- PWM period = 50µs; ADC front-end τ = R_SENSE·C_ADC = 1ms (fc ≈ 159Hz), so the RC already averages the PWM — sample **synchronously mid-on-time (~12.5µs after PWM rising edge)** via timer trigger (STM32 TIM1 CC4 → ADC injected trigger; ESP32: LEDC-synced timer ISR) to avoid switching-edge noise.\n- Sample at ≥1kS/s, apply IIR α=0.15 → effective noise bandwidth ≈ 40Hz, settling ~30 samples (~30ms).\n\n**C99 IIR filter (matches co-sim α=0.15, Q15 fixed-point):**\n\n```c\n/* qpd_iir.c — C99, 12-bit ADC, alpha = 0.15 (Q15: 4915/32768) */\n#include <stdint.h>\n\n#define IIR_ALPHA_Q15  4915          /* 0.15 * 32768 */\n#define IIR_SHIFT      15\n\ntypedef struct { int32_t acc; uint8_t primed; } qpd_iir_t;\n\nuint16_t qpd_iir_step(qpd_iir_t *f, uint16_t adc_raw) /* 0..4095 */\n{\n    int32_t x = (int32_t)adc_raw << IIR_SHIFT;\n    if (!f->primed) { f->acc = x; f->primed = 1; }   /* seed, no startup ramp */\n    f->acc += (int32_t)(((int64_t)(x - f->acc) * IIR_ALPHA_Q15) >> IIR_SHIFT);\n    return (uint16_t)(f->acc >> IIR_SHIFT);\n}\n/* STM32: call from ADC EOC IRQ triggered by TIM1 @ 20kHz, mid-on-time.\n   ESP32: call from LEDC-synced esp_timer callback; adc1_get_raw() then filter.\n   LSB = 3.3V/4096 = 0.806 mV (matches co-sim effective_lsb_mv). */\n```\n\n## Deliverables\n- 📄 Report: `runs/bench_v042_qwen4max/alibaba_qwen_qwen-cn_qwen4-max/case3_mcu_pwm_adc/report.html` (interactive, with waveforms, sensitivity, corners, Monte Carlo, ECO record)\n- 🔧 Modified schematic: `project/sch/Schematic1/P1.esch2` (+ `.bak` backup)\n- 📝 Netlist: `report.cir`\n\nRemaining advisory (non-blocking): 100nF decoupling recommended on VBUS and PWM_IN rails; add the ADC input divider before connecting to a real MCU.",
+  "passed": true,
+  "turns": 6,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "check_environment",
+      "arguments": {},
+      "result_summary": "{\"version\":\"0.4.0\",\"lceda_cli_path\":\"<lceda-cli>\",\"ngspice_path\":\"<ngspice-bin>\",\"offline_eprj3_ready\":true,\"ngspice_ready\":true}",
+      "ok": true,
+      "duration_ms": 1457.27
+    },
+    {
+      "step": 2,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "runs/bench_v042_qwen4max/alibaba_qwen_qwen-cn_qwen4-max/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3"
+      },
+      "result_summary": "components=7, nets=7",
+      "ok": true,
+      "duration_ms": 30.47
+    },
+    {
+      "step": 3,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "runs/bench_v042_qwen4max/alibaba_qwen_qwen-cn_qwen4-max/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "name": "V_VBUS",
+            "node_pos": "VBUS",
+            "node_neg": "0",
+            "kind": "dc",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "name": "V_PWM",
+            "node_pos": "PWM_IN",
+            "node_neg": "0",
+            "kind": "pulse",
+            "params": {
+              "v1": 0,
+              "v2": 5,
+              "td": "0",
+              "tr": "10n",
+              "tf": "10n",
+              "per": "50u",
+              "pw": "25u"
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "max_value": 50,
+            "unit": "%"
+          }
+        ],
+        "supply_v": 12
+      },
+      "result_summary": "ok=True, metrics=1, topology_findings=3",
+      "ok": true,
+      "duration_ms": 4219.69
+    },
+    {
+      "step": 4,
+      "tool_name": "apply_topology_patch_and_verify",
+      "arguments": {
+        "path": "runs/bench_v042_qwen4max/alibaba_qwen_qwen-cn_qwen4-max/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3",
+        "actions": [
+          {
+            "kind": "rc_snubber",
+            "target_net": "VDS",
+            "return_net": "GND",
+            "values": {
+              "R": "47",
+              "C": "10n"
+            },
+            "designator_prefix": "SNUB1",
+            "reason": "Damp underdamped L1(10uH)/C_PAR(1nF) resonance causing 119% VDS overshoot and 26.3Vpp ringing at 20kHz PWM turn-off; RC snubber R=47ohm, C=10nF from VDS to GND reduces overshoot below 50%."
+          }
+        ],
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V_VBUS",
+            "node_neg": "0",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "0",
+            "node_pos": "PWM_IN",
+            "params": {
+              "v1": 0,
+              "v2": 5,
+              "td": "0",
+              "tr": "10n",
+              "tf": "10n",
+              "per": "50u",
+              "pw": "25u"
+            }
+          }
+        ],
+        "targets": [
+          {
+            "max_value": 50,
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%"
+          }
+        ],
+        "backup": true
+      },
+      "result_summary": "verified=True, added=['R_SNUB1', 'C_SNUB1'], metrics=1/1 passed",
+      "ok": true,
+      "duration_ms": 3201.53
+    },
+    {
+      "step": 5,
+      "tool_name": "analyze_post_layout_and_yield",
+      "arguments": {
+        "path": "runs/bench_v042_qwen4max/alibaba_qwen_qwen-cn_qwen4-max/case3_mcu_pwm_adc/project/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V_VBUS",
+            "node_neg": "0",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "0",
+            "node_pos": "PWM_IN",
+            "params": {
+              "pw": "25u",
+              "per": "50u",
+              "td": "0",
+              "tf": "10n",
+              "tr": "10n",
+              "v1": 0,
+              "v2": 5
+            }
+          }
+        ],
+        "targets": [
+          {
+            "max_value": 50,
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%"
+          }
+        ],
+        "run_adc_cosim": true,
+        "adc_node": "ADC_PIN",
+        "mc_runs": 30
+      },
+      "result_summary": "{\"ok\":true,\"pcb_found\":null,\"post_layout\":null,\"monte_carlo\":[{\"metric_name\":\"overshoot_pct\",\"node\":\"VDS\",\"unit\":\"%\",\"total_runs\":30,\"pass_count\":30,\"yield_pct\":100.0,\"mean\":0.023082,\"std\":0.000715,\"min_val\":0.021471,\"max_val\":0.024314,\"...",
+      "ok": true,
+      "duration_ms": 6157.35
+    },
+    {
+      "step": 6,
+      "tool_name": "generate_diagnostic_report",
+      "arguments": {
+        "report_data": {
+          "project_name": "case3_mcu_pwm_adc",
+          "goal_summary": "20kHz PWM 2N7002 inductive driver (L1=10uH, VBUS=12V): baseline VDS overshoot 119.1% with 26.3Vpp ringing (11 crossings). Applied real schematic-level RC snubber write-back R_SNUB1=47ohm + C_SNUB1=10nF (VDS->SNUB_1->GND) into P1.esch2; verified overshoot 0.023% (<=50% PASS). Monte Carlo 30 runs: 100% yield. ADC co-sim (12-bit, Vref=3.3V, IIR alpha=0.15): raw ADC_PIN 11.4-12V exceeds 3.3V full-scale and clamps - external divider (e.g. 30k/10k) required before STM32/ESP32 ADC pin; firmware sample-cycle and C99 IIR recommendations included.",
+          "passed": true
+        },
+        "output_path": "runs/bench_v042_qwen4max/alibaba_qwen_qwen-cn_qwen4-max/case3_mcu_pwm_adc/report.html"
+      },
+      "result_summary": "ok=True, output_path=runs/bench_v042_qwen4max/alibaba_qwen_qwen-cn_qwen4-max/case3_mcu_pwm_adc/report.html, bytes=541808",
+      "ok": true,
+      "duration_ms": 40.1
+    }
+  ],
+  "report_path": "runs/bench_v042_qwen4max/alibaba_qwen_qwen-cn_qwen4-max/case3_mcu_pwm_adc/report.html",
+  "eco_applied": true,
+  "error": null,
+  "duration_s": 67.85
+}
