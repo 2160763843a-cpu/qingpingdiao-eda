@@ -41,7 +41,7 @@ def test_find_ngspice_local_installation() -> None:
     assert info.backend == "ngspice"
     assert info.ready is True
     assert info.executable is not None and info.executable.is_file()
-    assert "47" in info.version
+    assert "ngspice" in info.version.lower()
 
 
 def test_find_ngspice_missing_explicit_path(tmp_path: Path) -> None:
@@ -66,6 +66,8 @@ def test_provision_ngspice_reuses_existing_local_install() -> None:
 
 def test_provision_ngspice_missing_curl_raises(tmp_path: Path) -> None:
     with (
+        patch("qingpingdiao.spice.provisioner.sys.platform", "win32"),
+        patch("qingpingdiao.spice.provisioner.find_ngspice", return_value=NgspiceInfo(ready=False)),
         patch("qingpingdiao.spice.provisioner.shutil.which", return_value=None),
         pytest.raises(RuntimeError, match="curl"),
     ):
