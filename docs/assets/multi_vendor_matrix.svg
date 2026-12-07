@@ -1,7 +1,7 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 395" width="840" height="395" font-family="Segoe UI, system-ui, -apple-system, sans-serif">
-  <rect width="840" height="395" rx="12" fill="#0f172a"/>
-  <text x="24" y="34" fill="#f8fafc" font-size="18" font-weight="700">清平调 v0.4.2 多厂商模型实测通过率总览（8/8 厂商 100% 全绿 · 36/36 闭环）</text>
-  <text x="24" y="54" fill="#94a3b8" font-size="12">绿色：DeepSeek 官方直连（Case 1-4 &amp; Case 6-9 Pro 均 100%） · 蓝色：v0.4.2 本地网关实测 100% · 琥珀：v0.2.0 历史归档</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 425" width="840" height="425" font-family="Segoe UI, system-ui, -apple-system, sans-serif">
+  <rect width="840" height="425" rx="12" fill="#0f172a"/>
+  <text x="24" y="34" fill="#f8fafc" font-size="18" font-weight="700">清平调 v0.4.2 多厂商实测总览（10 家唯一厂商 · 9/10 全绿 · 39/40 = 97.5%）</text>
+  <text x="24" y="54" fill="#94a3b8" font-size="12">绿色：官方直连认证（DeepSeek / 字节豆包） · 蓝色：v0.4.2 本地网关实测 100% · 琥珀：单次长上下文超时</text>
   <text x="24" y="93" fill="#e2e8f0" font-size="12">DeepSeek (官方直连 · Case 6-9 Pro)</text>
   <rect x="295" y="78" width="420" height="20" rx="5" fill="#1e293b"/>
   <rect x="295" y="78" width="420.0" height="20" rx="5" fill="#10b981"/>
@@ -10,36 +10,40 @@
   <rect x="295" y="108" width="420" height="20" rx="5" fill="#1e293b"/>
   <rect x="295" y="108" width="420.0" height="20" rx="5" fill="#10b981"/>
   <text x="728" y="123" fill="#f8fafc" font-size="12" font-weight="600">4/4 (100%)</text>
-  <text x="24" y="153" fill="#e2e8f0" font-size="12">Google Gemini 4 (网关 · v0.4.2)</text>
+  <text x="24" y="153" fill="#e2e8f0" font-size="12">OpenAI GPT-6.1 (网关 · v0.4.2)</text>
   <rect x="295" y="138" width="420" height="20" rx="5" fill="#1e293b"/>
   <rect x="295" y="138" width="420.0" height="20" rx="5" fill="#38bdf8"/>
   <text x="728" y="153" fill="#f8fafc" font-size="12" font-weight="600">4/4 (100%)</text>
-  <text x="24" y="183" fill="#e2e8f0" font-size="12">Moonshot Kimi (网关 · v0.4.2)</text>
+  <text x="24" y="183" fill="#e2e8f0" font-size="12">Google Gemini 4 (网关 · v0.4.2)</text>
   <rect x="295" y="168" width="420" height="20" rx="5" fill="#1e293b"/>
   <rect x="295" y="168" width="420.0" height="20" rx="5" fill="#38bdf8"/>
   <text x="728" y="183" fill="#f8fafc" font-size="12" font-weight="600">4/4 (100%)</text>
-  <text x="24" y="213" fill="#e2e8f0" font-size="12">Zhipu GLM (网关 · v0.4.2)</text>
+  <text x="24" y="213" fill="#e2e8f0" font-size="12">Moonshot Kimi (网关 · v0.4.2)</text>
   <rect x="295" y="198" width="420" height="20" rx="5" fill="#1e293b"/>
   <rect x="295" y="198" width="420.0" height="20" rx="5" fill="#38bdf8"/>
   <text x="728" y="213" fill="#f8fafc" font-size="12" font-weight="600">4/4 (100%)</text>
-  <text x="24" y="243" fill="#e2e8f0" font-size="12">MiniMax (网关 · v0.4.2)</text>
+  <text x="24" y="243" fill="#e2e8f0" font-size="12">Zhipu GLM (网关 · v0.4.2)</text>
   <rect x="295" y="228" width="420" height="20" rx="5" fill="#1e293b"/>
   <rect x="295" y="228" width="420.0" height="20" rx="5" fill="#38bdf8"/>
   <text x="728" y="243" fill="#f8fafc" font-size="12" font-weight="600">4/4 (100%)</text>
-  <text x="24" y="273" fill="#e2e8f0" font-size="12">Xiaomi MiMo (网关 · v0.4.2)</text>
+  <text x="24" y="273" fill="#e2e8f0" font-size="12">MiniMax (网关 · v0.4.2)</text>
   <rect x="295" y="258" width="420" height="20" rx="5" fill="#1e293b"/>
   <rect x="295" y="258" width="420.0" height="20" rx="5" fill="#38bdf8"/>
   <text x="728" y="273" fill="#f8fafc" font-size="12" font-weight="600">4/4 (100%)</text>
-  <text x="24" y="303" fill="#e2e8f0" font-size="12">StepFun 阶跃 (网关 · v0.4.2)</text>
+  <text x="24" y="303" fill="#e2e8f0" font-size="12">Xiaomi MiMo (网关 · v0.4.2)</text>
   <rect x="295" y="288" width="420" height="20" rx="5" fill="#1e293b"/>
   <rect x="295" y="288" width="420.0" height="20" rx="5" fill="#38bdf8"/>
   <text x="728" y="303" fill="#f8fafc" font-size="12" font-weight="600">4/4 (100%)</text>
-  <text x="24" y="333" fill="#e2e8f0" font-size="12">Tencent 混元 (网关 · v0.4.2)</text>
+  <text x="24" y="333" fill="#e2e8f0" font-size="12">StepFun 阶跃 (网关 · v0.4.2)</text>
   <rect x="295" y="318" width="420" height="20" rx="5" fill="#1e293b"/>
   <rect x="295" y="318" width="420.0" height="20" rx="5" fill="#38bdf8"/>
   <text x="728" y="333" fill="#f8fafc" font-size="12" font-weight="600">4/4 (100%)</text>
-  <text x="24" y="363" fill="#e2e8f0" font-size="12">Alibaba Qwen (网关 · v0.2.0 历史)</text>
+  <text x="24" y="363" fill="#e2e8f0" font-size="12">Tencent 混元 (网关 · v0.4.2)</text>
   <rect x="295" y="348" width="420" height="20" rx="5" fill="#1e293b"/>
-  <rect x="295" y="348" width="315.0" height="20" rx="5" fill="#f59e0b"/>
-  <text x="728" y="363" fill="#f8fafc" font-size="12" font-weight="600">3/4 (75%)</text>
+  <rect x="295" y="348" width="420.0" height="20" rx="5" fill="#38bdf8"/>
+  <text x="728" y="363" fill="#f8fafc" font-size="12" font-weight="600">4/4 (100%)</text>
+  <text x="24" y="393" fill="#e2e8f0" font-size="12">Volcengine 字节豆包 (官方直连)</text>
+  <rect x="295" y="378" width="420" height="20" rx="5" fill="#1e293b"/>
+  <rect x="295" y="378" width="315.0" height="20" rx="5" fill="#f59e0b"/>
+  <text x="728" y="393" fill="#f8fafc" font-size="12" font-weight="600">3/4 (75%)</text>
 </svg>
