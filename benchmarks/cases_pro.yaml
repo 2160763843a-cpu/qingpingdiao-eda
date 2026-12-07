@@ -74,7 +74,8 @@ cases:
     Apply DC VMOT=12V at VMOT, V5L=5V at V5_LOGIC, and 20kHz PWM pulse VPWM (0V->5V, td=2u, tr=20n, tf=20n,
     pw=25u, per=50u) at PWM_A. Run transient simulation (tran_step=50n, tran_stop=100u) to capture inductive
     turn-off ringing on SW_A, then insert an RC snubber (rc_snubber: 47 ohm + 10nF) between SW_A and GND via
-    apply_topology_patch_and_verify so SW_A overshoot_pct <= 50% (target_value=12V), and generate an HTML report.
+    apply_topology_patch_and_verify so SW_A overshoot_pct <= 50% (target_value=12V), run Post-Layout PCB
+    parasitic extraction and Monte Carlo yield via analyze_post_layout_and_yield, and generate an HTML report.
   expected_metrics:
     overshoot_pct:
       node: SW_A

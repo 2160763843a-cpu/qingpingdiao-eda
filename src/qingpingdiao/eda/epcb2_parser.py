@@ -193,11 +193,22 @@ def parse_epcb2(pcb_path: str | Path) -> PcbParasiticModel:
             thickness = body.get("thickness")
             permittivity = body.get("permittivity")
             material = str(body.get("material") or "").upper()
+            # Layer 5/6 are Top/Bottom SolderMask (~0.394 mil = 0.01 mm, er≈3.3), NOT FR4 core.
+            is_solder_mask = '"LAYER_PHYS",5]' in rec_id or '"LAYER_PHYS",6]' in rec_id
             if isinstance(thickness, (int, float)) and thickness > 0:
                 if '"LAYER_PHYS",1]' in rec_id or '"LAYER_PHYS",2]' in rec_id:
                     stackup.copper_thickness_mil = float(thickness)
                     stackup.copper_oz = round(float(thickness) / 1.379, 2)
-                elif "FR4" in material or (isinstance(permittivity, (int, float)) and permittivity >= 2.0):
+                elif not is_solder_mask and (
+                    "FR4" in material
+                    or "CORE" in material
+                    or "PREPREG" in material
+                    or (
+                        isinstance(permittivity, (int, float))
+                        and permittivity >= 2.0
+                        and float(thickness) >= 2.0
+                    )
+                ):
                     stackup.dielectric_thickness_mil = float(thickness)
                     if isinstance(permittivity, (int, float)) and permittivity > 0:
                         stackup.dielectric_er = float(permittivity)

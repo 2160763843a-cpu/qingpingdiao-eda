@@ -507,12 +507,23 @@ def evaluate_targets(
                 failures.append(f"measured {measured:g} != target {target.target_value:g}")
 
         passed = len(failures) == 0
+        if is_one_sided_upper:
+            # For upper-bound metrics (e.g., overshoot_pct <= 50%), percentage error relative
+            # to the ceiling is misleading (0.1% vs 50% would look like "-99.8% error").
+            error_pct = None
         if passed:
-            err_str = f" ({error_pct:+.2f}%)" if error_pct is not None else ""
-            detail = (
-                f"PASS: measured {measured:.4g}{target.unit} vs "
-                f"target {target.target_value:.4g}{target.unit}{err_str}"
-            )
+            if is_one_sided_upper and target.max_value is not None:
+                margin = float(target.max_value) - measured
+                detail = (
+                    f"PASS: measured {measured:.4g}{target.unit} <= "
+                    f"{target.max_value:g}{target.unit} (margin +{margin:.4g}{target.unit})"
+                )
+            else:
+                err_str = f" ({error_pct:+.2f}%)" if error_pct is not None else ""
+                detail = (
+                    f"PASS: measured {measured:.4g}{target.unit} vs "
+                    f"target {target.target_value:.4g}{target.unit}{err_str}"
+                )
         else:
             detail = (
                 f"FAIL: measured {measured:.4g}{target.unit} "

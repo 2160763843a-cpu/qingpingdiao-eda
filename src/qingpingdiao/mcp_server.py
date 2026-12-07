@@ -808,10 +808,34 @@ def analyze_post_layout_and_yield(
     # 3. Optional 12-bit ADC + C99 IIR co-simulation overlay
     adc_cosim_dict: dict[str, Any] | None = None
     if run_adc_cosim:
+        # If stimuli only contain DC/AC sources (no time-varying sin/pulse/pwl), convert the AC
+        # stimulus into a realistic transient sine ripple source around its DC bias so ngspice
+        # produces a genuine time-domain waveform instead of a flat DC line.
+        has_time_varying = any(
+            str(s.get("kind", "")).lower() in {"sin", "sine", "pulse", "pwl"}
+            for s in effective_stimuli
+        )
+        tran_stimuli: list[dict[str, Any]] = []
+        for s in effective_stimuli:
+            if not has_time_varying and str(s.get("kind", "")).lower() == "ac":
+                p = dict(s.get("params") or {})
+                dc_bias = float(p.get("dc", 1.65))
+                tran_stimuli.append(
+                    {
+                        "name": s.get("name", "VSIG"),
+                        "node_pos": s.get("node_pos", "VIN"),
+                        "node_neg": s.get("node_neg", "0"),
+                        "kind": "sine",
+                        "params": {"vo": dc_bias, "va": 0.35, "freq": 800.0},
+                    }
+                )
+            else:
+                tran_stimuli.append(s)
+
         tran_req = _build_simulation_request(
             model,
             sim_type="tran",
-            stimuli=effective_stimuli,
+            stimuli=tran_stimuli,
             probe_nodes=[adc_node],
         )
         tran_res = sim_runner.run_schematic(model, resolved, tran_req, param_overrides=param_overrides)

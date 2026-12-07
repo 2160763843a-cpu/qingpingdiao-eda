@@ -7,7 +7,6 @@ gracefully falls back to the offline catalog without raising errors.
 """
 from __future__ import annotations
 
-import math
 from typing import Any
 
 from qingpingdiao.analysis.schemas import BomEcoItem
@@ -33,15 +32,32 @@ _LCSC_RESISTOR_0603_BASIC: dict[float, tuple[str, str, float]] = {
     2000.0: ("C22975", "0603WAF2001T5E", 0.005),
     2200.0: ("C4190", "0603WAF2201T5E", 0.005),
     2400.0: ("C22995", "0603WAF2401T5E", 0.006),
+    2700.0: ("C13167", "0603WAF2701T5E", 0.005),
+    3000.0: ("C22979", "0603WAF3001T5E", 0.005),
     3300.0: ("C22978", "0603WAF3301T5E", 0.005),
+    3900.0: ("C23018", "0603WAF3901T5E", 0.005),
     4700.0: ("C23162", "0603WAF4701T5E", 0.005),
     5100.0: ("C23186", "0603WAF5101T5E", 0.005),
+    6800.0: ("C23212", "0603WAF6801T5E", 0.005),
+    7500.0: ("C23241", "0603WAF7501T5E", 0.005),
+    8200.0: ("C23254", "0603WAF8201T5E", 0.005),
     10000.0: ("C25804", "0603WAF1002T5E", 0.005),
+    12000.0: ("C22790", "0603WAF1202T5E", 0.005),
     15000.0: ("C22809", "0603WAF1502T5E", 0.005),
+    18000.0: ("C22828", "0603WAF1802T5E", 0.005),
     20000.0: ("C4184", "0603WAF2002T5E", 0.005),
     22000.0: ("C31850", "0603WAF2202T5E", 0.005),
+    24000.0: ("C22959", "0603WAF2402T5E", 0.005),
+    27000.0: ("C22967", "0603WAF2702T5E", 0.005),
+    30000.0: ("C22977", "0603WAF3002T5E", 0.005),
     33000.0: ("C4216", "0603WAF3302T5E", 0.005),
+    39000.0: ("C23017", "0603WAF3902T5E", 0.005),
+    43000.0: ("C23151", "0603WAF4302T5E", 0.005),
     47000.0: ("C25819", "0603WAF4702T5E", 0.005),
+    51000.0: ("C23183", "0603WAF5102T5E", 0.005),
+    68000.0: ("C23230", "0603WAF6802T5E", 0.005),
+    75000.0: ("C23240", "0603WAF7502T5E", 0.005),
+    82000.0: ("C23253", "0603WAF8202T5E", 0.005),
     100000.0: ("C25803", "0603WAF1003T5E", 0.005),
 }
 
@@ -116,19 +132,18 @@ def match_lcsc_part(
                 rating="1/10W ±1% 75V",
                 source="offline_catalog",
             )
-        # Fallback synthetic E24 0603 reference
-        decade = math.floor(math.log10(max(val_num, 1.0)))
+        # Never fabricate a synthetic C-part number; honestly mark as unlisted in offline catalog.
         return BomEcoItem(
             designator=designator,
             old_value=old_value,
             new_value=new_value,
             footprint=footprint or "R0603",
-            lcsc_part="LCSC-0603-E24",
-            mpn=f"UNI-ROYAL 0603WAF ({new_value}, 1e{decade})",
-            basic_library=True,
-            unit_price_cny=0.006,
+            lcsc_part="UNLISTED",
+            mpn=f"0603 1% Resistor ({new_value}, verify C-part in LCSC)",
+            basic_library=False,
+            unit_price_cny=None,
             rating="1/10W ±1% 75V",
-            source="offline_catalog",
+            source="offline_unmatched",
         )
 
     if prefix == "C" and val_num is not None:

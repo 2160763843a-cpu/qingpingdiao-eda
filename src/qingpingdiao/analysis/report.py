@@ -398,7 +398,7 @@ def _render_embedded_section(embedded: EmbeddedRecommendation | None) -> str:
     return (
         '<section class="card" id="section-embedded">'
         '<div class="section-head">'
-        "<h2>7. 嵌入式软硬件协同建议 (Embedded Firmware Co-Design)</h2>"
+        "<h2>嵌入式软硬件协同建议 (Embedded Firmware Co-Design)</h2>"
         '<span class="pill pill-info">MCU / ADC FRONT-END</span>'
         "</div>"
         '<div class="kpi-grid kpi-compact">'
@@ -1292,7 +1292,7 @@ def _render_post_layout_section(pl: Any) -> str:
     )
     return (
         '<section class="card" id="section-post-layout">'
-        '<div class="section-head"><h2>7. PCB 走线寄生提取与 Post-Layout 后仿真对比</h2>'
+        '<div class="section-head"><h2>PCB 走线寄生提取与 Post-Layout 后仿真对比</h2>'
         f'<span class="pill pill-info mono">{_esc(pl.stackup_summary or "1oz Cu / FR4")}</span></div>'
         '<p class="section-desc">直接解析嘉立创 .epcb2 铜皮走线（LINE）、过孔（VIA）与层叠物理参数（LAYER_PHYS），反标注入 ngspice 对比 Pre-Layout 与 Post-Layout 指标。</p>'
         f'<h3 class="subhead">提取的 PCB 网络 RLC 寄生参数（{_esc(pl.pcb_name or pl.pcb_file)}）</h3>'
@@ -1403,7 +1403,7 @@ def _render_monte_carlo_section(mc_before: list[Any], mc_after: list[Any]) -> st
         )
     return (
         '<section class="card" id="section-monte-carlo">'
-        '<div class="section-head"><h2>8. 蒙特卡洛量产良率与 Cpk 分布 (Monte Carlo Mass-Production Yield)</h2></div>'
+        '<div class="section-head"><h2>蒙特卡洛量产良率与 Cpk 分布 (Monte Carlo Mass-Production Yield)</h2></div>'
         '<p class="section-desc">按贴片电阻 ±1%、MLCC 电容 ±10%、电感 ±10% 进行独立高斯容差抽样仿真，评估批量生产良率（绿色柱为合格，红色柱为超差，橙色虚线为规格上下限 LSL/USL）。</p>'
         + "".join(blocks)
         + "</section>"
@@ -1455,7 +1455,7 @@ def _render_adc_cosim_section(cosim: Any) -> str:
     )
     return (
         '<section class="card" id="section-adc-cosim">'
-        '<div class="section-head"><h2>9. 嵌入式 12-bit ADC 量化与 C99 IIR 滤波联合仿真 (HW-FW Co-Simulation)</h2>'
+        '<div class="section-head"><h2>嵌入式 12-bit ADC 量化与 C99 IIR 滤波联合仿真 (HW-FW Co-Simulation)</h2>'
         f'<span class="pill pill-pass mono">纹波抑制 {cosim.ripple_reduction_pct:.1f}%</span></div>'
         '<p class="section-desc">将 ngspice 真实模拟瞬态波形送入 12-bit SAR ADC 量化器与生成的 <code>qpd_iir_update()</code> C99 固件滤波器同屏验证。</p>'
         '<div style="display:flex;gap:14px;flex-wrap:wrap;margin-bottom:8px;font-size:12px;">'
@@ -1475,18 +1475,20 @@ def _render_bom_eco_section(bom_items: list[Any]) -> str:
         return ""
     rows = []
     for item in bom_items:
-        basic_badge = (
-            '<span class="pill pill-pass">立创基础库 (免换料费)</span>'
-            if item.basic_library
-            else '<span class="pill pill-warn">扩展库</span>'
-        )
+        if item.basic_library:
+            basic_badge = '<span class="pill pill-pass">立创基础库 (免换料费)</span>'
+        elif item.lcsc_part in {"UNLISTED", "MANUAL_SELECT"}:
+            basic_badge = '<span class="pill pill-warn">待查 (离线库未收录)</span>'
+        else:
+            basic_badge = '<span class="pill pill-warn">扩展库</span>'
         price_txt = f"¥{item.unit_price_cny:.4f}" if item.unit_price_cny is not None else "—"
+        part_txt = "待查" if item.lcsc_part in {"UNLISTED", "MANUAL_SELECT"} else item.lcsc_part
         rows.append(
             "<tr>"
             f'<td class="mono">{_esc(item.designator)}</td>'
             f'<td class="mono">{_esc(item.old_value or "—")} → <strong>{_esc(item.new_value)}</strong></td>'
             f'<td class="mono">{_esc(item.footprint)}</td>'
-            f'<td class="mono">{_esc(item.lcsc_part)}</td>'
+            f'<td class="mono">{_esc(part_txt)}</td>'
             f'<td class="mono">{_esc(item.mpn)}</td>'
             f"<td>{basic_badge}</td>"
             f'<td class="mono">{_esc(item.rating)}</td>'
@@ -1495,14 +1497,125 @@ def _render_bom_eco_section(bom_items: list[Any]) -> str:
         )
     return (
         '<section class="card" id="section-bom-eco">'
-        '<div class="section-head"><h2>10. 立创商城基础库选型与 BOM 改版清单 (LCSC Basic-Library BOM ECO)</h2></div>'
-        '<p class="section-desc">结合参数寻优与 SOA 降额结果，自动匹配立创商城 SMT 基础库真实 C 编号，直接衔接嘉立创 SMT 一键下单。</p>'
+        '<div class="section-head"><h2>立创商城基础库选型与 BOM 改版清单 (LCSC Basic-Library BOM ECO)</h2></div>'
+        '<p class="section-desc">结合参数寻优与 SOA 降额结果，匹配内置立创商城 SMT 基础库精选 C 编号（未收录阻值诚实标注“待查”），辅助嘉立创 SMT 下单。</p>'
         '<div class="table-wrap"><table><thead><tr>'
         "<th>位号</th><th>参数变更</th><th>封装</th><th>立创 C 编号</th>"
         "<th>型号 (MPN)</th><th>库类型</th><th>耐压/功率规格</th><th>参考单价</th>"
         f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
         "</section>"
     )
+
+
+def _render_op_bar_chart_svg(
+    before_metrics: list[MetricEvaluation],
+    after_metrics: list[MetricEvaluation],
+) -> str:
+    """Render a crisp Before-vs-After SVG bar chart for DC operating point (.op) reports."""
+    pairs: list[tuple[str, float | None, float | None, str, bool]] = []
+    after_map = {m.name: m for m in after_metrics}
+    seen: set[str] = set()
+    for b in before_metrics:
+        a = after_map.get(b.name)
+        b_val = None if math.isnan(b.measured) else float(b.measured)
+        a_val = None if (a is None or math.isnan(a.measured)) else float(a.measured)
+        passed = a.passed if a is not None else b.passed
+        pairs.append((b.name, b_val, a_val, b.unit, passed))
+        seen.add(b.name)
+    for a in after_metrics:
+        if a.name not in seen:
+            a_val = None if math.isnan(a.measured) else float(a.measured)
+            pairs.append((a.name, None, a_val, a.unit, a.passed))
+
+    valid_vals = [v for _, b, a, _, _ in pairs for v in (b, a) if v is not None]
+    if not valid_vals:
+        return ""
+
+    max_v = max(abs(v) for v in valid_vals) or 1.0
+    max_v *= 1.18
+    row_h = 64
+    w = 720
+    h = 34 + len(pairs) * row_h + 18
+    pl, pr = 150, 90
+    pw = w - pl - pr
+
+    parts = [
+        f'<svg viewBox="0 0 {w} {h}" style="width:100%;max-width:760px;height:auto;display:block;background:var(--bg);border-radius:10px;border:1px solid var(--border);padding:4px;">',
+        '<text x="16" y="20" fill="#94a3b8" font-size="11">■ 虚线/蓝色：优化前 (Before)　　■ 绿色：优化后 (After)</text>',
+    ]
+    for idx, (name, b_val, a_val, unit, passed) in enumerate(pairs):
+        y0 = 34 + idx * row_h
+        parts.append(
+            f'<text x="16" y="{y0 + 28}" fill="#e2e8f0" font-size="12" font-weight="600">{_esc(name)}</text>'
+        )
+        if b_val is not None:
+            bw = max(4.0, abs(b_val) / max_v * pw)
+            parts.append(
+                f'<rect x="{pl}" y="{y0 + 6}" width="{bw:.1f}" height="18" rx="4" fill="#38bdf8" opacity="0.78"/>'
+                f'<text x="{pl + bw + 8:.1f}" y="{y0 + 19}" fill="#94a3b8" font-size="11">{_fmt_num(b_val)} {_esc(unit)} (Before)</text>'
+            )
+        if a_val is not None:
+            aw = max(4.0, abs(a_val) / max_v * pw)
+            fill = "#22c55e" if passed else "#ef4444"
+            parts.append(
+                f'<rect x="{pl}" y="{y0 + 30}" width="{aw:.1f}" height="18" rx="4" fill="{fill}" opacity="0.92"/>'
+                f'<text x="{pl + aw + 8:.1f}" y="{y0 + 43}" fill="#e2e8f0" font-size="11" font-weight="600">{_fmt_num(a_val)} {_esc(unit)} (After)</text>'
+            )
+    parts.append("</svg>")
+    return "".join(parts)
+
+
+def _render_waveform_or_op_section(data: DiagnosticReportData) -> str:
+    """Render interactive AC/TRAN waveform overlay, or a DC OP bar chart when no curve exists."""
+    has_waveform = bool(data.x_values and (data.before_waveform or data.after_waveform))
+    if has_waveform:
+        return (
+            '<section class="card" id="section-waveforms">'
+            '<div class="section-head">'
+            "<h2>交互式波形叠加对比 (Before vs After Waveform Overlay)</h2>"
+            "<div>"
+            '<button type="button" class="btn btn-sm" id="x-scale-linear">Linear X</button>'
+            '<button type="button" class="btn btn-sm" id="x-scale-log">Log X</button>'
+            "</div></div>"
+            '<p class="section-desc">虚线为优化前波形，实线为优化后波形；鼠标移入画布可读取任意频率/时刻的精确数值。</p>'
+            '<div class="chart-controls">'
+            '<div class="series-toggles" id="series-toggles"></div>'
+            '<span class="muted">悬停查看精确坐标 · 点击图例隐藏/显示曲线</span>'
+            "</div>"
+            '<div class="chart-stage">'
+            '<canvas id="waveform-canvas"></canvas>'
+            '<div class="chart-tooltip" id="waveform-tooltip"></div>'
+            "</div>"
+            "</section>"
+        )
+    op_svg = _render_op_bar_chart_svg(data.before_metrics, data.after_metrics)
+    if not op_svg:
+        return ""
+    return (
+        '<section class="card" id="section-waveforms">'
+        '<div class="section-head">'
+        "<h2>直流工作点前后对比图 (DC Operating Point Comparison)</h2>"
+        '<span class="pill pill-info mono">.OP DC ANALYSIS</span>'
+        "</div>"
+        '<p class="section-desc">本次为直流工作点（.op）仿真，以下柱状图直观展示关键直流指标在优化前后的变化幅度。</p>'
+        f"{op_svg}"
+        "</section>"
+    )
+
+
+def _number_section_headings(html: str) -> str:
+    """Sequentially number every rendered <h2> section heading (1, 2, 3...) without gaps."""
+    import re
+
+    counter = 0
+
+    def _repl(match: re.Match[str]) -> str:
+        nonlocal counter
+        counter += 1
+        title = re.sub(r"^\d+\.\s*", "", match.group(1))
+        return f"<h2>{counter}. {title}</h2>"
+
+    return re.sub(r"<h2>(.*?)</h2>", _repl, html)
 
 
 def render_html_report(
@@ -1619,34 +1732,17 @@ def render_html_report(
 
   <section class="card" id="section-metrics">
     <div class="section-head">
-      <h2>2. 优化前后指标对比 (Before vs After Metrics)</h2>
+      <h2>优化前后指标对比 (Before vs After Metrics)</h2>
     </div>
     <p class="section-desc">对比改参前（Before）与改参后（After）的仿真目标实测值与误差，直观确认是否达标。</p>
     {_render_metrics_table(data.before_metrics, data.after_metrics)}
   </section>
 
-  <section class="card" id="section-waveforms">
-    <div class="section-head">
-      <h2>3. 交互式波形叠加对比 (Before vs After Waveform Overlay)</h2>
-      <div>
-        <button type="button" class="btn btn-sm" id="x-scale-linear">Linear X</button>
-        <button type="button" class="btn btn-sm" id="x-scale-log">Log X</button>
-      </div>
-    </div>
-    <p class="section-desc">虚线为优化前波形，实线为优化后波形；鼠标移入画布可读取任意频率/时刻的精确数值。</p>
-    <div class="chart-controls">
-      <div class="series-toggles" id="series-toggles"></div>
-      <span class="muted">悬停查看精确坐标 · 点击图例隐藏/显示曲线</span>
-    </div>
-    <div class="chart-stage">
-      <canvas id="waveform-canvas"></canvas>
-      <div class="chart-tooltip" id="waveform-tooltip"></div>
-    </div>
-  </section>
+  {_render_waveform_or_op_section(data)}
 
   <section class="card" id="section-sensitivity">
     <div class="section-head">
-      <h2>4. 参数灵敏度龙卷风图 (Parameter Sensitivity Tornado)</h2>
+      <h2>参数灵敏度龙卷风图 (Parameter Sensitivity Tornado)</h2>
     </div>
     <p class="section-desc">逐个微调无源器件 ±5% 计算其对目标指标的影响幅度；条形越长，说明该器件越是决定指标的关键根因。</p>
     {_render_sensitivity_section(data.sensitivity)}
@@ -1654,7 +1750,7 @@ def render_html_report(
 
   <section class="card" id="section-corners-soa">
     <div class="section-head">
-      <h2>5. 最坏情况 Corner 与 SOA 降额校核 (Worst-Case Corners &amp; SOA Derating)</h2>
+      <h2>最坏情况 Corner 与 SOA 降额校核 (Worst-Case Corners &amp; SOA Derating)</h2>
     </div>
     <p class="section-desc">检验电路在极限高低温/容差下的稳定性，并校核每个贴片器件的实际功耗与耐压是否在安全降额范围内。</p>
     <h3 class="subhead">Worst-Case Corners</h3>
@@ -1665,7 +1761,7 @@ def render_html_report(
 
   <section class="card" id="section-topology-eco">
     <div class="section-head">
-      <h2>6. 拓扑诊断与 ECO 变更清单 (Topology Diagnosis &amp; ECO Diff)</h2>
+      <h2>拓扑诊断与 ECO 变更清单 (Topology Diagnosis &amp; ECO Diff)</h2>
     </div>
     <p class="section-desc">列出原理图结构缺陷建议（致命错误会安全拒绝修改）以及已写回 .eprj3 工程的具体器件变更记录。</p>
     <h3 class="subhead">Topology Findings</h3>
@@ -1690,7 +1786,7 @@ def render_html_report(
 </body>
 </html>
 """
-    return html_doc
+    return _number_section_headings(html_doc)
 
 
 def write_html_report(
