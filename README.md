@@ -3,7 +3,7 @@
 [![CI](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml/badge.svg)](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml)
 ![Version](https://img.shields.io/badge/version-v0.4.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)
-![Tests](https://img.shields.io/badge/pytest-250%20passed-22c55e)
+![Tests](https://img.shields.io/badge/pytest-251%20tests-22c55e)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 **参赛赛道：AI Agent 赛道** | `#嘉立创EDA AI生态热身赛` `#嘉立创EDA CLI API AI硬件开发工具生态热身赛`
@@ -35,11 +35,9 @@
 ┌──────────────────┬───────┬──────────────────────────────────────────────────┐
 │ 组件             │ 状态  │ 路径 / 版本                                      │
 ├──────────────────┼───────┼──────────────────────────────────────────────────┤
-│ JLCEDA Pro CLI   │ READY │ D:/lceda-pro/lceda-pro.EXE (JLCEDA Pro           │
-│                  │       │ 4.1.126.e878aa07)                                │
-│ ngspice 仿真内核 │ READY │ D:/EDA                                           │
-│                  │       │ agent/.tools/ngspice/Spice64/bin/ngspice_con.exe │
-│                  │       │ (ngspice-47 : Circuit level simulation program)  │
+│ JLCEDA Pro CLI   │ READY │ <lceda-cli> (JLCEDA Pro 4.1.126.e878aa07)        │
+│ ngspice 仿真内核 │ READY │ <ngspice-bin> (ngspice-47 : Circuit level        │
+│                  │       │ simulation program)                              │
 └──────────────────┴───────┴──────────────────────────────────────────────────┘
 ```
 
@@ -122,7 +120,7 @@ flowchart TB
 3. **两阶段耦合多参数优化、真实原理图拓扑回写与 PCB 后仿真（v0.4.0）**：
    - **两阶段混合多参数耦合优化器（LHS + Powell + E12/E24/E96 离散联合寻优）**：Stage 1 在对数空间执行确定性拉丁超立方多起点搜索与 Powell 多目标优化；Stage 2 在 E12/E24/E96 邻域联合网格/坐标精修并校验 0402/0603/0805 SOA 降额，选出安全裕度最高的真实可采购器件组合。
    - **真实原理图级拓扑回写（`src/qingpingdiao/eda/eprj3_topology_writer.py`）**：支持向 `.esch2` 自动寻位（无重叠 10-grid 槽位）插入真实器件、符号库、导线与网络标签（`decoupling_cap` 去耦电容、`rc_snubber` 吸收网络、`bias_divider` 偏置分压、`series_damping` 串联阻尼），并支持 `lceda-pro` 在线 CLI 写回；对电源-地短路与悬空引脚等 `fatal` 故障严格执行**安全拒改（`safe_to_auto_fix=False`）**。
-   - **PCB 后仿真与立创基础库 BOM 选型**：解析 `.epcb2` 铜线/过孔/层叠 RLC 寄生并反标至关键网络，输出 Pre/Post-Layout 波形对比、蒙特卡洛良率直方图/Cpk 与立创基础库 C 编号 BOM Diff。
+   - **PCB 后仿真与立创基础库 BOM 选型**：解析 `.epcb2` 铜线/过孔/层叠 RLC 寄生并反标至关键网络，输出 Pre/Post-Layout 波形对比、蒙特卡洛良率直方图/Cpk 与立创基础库 C 编号 BOM Diff。**模型边界说明**：`.epcb2` 后仿真采用基于真实走线几何与过孔参数提取的关键网络集总 RLC 寄生反标模型（非全波 3D 电磁场求解）。
    - **嵌入式/混合信号激励协同**：支持 MCU PWM / 阶跃负载瞬态激励，根据调优后的前端阻抗自动反推 STM32/ESP32 ADC 采样周期、IIR/滑动平均系数，支持 12-bit SAR ADC 量化 + C99 滤波联合仿真并生成可直接粘贴的 C99 头文件。
    - **单文件离线交互式 HTML 诊断报告**：内嵌调优前后波形叠加、Tornado 灵敏度排序、SOA 降额表、ECO 变更记录、Pre/Post-Layout 与良率直方图以及固件代码片段，零外部 CDN 依赖。
 4. **“一核双端”多模型高兼容架构**：
@@ -199,6 +197,8 @@ uv run pytest -v
 uv run ruff check src tests examples
 ```
 
+> **测试说明**：全量 251 条测试中含 1–2 条需本机 JLCEDA Pro Bridge 实时连接的集成测试，在无 GUI / CI 环境中会自动 skip，其余 100% PASS。
+
 ---
 
 ## 9 套工业级可运行测试案例说明表（v0.4.0：5 套基础基准 + 4 套 Pro 旗舰压测集）
@@ -208,7 +208,7 @@ uv run ruff check src tests examples
 | 案例 ID | 工业级场景与核心器件 | 验证重点 | 一键复现命令 | 调优/修补前 (Baseline) | 调优/修补后 (Expected) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **`case1_power_regulator`** | **含真实 LC + ESR/DCR 寄生的稳压电源级**<br>`AMS1117-3.3` + `L1(22uH, DCR)` + `C_OUT(100uF, ESR)` + `R_LOAD(100Ω)` + `R1(1.5k)`/`R2(1k)` | 真实电容 ESR / 电感 DCR 寄生注入、OP 稳态、0603/0805 SOA 降额、`-40/25/85°C` 三温扫描、E24 调优与 ECO 回写 | `uv run pytest tests/test_benchmarks_e2e.py -k case1 -v` | `VOUT = 1.319 V` (**FAIL**, 目标 `2.0V ±3%`)；网表自动注入 `R_DCR_L1` 与 `R_ESR_C_OUT` | E24 调优 `R1: 1.5k → 680`；`VOUT ≈ 1.96 V` (**PASS**, 误差 `<2%`)；SOA 与三温扫描 PASS；ECO 落盘复验 PASS |
-| **`case2_opamp_filter`** | **二阶 Sallen-Key 有源低通滤波器**<br>`LM358` + `R1(10k)`/`R2(10k)` + `C1(100nF)`/`C2(10nF)`（缺 `VCC` 去耦电容） | **两阶段耦合多参数优化（`R1`+`R2`）** 同时满足截止频率与通带峰化约束 + **真实 `.esch2` 去耦电容拓扑回写** + Tornado & 蒙特卡洛 | `uv run pytest tests/test_benchmarks_e2e.py -k case2 -v` | `fc ≈ 595 Hz` (**FAIL**, 目标 `1000Hz ±5%`)；`peaking_db ≈ 4.43 dB` (**FAIL**, 上限 `≤ 0.5 dB`)；检出 `MISSING_DECOUPLING` | LHS+Powell+E24 联合调优 `R1: 10k→20k`、`R2: 10k→510`，同时命中 `fc ≈ 998.9 Hz (±5%)` 与 `peaking_db = 0.00 dB (≤ 0.5 dB)`；真实写入 `100nF` 去耦电容至 `.esch2` 并复验 PASS |
+| **`case2_opamp_filter`** | **二阶 Sallen-Key 有源低通滤波器**<br>`LM358` + `R1(10k)`/`R2(10k)` + `C1(100nF)`/`C2(10nF)`（缺 `VCC` 去耦电容） | **两阶段耦合多参数优化（`R1`+`R2`）** 同时满足截止频率与通带峰化约束 + **真实 `.esch2` 去耦电容拓扑回写** + Tornado & 蒙特卡洛 | `uv run pytest tests/test_benchmarks_e2e.py -k case2 -v` | `fc ≈ 595 Hz` (**FAIL**, 目标 `1000Hz ±5%`)；`peaking_db ≈ 4.43 dB` (**FAIL**, 上限 `≤ 0.5 dB`)；检出 `MISSING_DECOUPLING` | LHS+Powell+E24 联合调优 `R1: 10k→20k`、`R2: 10k→1.5k`（`examples/rc_filter_closed_loop.py` 实测：`fc ≈ 1004.75 Hz`, `peaking_db ≈ 0.25 dB`，阻值比更均衡；不同搜索/权重下亦可命中 `R1=20k, R2=510` 得 `fc ≈ 998.9 Hz`, `peaking_db = 0.00 dB`，多组 E24 解均满足 `1000Hz ±5%` & `≤ 0.5 dB`）；真实写入 `100nF` 去耦电容至 `.esch2` 并复验 PASS |
 | **`case3_mcu_pwm_adc`** | **MCU 20kHz PWM MOSFET 感性开关与 RC 吸收网络回写**<br>`2N7002` + `L1(10uH)` + `R_LOAD(50Ω)` + `C_PAR(1nF)` + `R_SENSE(10k)`/`C_ADC` | 20kHz PWM 感性关断尖峰振铃仿真、**真实 `.esch2` `rc_snubber`（`R_SNUB1`+`C_SNUB1`）拓扑回写**、重载复验过冲骤降 + STM32/ESP32 C99 固件协同 | `uv run pytest tests/test_benchmarks_e2e.py -k case3 -v` | `VDS` 关断振铃峰值 `≈ 26.2 V`（12V 母线过冲 `> 118%`，振铃 `≈ 1.53 MHz`） | 真实向 `.esch2` 写入 `47Ω + 10nF` RC 吸收网络并重载复验：`VDS` 峰值与过冲显著压降；自动生成 ADC 采样周期与 `QPD_ADC_FILTER_H` C99 代码 |
 | **`case4_fault_tolerance`** | **复合异常容错压力板**<br>未知私有芯片 `U_UNKNOWN (MY_ASIC_9999)` + 电源地短路 + 悬空输出 | Tier-3 缺失模型识别、`fatal` 级 `POWER_GND_SHORT` & `FLOATING_PIN` 诊断与安全拒改 | `uv run pytest tests/test_benchmarks_e2e.py -k case4 -v` | 含未知芯片、VCC-GND 短路与 `U_UNKNOWN.OUT` 悬空 | `resolve_models()` 标记 `tier3_missing`；`diagnose_topology()` 报 `fatal` 且 `safe_to_auto_fix=False`；拓扑修补返回 `REFUSED (fatal)`，零误改 |
 | **`case5_power_amp_adc`** | **20 器件多级工业子系统 + 已布线 `.epcb2`**<br>`AMS1117`+LC 12V→3.3V 电源级 + `LM358` 二阶 Sallen-Key LPF + MCU ADC 抗混叠前端 + `pcb/PCB1.epcb2` | `.epcb2` 铜线/过孔/层叠 RLC 寄生反标、Pre/Post-Layout 对比、蒙特卡洛量产良率与 Cpk、12-bit SAR ADC + C99 IIR 联合仿真、立创基础库 C 编号 BOM Diff | `uv run pytest tests/test_v03_post_layout_yield_cosim.py -v` | 20 器件原理图 + 已布线 PCB（10 段铜线 + 11 过孔），默认 `R1/R2` 频响偏离目标且存在 252.7 mV ADC 纹波 | 反标 5 条关键网络寄生并输出 Pre/Post-Layout 对比与蒙特卡洛良率/Cpk；匹配立创基础库 `R1→C4184 (20k)`、`R2→C23191 (510)`；12-bit ADC + C99 IIR 将 252.7 mV 纹波抑制至 130.1 mV（**抑制 48.5%**） |

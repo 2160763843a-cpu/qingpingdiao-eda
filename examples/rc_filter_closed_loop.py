@@ -93,6 +93,9 @@ def main() -> int:
             print(f"  Baseline {ev.name}: {ev.measured:.2f} {ev.unit} -> {status}")
 
         print("\n=== Step 3: Optimize R1 & R2 to E24 standard values ===")
+        # Note: Multiple E24 (R1, R2) pairs satisfy fc=1000Hz±5% and peaking<=0.5dB;
+        # the optimizer's log-space balance regularization prefers moderate resistor ratios
+        # (e.g. R1=20k, R2=1.5k -> ratio 13.3:1) over higher-ratio solutions like 20k/510.
         opt_res = optimize_parameters(
             schematic=schematic,
             resolved=resolved,

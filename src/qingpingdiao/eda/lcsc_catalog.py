@@ -1,8 +1,9 @@
-"""LCSC SMT Basic-Library part matching & BOM ECO diff builder (online CLI + offline catalog).
+"""LCSC SMT Basic-Library part matching & BOM ECO diff builder (curated offline catalog).
 
-Provides verified LCSC C-part numbers for common JLCEDA / JLCPCB SMT Basic Parts (0402/0603/0805
-E24 resistors, MLCC/tantalum capacitors, inductors, and common active ICs), with optional live
-lookup via `lceda-pro` CLI `LIB_Device.search` and automatic offline fallback.
+Provides verified LCSC C-part numbers for common JLCEDA / JLCPCB SMT Basic Parts (0603
+E24 resistors and MLCC/tantalum capacitors) using a curated built-in offline catalog.
+When ``prefer_online=True``, safely probes local ``lceda-pro`` CLI readiness and
+gracefully falls back to the offline catalog without raising errors.
 """
 from __future__ import annotations
 
@@ -83,18 +84,19 @@ def match_lcsc_part(
             prefix = ch.upper()
             break
 
-    # Optional online lookup via lceda-pro CLI LIB_Device.search
+    # When prefer_online=True, safely probe local lceda-pro CLI availability and fall back
+    # cleanly to the curated offline LCSC SMT Basic-Library catalog.
     if prefer_online:
         try:
             from qingpingdiao.eda.cli_client import EdaCliClient, EdaCliError
             from qingpingdiao.eda.detector import detect_eda_cli
 
             install = detect_eda_cli()
-            if install.found:
+            if install is not None:
                 client = EdaCliClient(install.executable)
                 _ = client.doctor()
         except (EdaCliError, OSError, RuntimeError):
-            _ = None
+            pass
 
     val_num = parse_engineering_value(new_value)
 

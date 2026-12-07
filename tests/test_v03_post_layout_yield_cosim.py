@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 from pathlib import Path
+from unittest.mock import MagicMock, patch
 
 from qingpingdiao import mcp_server
 from qingpingdiao.analysis.embedded import simulate_adc_firmware_cosim
@@ -10,6 +11,8 @@ from qingpingdiao.analysis.post_layout import run_post_layout_comparison
 from qingpingdiao.analysis.report import write_html_report
 from qingpingdiao.analysis.root_cause import run_monte_carlo_yield
 from qingpingdiao.analysis.schemas import DiagnosticReportData, MetricTarget
+from qingpingdiao.eda.cli_client import EdaCliError
+from qingpingdiao.eda.detector import EdaInstallation
 from qingpingdiao.eda.epcb2_parser import find_project_pcb, parse_epcb2
 from qingpingdiao.eda.eprj3_parser import parse_eprj3_project
 from qingpingdiao.eda.lcsc_catalog import build_bom_eco_items, match_lcsc_part
@@ -148,3 +151,46 @@ def test_mcp_tool10_analyze_post_layout_and_yield_caches_for_report(tmp_path: Pa
     html = out_html.read_text(encoding="utf-8")
     assert "section-post-layout" in html
     assert "section-monte-carlo" in html
+
+
+def test_lcsc_match_prefer_online_graceful_fallback(tmp_path: Path) -> None:
+    """prefer_online=True must handle EdaInstallation, CLI errors, and None without AttributeError."""
+    fake_install = EdaInstallation(
+        executable=tmp_path / "lceda-pro",
+        edition="JLCEDA Pro",
+        version="4.1.126",
+        source_api_supported=True,
+        wait_barriers_supported=True,
+    )
+
+    mock_client_ok = MagicMock()
+    mock_client_ok.doctor.return_value = {"connected": True}
+    with (
+        patch("qingpingdiao.eda.detector.detect_eda_cli", return_value=fake_install),
+        patch("qingpingdiao.eda.cli_client.EdaCliClient", return_value=mock_client_ok),
+    ):
+        item_ok = match_lcsc_part("R1", "20k", old_value="10k", footprint="R0603", prefer_online=True)
+    assert item_ok.lcsc_part == "C4184"
+    assert item_ok.basic_library is True
+    assert item_ok.source == "offline_catalog"
+    mock_client_ok.doctor.assert_called_once()
+
+    mock_client_err = MagicMock()
+    mock_client_err.doctor.side_effect = EdaCliError("BRIDGE_OFFLINE", "Bridge not running")
+    with (
+        patch("qingpingdiao.eda.detector.detect_eda_cli", return_value=fake_install),
+        patch("qingpingdiao.eda.cli_client.EdaCliClient", return_value=mock_client_err),
+    ):
+        item_err = match_lcsc_part("R2", "1.5k", footprint="R0603", prefer_online=True)
+    assert item_err.lcsc_part == "C22843"
+    assert item_err.basic_library is True
+    assert item_err.source == "offline_catalog"
+
+    with patch("qingpingdiao.eda.detector.detect_eda_cli", return_value=None):
+        items_none = build_bom_eco_items(
+            [{"designator": "C3", "old_value": "10nF", "new_value": "100nF", "footprint": "C0603"}],
+            prefer_online=True,
+        )
+    assert len(items_none) == 1
+    assert items_none[0].lcsc_part == "C14663"
+    assert items_none[0].source == "offline_catalog"

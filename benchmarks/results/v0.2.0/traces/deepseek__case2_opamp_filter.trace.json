@@ -13,7 +13,7 @@
       "tool_name": "check_environment",
       "ok": true,
       "duration_ms": 1549.15,
-      "result_summary": "{\"version\":\"0.2.0\",\"lceda_cli_path\":\"D:/lceda-pro/lceda-pro.EXE\",\"ngspice_path\":\"D:/EDA agent/.tools/ngspice/Spice64/bin/ngspice_con.exe\",\"offline_eprj3_ready\":true,\"ngspice_ready\":true}"
+      "result_summary": "{\"version\":\"0.2.0\",\"lceda_cli_path\":\"<lceda-cli>\",\"ngspice_path\":\"<ngspice-bin>\",\"offline_eprj3_ready\":true,\"ngspice_ready\":true}"
     },
     {
       "step": 2,
