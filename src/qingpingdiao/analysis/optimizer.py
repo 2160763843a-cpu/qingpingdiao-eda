@@ -69,6 +69,7 @@ _SMD_RATINGS: tuple[tuple[str, float, float], ...] = (
 )
 
 _SMD_CODE_RE = re.compile(r"(0201|0402|0603|0805|1206|1210|2010|2512)")
+_UUID_HEX_RE = re.compile(r"^[0-9a-fA-F]{16}$|^[0-9a-fA-F]{32}$")
 
 
 def _format_standard_value(value: float, kind: Literal["R", "C", "L"]) -> str:
@@ -383,8 +384,11 @@ def _infer_kind(designator: str) -> Literal["R", "C", "L"]:
 
 
 def _lookup_smd_rating(footprint: str) -> tuple[str | None, float | None, float | None]:
-    """Extract (package_code, rated_power_w, rated_voltage_v) from a footprint string."""
-    match = _SMD_CODE_RE.search(footprint or "")
+    """Extract (package_code, rated_power_w, rated_voltage_v) from a footprint or MPN string."""
+    text = (footprint or "").strip()
+    if not text or _UUID_HEX_RE.fullmatch(text):
+        return None, None, None
+    match = _SMD_CODE_RE.search(text)
     if not match:
         return None, None, None
     code = match.group(1)
@@ -435,8 +439,24 @@ def check_soa_derating(
             continue
 
         category = _infer_category(comp.designator)
-        fp = comp.footprint or comp.attributes.get("Footprint", "")
-        _, rated_p, rated_v = _lookup_smd_rating(fp)
+        fp = (comp.footprint or comp.attributes.get("Footprint", "")).strip()
+        smd_code, rated_p, rated_v = _lookup_smd_rating(fp)
+        if smd_code is None:
+            for mpn_cand in (
+                comp.manufacturer_part,
+                comp.attributes.get("Manufacturer Part", ""),
+                comp.attributes.get("MPN", ""),
+            ):
+                if mpn_cand:
+                    smd_code, rated_p, rated_v = _lookup_smd_rating(mpn_cand)
+                    if smd_code is not None:
+                        break
+
+        display_fp = (
+            smd_code
+            if (smd_code is not None and (not fp or _UUID_HEX_RE.fullmatch(fp)))
+            else (fp or "unknown")
+        )
 
         derated_p = round(rated_p * power_derating, 6) if rated_p is not None else None
         derated_v = round(rated_v * voltage_derating, 6) if rated_v is not None else None
@@ -444,46 +464,53 @@ def check_soa_derating(
         status: SoaStatus = "PASS"
         reasons: list[str] = []
 
-        if stress.power_w is not None and rated_p is not None and derated_p is not None:
-            if stress.power_w > rated_p:
-                status = "FAIL"
-                reasons.append(
-                    f"power {stress.power_w:.4g}W exceeds rated {rated_p:g}W"
-                )
-            elif stress.power_w > derated_p:
-                status = "WARN"
-                reasons.append(
-                    f"power {stress.power_w:.4g}W exceeds {int(power_derating * 100)}% derated limit {derated_p:.4g}W"
-                )
-
-        if stress.peak_voltage_v is not None and rated_v is not None and derated_v is not None:
-            if stress.peak_voltage_v > rated_v:
-                status = "FAIL"
-                reasons.append(
-                    f"voltage {stress.peak_voltage_v:.4g}V exceeds rated {rated_v:g}V"
-                )
-            elif stress.peak_voltage_v > derated_v:
-                if status != "FAIL":
-                    status = "WARN"
-                reasons.append(
-                    f"voltage {stress.peak_voltage_v:.4g}V exceeds {int(voltage_derating * 100)}% derated limit {derated_v:.4g}V"
-                )
-
-        recommendation = ""
-        if status in ("WARN", "FAIL"):
-            upgrade = _recommend_footprint_upgrade(
-                fp,
-                stress.power_w,
-                stress.peak_voltage_v,
-                power_derating,
-                voltage_derating,
+        if rated_p is None and rated_v is None:
+            status = "WARN"
+            recommendation = (
+                f"未知封装 ({display_fp})，无法校核 SOA；"
+                "请在原理图中指定标准 SMD 封装（如 0402/0603/0805/1206）或人工核对功率/耐压裕量。"
             )
-            recommendation = f"{'; '.join(reasons)}. {upgrade}"
+        else:
+            if stress.power_w is not None and rated_p is not None and derated_p is not None:
+                if stress.power_w > rated_p:
+                    status = "FAIL"
+                    reasons.append(
+                        f"power {stress.power_w:.4g}W exceeds rated {rated_p:g}W"
+                    )
+                elif stress.power_w > derated_p:
+                    status = "WARN"
+                    reasons.append(
+                        f"power {stress.power_w:.4g}W exceeds {int(power_derating * 100)}% derated limit {derated_p:.4g}W"
+                    )
+
+            if stress.peak_voltage_v is not None and rated_v is not None and derated_v is not None:
+                if stress.peak_voltage_v > rated_v:
+                    status = "FAIL"
+                    reasons.append(
+                        f"voltage {stress.peak_voltage_v:.4g}V exceeds rated {rated_v:g}V"
+                    )
+                elif stress.peak_voltage_v > derated_v:
+                    if status != "FAIL":
+                        status = "WARN"
+                    reasons.append(
+                        f"voltage {stress.peak_voltage_v:.4g}V exceeds {int(voltage_derating * 100)}% derated limit {derated_v:.4g}V"
+                    )
+
+            recommendation = ""
+            if status in ("WARN", "FAIL"):
+                upgrade = _recommend_footprint_upgrade(
+                    display_fp,
+                    stress.power_w,
+                    stress.peak_voltage_v,
+                    power_derating,
+                    voltage_derating,
+                )
+                recommendation = f"{'; '.join(reasons)}. {upgrade}"
 
         items.append(
             SoaCheckItem(
                 designator=comp.designator,
-                footprint=fp or "unknown",
+                footprint=display_fp,
                 category=category,
                 measured_power_w=stress.power_w,
                 rated_power_w=rated_p,

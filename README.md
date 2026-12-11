@@ -1,9 +1,9 @@
 # 清平调 · QingPingDiao
 
 [![CI](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml/badge.svg)](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-v0.4.0-blue)
+![Version](https://img.shields.io/badge/version-v0.5.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)
-![Tests](https://img.shields.io/badge/pytest-252%20tests-22c55e)
+![Tests](https://img.shields.io/badge/pytest-283%20tests-22c55e)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 **参赛赛道：AI Agent 赛道** | `#嘉立创EDA AI生态热身赛` `#嘉立创EDA CLI API AI硬件开发工具生态热身赛`
@@ -14,7 +14,7 @@
 
 ### 核心定位：清平调 = 嘉立创EDA 缺失的原生仿真引擎
 
-面向 **嘉立创EDA专业版（JLCEDA Pro 4.1.118+，已实测 4.1.126.e878aa07）** 的 AI 驱动原生电路仿真、极限边界根因定位与参数/拓扑自动调优 Agent（当前版本：`v0.4.0`）。清平调将嘉立创EDA专业版官方仿真接口（`eda.sch_SimulationEngine.pushData` 结果回推与 GUI 画布下 `eda.sch_ManufactureData.getSimulationNetlistFile('Ngspice')` 网表导出）与内置 `ngspice-47` 仿真内核、无 GUI 离线 `.eprj3`/`.esch2`/`.epcb2` 解析与外科手术式 ECO 回写深度打通，形成“原理图 → SPICE 仿真 → 根因定位 → E 系列/SOA 调优 → ECO/拓扑回写 → 原生结果回推”的完整闭环。
+面向 **嘉立创EDA专业版（JLCEDA Pro 4.1.118+，已实测 4.1.126.e878aa07）** 的 AI 驱动原生电路仿真、极限边界根因定位与参数/拓扑自动调优 Agent（当前版本：`v0.5.0`）。清平调将嘉立创EDA专业版官方仿真接口（`eda.sch_SimulationEngine.pushData` 结果回推与 GUI 画布下 `eda.sch_ManufactureData.getSimulationNetlistFile('Ngspice')` 网表导出）与内置 `ngspice-47` 仿真内核、无 GUI 离线 `.epro2`/`.epru` 与 `.eprj3`/`.esch2`/`.epcb2` 解析及外科手术式 ECO 回写深度打通，形成“原理图 → SPICE 仿真 → 根因定位 → E 系列/SOA 调优 → ECO/拓扑回写 → 原生结果回推”的完整闭环。**格式边界透明说明**：`.epro2` / `.epru` 原生支持跨页解析、大板子电路提取、SPICE 仿真与 HTML 诊断报告交付；原子参数 ECO 与拓扑回写目前面向 `.eprj3` / `.esch2` 工程。
 
 ---
 
@@ -90,7 +90,7 @@ flowchart TB
 
     subgraph Core["清平调核心引擎 (src/qingpingdiao)"]
         ORCH["模型无关 Agent 编排器\nOpenAI & Anthropic 双协议 + 12 厂商配置模板"]
-        EDA["双通道 JLCEDA 接入层\n离线 .eprj3/.esch2/.epcb2 解析与 ECO 回写\n+ lceda-pro Headless CLI 桥接"]
+        EDA["双通道 JLCEDA 接入层\n离线 .epro2/.epru/.eprj3/.esch2/.epcb2 解析与 ECO 回写\n+ lceda-pro Headless CLI 桥接"]
         SPICE["内置 ngspice 仿真内核\n三级模型补全 + 多级收敛自愈\nOP / TRAN / AC / 温漂 / 蒙特卡洛"]
         ANALYSIS["工程分析与优化引擎\nTornado 灵敏度 · 极限 Corner 搜寻\nE12/E24/E96 对齐 · SOA 降额 · PCB 后仿真\n拓扑修补 · 嵌入式协同 · 离线 HTML 报告"]
     end
@@ -111,14 +111,15 @@ flowchart TB
 ## 核心特性
 
 1. **双通道深度接入嘉立创 EDA**：
-   - **离线通道**：纯 Python 精确解析与外科手术式回写 `.eprj3` / `.esch2` / `.epcb2` 工程（`src/qingpingdiao/eda/eprj3_parser.py`、`src/qingpingdiao/eda/eprj3_writer.py`、`src/qingpingdiao/eda/eprj3_topology_writer.py`、`src/qingpingdiao/eda/epcb2_parser.py`），保留原理图坐标、属性与网络，无需 GUI 即可在 CI/跨平台环境 100% 复现。
+   - **离线通道**：纯 Python 精确解析 JLCEDA Pro V3 原生 `.epro2` / `.epru` 归档（`src/qingpingdiao/eda/epro2_parser.py`，自动完成 `DEVICE` 与 `FOOTPRINT` 器件/封装解析、多单元符号合并及基于 `PCB PAD_NET` 的 100% 跨页网络连通性重建）与 `.eprj3` / `.esch2` / `.epcb2` 工程（`src/qingpingdiao/eda/eprj3_parser.py`、`src/qingpingdiao/eda/eprj3_writer.py`、`src/qingpingdiao/eda/eprj3_topology_writer.py`、`src/qingpingdiao/eda/netlist_diff.py`、`src/qingpingdiao/eda/epcb2_parser.py`），保留原理图坐标、属性与网络，无需 GUI 即可在 CI/跨平台环境 100% 复现。**边界说明**：`.epro2` 目前支持原生解析、子电路提取、SPICE 仿真与 HTML 报告交付，原子 ECO 参数/拓扑回写则面向 `.eprj3` / `.esch2` 工程。
    - **在线 CLI 通道**：自动探测并驱动 `lceda-pro` Headless CLI（`EdaCliClient` 封装 `format validate` 格式校验、`SCH_Drc` 电气规则检查、以及清平调自定义封装方法 `EdaCliClient.add_schematic_component_and_wires`——底层调用嘉立创官方 `SCH_Source*` / `sch_*` 原理图源码 API 实现器件与导线写入——以及 `getSimulationNetlistFile('Ngspice')` 网表导出），CLI 离线或不可用时自动无感降级至离线 `.esch2` 通道。
-2. **开箱即用的内置 `ngspice` 仿真内核、真实寄生建模与收敛自愈**：
+2. **开箱即用的内置 `ngspice` 仿真内核、大板子电路提取、真实寄生建模与收敛自愈**：
    - 支持 `qpd setup-ngspice` 一键配置官方稳定版 `ngspice-47`，支持 `.op` / `.tran` / `.ac` / 极限温度扫描（`-40°C / 25°C / 85°C`）/ 蒙特卡洛容差与良率（Cpk）分析 / 嵌入式混合信号激励。
+   - **百器件级数模混合板 BFS 子电路提取（`src/qingpingdiao/spice/subcircuit.py`）**：针对 100+ 器件工业大板，通过 `extract_analog_subcircuit` 从指定器件/网络出发沿非电源地信号网络执行 BFS（已接入 CLI `--seed` / `--seed-net` / `--max-hops` 及 MCP/Agent 工具 `seed_designators` / `seed_nets` / `max_hops`），自动隔离数字 MCU/SoC/存储器边界，确保模拟/电源子系统稳定收敛。
    - **真实无源寄生参数建模（`src/qingpingdiao/spice/parasitics.py`）**：按封装与容值自动注入电容 ESR（MLCC `~0.02Ω`、大容量电解电容 `~0.15Ω`）与功率电感 DCR（`~0.05Ω`），真实还原电源纹波与阻尼特性，支持 `include_parasitics` 一键开关对比。
-   - 内置**三级 SPICE 模型补全**（Tier-1 标准库 → Tier-2 参数化行为级宏模型并标注置信度 → Tier-3 缺失安全告警）与多级不收敛自动自愈引擎（GMIN stepping / source stepping / UIC / gear 积分回退）。**模型边界透明说明**：内置 `LM2596` 与 `TP4056` 为**稳态/平均化行为级宏模型**（面向 DC 反馈环路调优与 PDN 压降分析，不包含高频开关纹波或完整 CC/CV 充电曲线）。
-3. **两阶段耦合多参数优化、真实原理图拓扑回写与 PCB 后仿真（v0.4.0）**：
-   - **两阶段混合多参数耦合优化器（LHS + Powell + E12/E24/E96 离散联合寻优）**：Stage 1 在对数空间执行确定性拉丁超立方多起点搜索与 Powell 多目标优化；Stage 2 在 E12/E24/E96 邻域联合网格/坐标精修并校验 0402/0603/0805 SOA 降额，选出安全裕度最高的真实可采购器件组合。
+   - 内置**三级 SPICE 模型补全**（Tier-1 标准库新增 `NE5532`、`RS624`、`TLV2374`、`CJ78M05` 及 `NCE*` 等国产功率 MOSFET 前缀识别 → Tier-2 参数化行为级宏模型并标注置信度 → Tier-3 缺失安全告警）、国巨（`RT0603...`）与厚声 UNI-ROYAL（`0805W8F...`）阻容 MPN 自动解码，以及多级不收敛自动自愈引擎（GMIN stepping / source stepping / UIC / gear 积分回退）。**模型边界透明说明**：内置 `LM2596` 与 `TP4056` 为**稳态/平均化行为级宏模型**（面向 DC 反馈环路调优与 PDN 压降分析，不包含高频开关纹波或完整 CC/CV 充电曲线）。
+3. **两阶段耦合多参数优化、EVA 极值分析、真实拓扑回写与 PCB 后仿真（v0.5.0）**：
+   - **两阶段混合多参数耦合优化器（LHS + Powell + E12/E24/E96 离散联合寻优）与灵敏度引导反向极值分析（EVA）**：Stage 1 在对数空间执行确定性拉丁超立方多起点搜索与 Powell 多目标优化；Stage 2 在 E12/E24/E96 邻域联合网格/坐标精修并校验 0402/0603/0805 SOA 降额，选出安全裕度最高的真实可采购器件组合；同时支持灵敏度引导的反向最坏极值分析（`EVA_Worst_Low` / `EVA_Worst_High`）定位最恶劣容差组合。
    - **真实原理图级拓扑回写（`src/qingpingdiao/eda/eprj3_topology_writer.py`）**：支持向 `.esch2` 自动寻位（无重叠 10-grid 槽位）插入真实器件、符号库、导线与网络标签（`decoupling_cap` 去耦电容、`rc_snubber` 吸收网络、`bias_divider` 偏置分压、`series_damping` 串联阻尼），并支持 `lceda-pro` 在线 CLI 写回；对电源-地短路与悬空引脚等 `fatal` 故障严格执行**安全拒改（`safe_to_auto_fix=False`）**。
    - **PCB 后仿真与立创基础库 BOM 选型**：解析 `.epcb2` 铜线/过孔/层叠 RLC 寄生并反标至关键网络，输出 Pre/Post-Layout 波形对比、蒙特卡洛良率直方图/Cpk 与立创基础库 C 编号 BOM Diff。**模型边界说明**：`.epcb2` 后仿真采用基于真实走线几何与过孔参数提取的关键网络集总 RLC 寄生反标模型（非全波 3D 电磁场求解）。
    - **嵌入式/混合信号激励协同**：支持 MCU PWM / 阶跃负载瞬态激励，根据调优后的前端阻抗自动反推 STM32/ESP32 ADC 采样周期、IIR/滑动平均系数，支持 12-bit SAR ADC 量化 + C99 滤波联合仿真并生成可直接粘贴的 C99 头文件。
@@ -197,7 +198,7 @@ uv run pytest -v
 uv run ruff check src tests examples
 ```
 
-> **测试说明**：全量 252 条测试中含 1–2 条需本机 JLCEDA Pro Bridge 实时连接的集成测试，在无 GUI / CI 环境中会自动 skip，其余 100% PASS。
+> **测试说明**：全量 283 条测试中含 1–2 条需本机 JLCEDA Pro Bridge 实时连接的集成测试，在无 GUI / CI 环境中会自动 skip，其余 100% PASS。
 
 ---
 
@@ -303,13 +304,13 @@ uv run qpd bench \
 
 ## 目标验收表（竞赛评审标准 1-to-1 映射）
 
-| 评审维度 | 核心模块与实现路径 | 可复现验证命令 | 实测验收指标（v0.4.0） |
+| 评审维度 | 核心模块与实现路径 | 可复现验证命令 | 实测验收指标（v0.5.0） |
 | :--- | :--- | :--- | :--- |
-| **1. 嘉立创 EDA 双通道深度接入与双向 ECO 闭环** | 离线通道：`src/qingpingdiao/eda/eprj3_parser.py`、`src/qingpingdiao/eda/eprj3_writer.py`、`src/qingpingdiao/eda/eprj3_topology_writer.py`、`src/qingpingdiao/eda/netlist_diff.py`（`.eprj3`/`.esch2` 无损解析、原子参数 ECO 回写、无重叠 10-grid 拓扑元件/导线插入、网表一致性比对）<br>在线通道：`src/qingpingdiao/eda/cli_client.py` + `src/qingpingdiao/eda/detector.py`（`lceda-pro` Headless CLI：`format validate`、`SCH_Drc`、官方 `sch_SimulationEngine.pushData` 与 `sch_ManufactureData.getSimulationNetlistFile('Ngspice')`、清平调 `EdaCliClient.add_schematic_component_and_wires` 封装官方 `SCH_Source*`/`sch_*` API），离线优雅降级 | `uv run qpd inspect benchmarks/case1_power_regulator/case1_power_regulator.eprj3`<br>`uv run pytest tests/test_eprj3.py tests/test_topo_writeback.py tests/test_eda_cli.py tests/test_b1_native_sim.py tests/test_b3_snubber_bounds.py -v` | 9 套工业级案例（5 套基础基准 + 4 套 Pro 旗舰压测集）`.eprj3` 工程 100% 解析；参数 ECO 与拓扑回写落盘后二次重载复验 **PASS**；`lceda-pro` 4.1.126 原生 `pushData` 4 类事件实机通过，网表比对 100% 一致，离线降级全覆盖 |
-| **2. 内置 SPICE 仿真内核、真实寄生与收敛自愈** | `src/qingpingdiao/spice/provisioner.py`、`src/qingpingdiao/spice/runner.py`、`src/qingpingdiao/spice/parasitics.py`、`src/qingpingdiao/spice/models.py`、`src/qingpingdiao/spice/convergence.py` | `uv run qpd setup-ngspice`<br>`uv run pytest tests/test_spice_runner.py tests/test_spice_models.py tests/test_v02_parasitics_opt.py -v` | 内置 `ngspice-47`；支持 `.op` / `.dc` / `.ac` / `.tran` / 三温（`-40/25/85°C`）/ 蒙特卡洛；自动注入电感 DCR 与电容 ESR；三级模型补全（Tier-1/2/3）与多级收敛自愈 |
-| **3. 根因定位、极限边界搜寻与参数/拓扑自动调优** | `src/qingpingdiao/analysis/root_cause.py`（Tornado 灵敏度 + 温度/容差/轻重载极限 Corner）、`src/qingpingdiao/analysis/optimizer.py`（LHS + Powell + E12/E24/E96 联合寻优 + `check_soa_derating` 0402/0603/0805 SOA 降额）、`src/qingpingdiao/analysis/topology.py`（`fatal` 安全拒改） | `uv run pytest tests/test_diagnosis_opt.py tests/test_topology_embedded.py tests/test_benchmarks_e2e.py -v` | Case 1 `VOUT: 1.319V → ~1.96V`（误差 `<2%`）；Case 2 耦合调优 `R1+R2` 同时命中 `fc=1000Hz±5%` & `peaking≤0.5dB` 并回写 `100nF` 去耦电容；Case 3 写入 `47Ω+10nF` RC 吸收网络使 `VDS` 过冲骤降 `>35%`；Case 4 检出 `tier3_missing` + `POWER_GND_SHORT`/`FLOATING_PIN` 并严格拒改 |
+| **1. 嘉立创 EDA 双通道深度接入与双向 ECO 闭环** | 离线通道：`src/qingpingdiao/eda/epro2_parser.py`（`.epro2`/`.epru` `DEVICE` & `FOOTPRINT` 解析 + `PCB PAD_NET` 跨页连通性重建）、`src/qingpingdiao/eda/eprj3_parser.py`、`src/qingpingdiao/eda/eprj3_writer.py`、`src/qingpingdiao/eda/eprj3_topology_writer.py`、`src/qingpingdiao/eda/netlist_diff.py`（`.eprj3`/`.esch2` 无损解析、原子参数 ECO 回写、无重叠 10-grid 拓扑元件/导线插入、网表一致性比对；注：`.epro2` 支持原生解析/子电路/仿真/HTML 报告，ECO 回写面向 `.eprj3`/`.esch2`）<br>在线通道：`src/qingpingdiao/eda/cli_client.py` + `src/qingpingdiao/eda/detector.py`（`lceda-pro` Headless CLI：`format validate`、`SCH_Drc`、官方 `sch_SimulationEngine.pushData` 与 `sch_ManufactureData.getSimulationNetlistFile('Ngspice')`、清平调 `EdaCliClient.add_schematic_component_and_wires` 封装官方 `SCH_Source*`/`sch_*` API），离线优雅降级 | `uv run qpd inspect benchmarks/case1_power_regulator/case1_power_regulator.eprj3`<br>`uv run pytest tests/test_eprj3.py tests/test_topo_writeback.py tests/test_eda_cli.py tests/test_b1_native_sim.py tests/test_b3_snubber_bounds.py -v` | 9 套工业级案例（5 套基础基准 + 4 套 Pro 旗舰压测集）`.eprj3` 工程与 `.epro2`/`.epru` V3 归档 100% 解析；参数 ECO 与拓扑回写落盘后二次重载复验 **PASS**；`lceda-pro` 4.1.126 原生 `pushData` 4 类事件实机通过，网表比对 100% 一致，离线降级全覆盖 |
+| **2. 内置 SPICE 仿真内核、大板子电路提取与收敛自愈** | `src/qingpingdiao/spice/provisioner.py`、`src/qingpingdiao/spice/runner.py`、`src/qingpingdiao/spice/subcircuit.py`（`extract_analog_subcircuit` BFS 100+ 器件大板子电路提取，已接入 CLI `--seed`/`--seed-net`/`--max-hops` 及 MCP `seed_designators`/`seed_nets`/`max_hops`）、`src/qingpingdiao/spice/parasitics.py`、`src/qingpingdiao/spice/models.py`、`src/qingpingdiao/spice/convergence.py` | `uv run qpd setup-ngspice`<br>`uv run pytest tests/test_spice_runner.py tests/test_spice_models.py tests/test_v02_parasitics_opt.py -v` | 内置 `ngspice-47`；支持 `.op` / `.dc` / `.ac` / `.tran` / 三温（`-40/25/85°C`）/ 蒙特卡洛；100+ 器件数模混合板 BFS 提取模拟/电源子系统；自动注入电感 DCR 与电容 ESR；国巨 `RT0603...` 与厚声 `0805W8F...` MPN 解码 + Tier-1 `NE5532`/`RS624`/`TLV2374`/`CJ78M05` 及国产 `NCE*` MOSFET 模型补全与收敛自愈 |
+| **3. 根因定位、极限边界搜寻与参数/拓扑自动调优** | `src/qingpingdiao/analysis/root_cause.py`（Tornado 灵敏度 + 灵敏度引导反向极值分析 `EVA_Worst_Low` / `EVA_Worst_High` + 温度/容差/轻重载极限 Corner）、`src/qingpingdiao/analysis/optimizer.py`（LHS + Powell + E12/E24/E96 联合寻优 + `check_soa_derating` 0402/0603/0805 SOA 降额）、`src/qingpingdiao/analysis/topology.py`（`fatal` 安全拒改） | `uv run pytest tests/test_diagnosis_opt.py tests/test_topology_embedded.py tests/test_benchmarks_e2e.py -v` | Case 1 `VOUT: 1.319V → ~1.96V`（误差 `<2%`）；Case 2 耦合调优 `R1+R2` 同时命中 `fc=1000Hz±5%` & `peaking≤0.5dB` 并回写 `100nF` 去耦电容；Case 3 写入 `47Ω+10nF` RC 吸收网络使 `VDS` 过冲骤降 `>35%`；Case 4 检出 `tier3_missing` + `POWER_GND_SHORT`/`FLOATING_PIN` 并严格拒改；支持 `EVA_Worst_Low` / `EVA_Worst_High` 最坏容差极值评估 |
 | **4. 嵌入式软硬件协同与可复现交付物** | `src/qingpingdiao/analysis/embedded.py`（PWM/阶跃激励 + STM32/ESP32 ADC 采样周期、C99 IIR 代码生成 + **12-bit SAR ADC 量化与 C99 滤波三曲线联合波形**）、`src/qingpingdiao/analysis/report.py`（单文件离线交互式 HTML 报告 + 同名 `.cir` SPICE 网表导出） | `uv run qpd post-layout benchmarks/case5_power_amp_adc/case5_power_amp_adc.eprj3 --out runs/v03_demo/case5_report.html`<br>`uv run pytest tests/test_report.py tests/test_v03_post_layout_yield_cosim.py -v` | 生成可编译 `QPD_ADC_FILTER_H`；实测 12-bit ADC + C99 IIR 联合仿真将 252.7 mV 纹波抑制至 130.1 mV（**抑制 48.5%**）；单文件 HTML 同屏呈现 Pre/Post-Layout、蒙特卡洛直方图、ADC 三曲线与立创 BOM Diff |
-| **5. PCB 后仿真、蒙特卡洛良率与立创基础库闭环（v0.4.0）** | `src/qingpingdiao/eda/epcb2_parser.py`（`.epcb2` 铜线/过孔/层叠 RLC 提取）、`src/qingpingdiao/analysis/post_layout.py`（PCB 寄生反标与改版建议）、`src/qingpingdiao/analysis/root_cause.py`（`run_monte_carlo_yield` 良率/Cpk）、`src/qingpingdiao/eda/lcsc_catalog.py`（立创基础库 C 编号选型）、`benchmarks/case5_power_amp_adc/`（20 器件多级子系统 + 已布线 `.epcb2`） | `uv run qpd post-layout benchmarks/case5_power_amp_adc/case5_power_amp_adc.eprj3 --mc-runs 25`<br>`uv run pytest tests/test_v03_post_layout_yield_cosim.py -v` | 20 器件多级子系统实跑：提取 10 段铜线 + 11 过孔并反标 5 条关键网络；输出蒙特卡洛良率直方图与 Cpk；自动匹配立创基础库 `R1→C4184 (20k)`、`R2→C23191 (510)`；MCP 扩展至 **10 个闭环工具** |
+| **5. PCB 后仿真、蒙特卡洛良率与立创基础库闭环（v0.5.0）** | `src/qingpingdiao/eda/epcb2_parser.py`（`.epcb2` 铜线/过孔/层叠 RLC 提取）、`src/qingpingdiao/analysis/post_layout.py`（PCB 寄生反标与改版建议）、`src/qingpingdiao/analysis/root_cause.py`（`run_monte_carlo_yield` 良率/Cpk）、`src/qingpingdiao/eda/lcsc_catalog.py`（立创基础库 C 编号选型）、`benchmarks/case5_power_amp_adc/`（20 器件多级子系统 + 已布线 `.epcb2`） | `uv run qpd post-layout benchmarks/case5_power_amp_adc/case5_power_amp_adc.eprj3 --mc-runs 25`<br>`uv run pytest tests/test_v03_post_layout_yield_cosim.py -v` | 20 器件多级子系统实跑：提取 10 段铜线 + 11 过孔并反标 5 条关键网络；输出蒙特卡洛良率直方图与 Cpk；自动匹配立创基础库 `R1→C4184 (20k)`、`R2→C23191 (510)`；MCP 扩展至 **10 个闭环工具** |
 | **6. “一核双端”架构与多模型高兼容批测** | `src/qingpingdiao/mcp_server.py`（`FastMCP` **10 个闭环工具** + 按工程路径隔离的会话缓存）、`skills/qingpingdiao/SKILL.md`、`src/qingpingdiao/cli.py`（`qpd`）、`src/qingpingdiao/agent/orchestrator.py`（OpenAI & Anthropic 双协议 + `reasoning_content` 透传）、`src/qingpingdiao/agent/benchmark.py`（完整工程树沙箱隔离 + 密钥零泄露脱敏） | `uv run qpd bench --models benchmarks/models.yaml --cases benchmarks/cases.yaml --out runs/bench_repro`<br>`uv run pytest tests/test_agent_orchestrator.py tests/test_benchmark.py tests/test_smoke.py -v` | 实测最新 `v0.4.2` **11 家主流唯一厂商**（含 DeepSeek + 字节豆包 2 家官方直连 + 9 家本地 OpenAI 兼容网关路由）：**10/11 家 4/4 全绿（90.9%）**，全量案例通过率 **43/44（97.7%）**；脱敏证据归档于 `benchmarks/results/v0.4.2/`（另保留 `v0.2.0` 历史基线） |
 | **7. 工程质量、旗舰复杂压测与一键复现保障** | 全量自动化测试（`tests/` 含 `tests/test_v04_pro_benchmarks.py`）+ 旗舰压测清单（`benchmarks/cases_pro.yaml`）+ 旗舰实测归档（`benchmarks/results/v0.4.0/SUMMARY.md`）+ 便携式闭环脚本（`examples/rc_filter_closed_loop.py`）+ 静态代码检查（`ruff`） | `uv run pytest -v`<br>`uv run ruff check src tests examples`<br>`uv run python examples/rc_filter_closed_loop.py` | 全量单测与 9 套案例 E2E 回归 **100% PASS**；DeepSeek 官方直连旗舰集 Case 6～9 **4/4 (100% PASS)**；`ruff check src tests examples` 零告警 |
 

@@ -48,6 +48,7 @@ from qingpingdiao.spice import (
     StimulusSpec,
     resolve_models,
 )
+from qingpingdiao.spice.subcircuit import extract_analog_subcircuit
 
 mcp = MCPServer("qingpingdiao")
 
@@ -101,13 +102,27 @@ def _format_convergence_summary(attempts: list[Any]) -> str:
     return f"Stage {stage} ({strategy})"
 
 
-def _load_schematic(path: str | Path) -> SchematicModel:
+def _load_schematic(
+    path: str | Path,
+    *,
+    seed_designators: list[str] | None = None,
+    seed_nets: list[str] | None = None,
+    max_hops: int = 3,
+) -> SchematicModel:
     target = Path(path)
-    return (
+    model = (
         parse_esch2_sheet(target)
         if target.is_file() and target.suffix.lower() == ".esch2"
         else parse_eprj3_project(target)
     )
+    if seed_designators or seed_nets:
+        model = extract_analog_subcircuit(
+            model,
+            seed_designators=seed_designators,
+            seed_nets=seed_nets,
+            max_hops=max_hops,
+        )
+    return model
 
 
 _SUPPLY_RAIL_NAMES = frozenset({"VCC", "VDD", "VBUS", "VSUPPLY", "V+", "VCC_5V", "VDD_3V3", "V3V3", "V5V"})
@@ -299,13 +314,26 @@ def check_environment() -> dict[str, Any]:
 
 
 @mcp.tool()
-def inspect_eprj3(path: str, run_online_drc: bool = False) -> dict[str, Any]:
-    """Parse an offline .eprj3 project or .esch2 schematic sheet and return structured topology.
+def inspect_eprj3(
+    path: str,
+    run_online_drc: bool = False,
+    seed_designators: list[str] | None = None,
+    seed_nets: list[str] | None = None,
+    max_hops: int = 3,
+) -> dict[str, Any]:
+    """Parse an offline .eprj3/.epro2 project or .esch2 schematic sheet and return structured topology.
 
     When ``run_online_drc=True``, also attempts to run online schematic DRC via ``EdaCliClient``
     (gracefully degrading when offline or when JLCEDA Pro CLI is unavailable).
+    When ``seed_designators`` or ``seed_nets`` is provided, extracts the connected analog/power
+    subcircuit up to ``max_hops`` before returning.
     """
-    model = _load_schematic(path)
+    model = _load_schematic(
+        path,
+        seed_designators=seed_designators,
+        seed_nets=seed_nets,
+        max_hops=max_hops,
+    )
     payload = model.model_dump(mode="json")
     if run_online_drc:
         eda_install = detect_eda_cli()
@@ -369,9 +397,17 @@ def run_circuit_simulation(
     probe_nodes: list[str] | None = None,
     param_overrides: dict[str, str] | None = None,
     custom_specs: dict[str, dict[str, Any]] | None = None,
+    seed_designators: list[str] | None = None,
+    seed_nets: list[str] | None = None,
+    max_hops: int = 3,
 ) -> dict[str, Any]:
     """Parse schematic, resolve SPICE models, and run ngspice simulation with self-healing."""
-    model = _load_schematic(path)
+    model = _load_schematic(
+        path,
+        seed_designators=seed_designators,
+        seed_nets=seed_nets,
+        max_hops=max_hops,
+    )
     resolved = resolve_models(model, custom_specs=custom_specs)
     req = _build_simulation_request(model, sim_type=sim_type, stimuli=stimuli, probe_nodes=probe_nodes)
     result = NgspiceRunner().run_schematic(model, resolved, req, param_overrides=param_overrides)
@@ -389,9 +425,17 @@ def diagnose_root_cause(
     sim_type: str = "ac",
     stimuli: list[dict[str, Any]] | None = None,
     supply_v: float = 5.0,
+    seed_designators: list[str] | None = None,
+    seed_nets: list[str] | None = None,
+    max_hops: int = 3,
 ) -> dict[str, Any]:
     """Run simulation, passive sensitivity ranking, SOA derating, and topology defect diagnosis."""
-    model = _load_schematic(path)
+    model = _load_schematic(
+        path,
+        seed_designators=seed_designators,
+        seed_nets=seed_nets,
+        max_hops=max_hops,
+    )
     resolved = resolve_models(model)
     parsed_targets = _normalize_metric_targets(targets)
     probe_nodes = sorted({t.node for t in parsed_targets if t.node})

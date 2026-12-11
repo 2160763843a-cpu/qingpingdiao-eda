@@ -30,7 +30,7 @@ SAMPLE_PROJECT = REPO_ROOT / "samples" / "rc_filter_demo" / "rc_filter_demo.eprj
 
 
 def test_version_command() -> None:
-    assert __version__ == "0.4.0"
+    assert __version__ == "0.5.0"
     res = runner.invoke(app, ["version"])
     assert res.exit_code == 0
     assert __version__ in res.stdout

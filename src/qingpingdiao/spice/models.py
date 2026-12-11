@@ -95,7 +95,17 @@ _MOSFET_KEYWORDS = (
     "FDN",
     "NTR",
     "BS170",
+    "NCE",
+    "HYG",
+    "STP",
+    "IPD",
+    "BSC",
+    "FDS",
+    "AON",
+    "SUD",
+    "CRST",
 )
+_MOSFET_PREFIX_RE = re.compile(r"(?<![A-Z0-9])AP\d")
 _PMOS_KEYWORDS = ("PMOS", "P-CH", "PCH", "AO3401", "SI2301", "BSS84", "IRF9", "FQP27P", "9540")
 _PNP_KEYWORDS = ("PNP", "8550", "3906", "2907", "BC55", "BC327", "BC857", "MMBT3906", "A1015")
 
@@ -555,7 +565,7 @@ def _detect_tier2_category(
     if _MOSFET_DES_RE.match(des):
         return "mosfet"
     if _TRANSISTOR_DES_RE.match(des):
-        if any(k in combined_upper for k in _MOSFET_KEYWORDS):
+        if any(k in combined_upper for k in _MOSFET_KEYWORDS) or _MOSFET_PREFIX_RE.search(combined_upper):
             return "mosfet"
         return "bjt"
 

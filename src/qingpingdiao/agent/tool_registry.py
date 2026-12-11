@@ -124,6 +124,30 @@ _STIMULUS_SCHEMA: dict[str, Any] = {
 }
 
 
+_SUBCIRCUIT_PROPERTIES: dict[str, Any] = {
+    "seed_designators": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": (
+            "Optional seed component designators (e.g. ['U1', 'Q1']) for BFS analog/power "
+            "subcircuit extraction on large mixed-signal boards."
+        ),
+    },
+    "seed_nets": {
+        "type": "array",
+        "items": {"type": "string"},
+        "description": (
+            "Optional seed net names (e.g. ['VOUT', 'SW']) for BFS analog/power "
+            "subcircuit extraction on large mixed-signal boards."
+        ),
+    },
+    "max_hops": {
+        "type": "integer",
+        "description": "Maximum BFS hop count when seed_designators or seed_nets is specified (default 3).",
+    },
+}
+
+
 @dataclass(frozen=True)
 class ToolSpec:
     """Internal specification for a single QingPingDiao agent tool."""
@@ -161,6 +185,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                     "type": "string",
                     "description": "Path to .eprj3 project directory/file or .esch2 sheet.",
                 },
+                **_SUBCIRCUIT_PROPERTIES,
             },
             "required": ["path"],
         },
@@ -227,6 +252,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                     "description": "Optional per-designator custom SPICE specs.",
                     "additionalProperties": {"type": "object"},
                 },
+                **_SUBCIRCUIT_PROPERTIES,
             },
             "required": ["path"],
         },
@@ -264,6 +290,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                     "type": "number",
                     "description": "Nominal supply voltage in Volts for topology checks (default 5.0).",
                 },
+                **_SUBCIRCUIT_PROPERTIES,
             },
             "required": ["path", "targets"],
         },

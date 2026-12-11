@@ -33,6 +33,7 @@ from qingpingdiao.config import load_config
 from qingpingdiao.eda import (
     EdaCliClient,
     EdaCliError,
+    SchematicModel,
     apply_parameter_updates,
     detect_eda_cli,
     parse_eprj3_project,
@@ -47,6 +48,7 @@ from qingpingdiao.spice import (
     provision_ngspice,
     resolve_models,
 )
+from qingpingdiao.spice.subcircuit import extract_analog_subcircuit
 
 app = typer.Typer(
     name="qpd",
@@ -125,19 +127,25 @@ def doctor() -> None:
     console.print(table)
 
 
-@app.command()
-def inspect(
-    path: Annotated[Path, typer.Argument(help="工程目录、.eprj3 或 .esch2 文件路径")],
-    online: Annotated[
-        bool,
-        typer.Option("--online", help="通过本地 JLCEDA Pro CLI 执行在线原理图 DRC 检查"),
-    ] = False,
-) -> None:
-    """离线解析 .eprj3 / .esch2 原理图并输出器件、网络与静态规则检查摘要。"""
-    if not path.exists():
-        console.print(f"[red]路径不存在:[/red] {path.as_posix()}")
-        raise typer.Exit(code=1)
+def _parse_csv_options(values: list[str] | None) -> list[str]:
+    """Flatten repeatable or comma-separated CLI option values into a clean list."""
+    parsed: list[str] = []
+    for raw in values or []:
+        for part in raw.split(","):
+            item = part.strip()
+            if item:
+                parsed.append(item)
+    return parsed
 
+
+def _load_schematic_with_subcircuit(
+    path: Path,
+    *,
+    seed: list[str] | None = None,
+    seed_net: list[str] | None = None,
+    max_hops: int = 3,
+) -> SchematicModel:
+    """Parse schematic/project and optionally extract an analog/power subcircuit."""
     try:
         model = (
             parse_esch2_sheet(path)
@@ -147,6 +155,53 @@ def inspect(
     except (OSError, ValueError) as exc:
         console.print(f"[red]解析失败:[/red] {exc}")
         raise typer.Exit(code=1) from exc
+
+    seed_designators = _parse_csv_options(seed)
+    seed_nets = _parse_csv_options(seed_net)
+    if seed_designators or seed_nets:
+        before_comps = len(model.components)
+        before_nets = len(model.nets)
+        model = extract_analog_subcircuit(
+            model,
+            seed_designators=seed_designators or None,
+            seed_nets=seed_nets or None,
+            max_hops=max_hops,
+        )
+        console.print(
+            f"[cyan]子电路提取:[/cyan] 器件 {before_comps} -> {len(model.components)}, "
+            f"网络 {before_nets} -> {len(model.nets)} (max_hops={max_hops})"
+        )
+        if not model.components:
+            console.print("[yellow]警告: 未匹配到任何种子器件或网络，提取的子电路为空。[/yellow]")
+    return model
+
+
+@app.command()
+def inspect(
+    path: Annotated[Path, typer.Argument(help="工程目录、.eprj3、.epro2 或 .esch2 文件路径")],
+    online: Annotated[
+        bool,
+        typer.Option("--online", help="通过本地 JLCEDA Pro CLI 执行在线原理图 DRC 检查"),
+    ] = False,
+    seed: Annotated[
+        list[str] | None,
+        typer.Option("--seed", help="子电路提取种子器件位号（可多次指定或逗号分隔）"),
+    ] = None,
+    seed_net: Annotated[
+        list[str] | None,
+        typer.Option("--seed-net", help="子电路提取种子网络名（可多次指定或逗号分隔）"),
+    ] = None,
+    max_hops: Annotated[
+        int,
+        typer.Option("--max-hops", min=0, help="子电路 BFS 最大跳数（默认 3，仅在指定种子时生效）"),
+    ] = 3,
+) -> None:
+    """离线解析 .eprj3 / .epro2 / .esch2 原理图并输出器件、网络与静态规则检查摘要。"""
+    if not path.exists():
+        console.print(f"[red]路径不存在:[/red] {path.as_posix()}")
+        raise typer.Exit(code=1)
+
+    model = _load_schematic_with_subcircuit(path, seed=seed, seed_net=seed_net, max_hops=max_hops)
 
     comp_table = Table(title=f"器件列表 ({len(model.components)}) — {model.project_name or path.name}")
     comp_table.add_column("位号", style="cyan", no_wrap=True)
@@ -246,6 +301,18 @@ def sim(
         list[str] | None,
         typer.Option("--probe", "-p", help="观测节点，可多次指定"),
     ] = None,
+    seed: Annotated[
+        list[str] | None,
+        typer.Option("--seed", help="子电路提取种子器件位号（可多次指定或逗号分隔）"),
+    ] = None,
+    seed_net: Annotated[
+        list[str] | None,
+        typer.Option("--seed-net", help="子电路提取种子网络名（可多次指定或逗号分隔）"),
+    ] = None,
+    max_hops: Annotated[
+        int,
+        typer.Option("--max-hops", min=0, help="子电路 BFS 最大跳数（默认 3，仅在指定种子时生效）"),
+    ] = 3,
 ) -> None:
     """解析原理图、执行三级模型补全并运行 ngspice 仿真。"""
     if not path.exists():
@@ -257,15 +324,7 @@ def sim(
         console.print(f"[red]不支持的仿真类型:[/red] {sim_type} (支持: {', '.join(sorted(valid_types))})")
         raise typer.Exit(code=1)
 
-    try:
-        model = (
-            parse_esch2_sheet(path)
-            if path.is_file() and path.suffix.lower() == ".esch2"
-            else parse_eprj3_project(path)
-        )
-    except (OSError, ValueError) as exc:
-        console.print(f"[red]解析失败:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
+    model = _load_schematic_with_subcircuit(path, seed=seed, seed_net=seed_net, max_hops=max_hops)
 
     resolved = resolve_models(model)
 
@@ -385,6 +444,18 @@ def tune(
         Path | None,
         typer.Option("--report", help="导出单文件离线交互式 HTML 诊断报告路径"),
     ] = None,
+    seed: Annotated[
+        list[str] | None,
+        typer.Option("--seed", help="子电路提取种子器件位号（可多次指定或逗号分隔）"),
+    ] = None,
+    seed_net: Annotated[
+        list[str] | None,
+        typer.Option("--seed-net", help="子电路提取种子网络名（可多次指定或逗号分隔）"),
+    ] = None,
+    max_hops: Annotated[
+        int,
+        typer.Option("--max-hops", min=0, help="子电路 BFS 最大跳数（默认 3，仅在指定种子时生效）"),
+    ] = 3,
 ) -> None:
     """执行根因定位、E系列/SOA约束参数调优，并可选回写 ECO 与导出 HTML 报告。"""
     if not path.exists():
@@ -396,15 +467,7 @@ def tune(
         console.print(f"[red]不支持的标准件系列:[/red] {series} (支持: E12 / E24 / E96)")
         raise typer.Exit(code=1)
 
-    try:
-        model = (
-            parse_esch2_sheet(path)
-            if path.is_file() and path.suffix.lower() == ".esch2"
-            else parse_eprj3_project(path)
-        )
-    except (OSError, ValueError) as exc:
-        console.print(f"[red]解析失败:[/red] {exc}")
-        raise typer.Exit(code=1) from exc
+    model = _load_schematic_with_subcircuit(path, seed=seed, seed_net=seed_net, max_hops=max_hops)
 
     resolved = resolve_models(model)
 
@@ -759,6 +822,18 @@ def post_layout_cmd(
         "runs/v03_post_layout_report.html"
     ),
     mc_runs: Annotated[int, typer.Option("--mc-runs", help="蒙特卡洛容差抽样次数")] = 30,
+    seed: Annotated[
+        list[str] | None,
+        typer.Option("--seed", help="子电路提取种子器件位号（可多次指定或逗号分隔）"),
+    ] = None,
+    seed_net: Annotated[
+        list[str] | None,
+        typer.Option("--seed-net", help="子电路提取种子网络名（可多次指定或逗号分隔）"),
+    ] = None,
+    max_hops: Annotated[
+        int,
+        typer.Option("--max-hops", min=0, help="子电路 BFS 最大跳数（默认 3，仅在指定种子时生效）"),
+    ] = 3,
 ) -> None:
     """一键离线复现 PCB .epcb2 后仿真、蒙特卡洛良率直方图、ADC/C99 联合波形与立创 BOM 选型。"""
     from qingpingdiao.analysis.embedded import (
@@ -774,7 +849,7 @@ def post_layout_cmd(
         console.print(f"[red]路径不存在:[/red] {project_path.as_posix()}")
         raise typer.Exit(code=1)
 
-    model = parse_eprj3_project(project_path) if project_path.is_dir() or project_path.suffix.lower() == ".eprj3" else parse_esch2_sheet(project_path)
+    model = _load_schematic_with_subcircuit(project_path, seed=seed, seed_net=seed_net, max_hops=max_hops)
     resolved = resolve_models(model)
     pcb_file = pcb or find_project_pcb(project_path)
     if pcb_file is None or not pcb_file.is_file():
