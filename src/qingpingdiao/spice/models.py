@@ -3,12 +3,15 @@ from __future__ import annotations
 
 import math
 import re
+from pathlib import Path
 from typing import Any
 
 from qingpingdiao.eda.eprj3_parser import format_spice_value, parse_engineering_value
 from qingpingdiao.eda.models import SchematicComponent, SchematicModel
 from qingpingdiao.spice.builtin_models import lookup_builtin_model
+from qingpingdiao.spice.model_registry import lookup_custom_model
 from qingpingdiao.spice.schemas import ModelResolutionReport, ResolvedModel
+from qingpingdiao.spice.subcircuit import is_digital_boundary_component
 
 # Passive R/C/L designator regex
 _PASSIVE_DES_RE = re.compile(r"^([RCL])\d*", re.IGNORECASE)
@@ -557,6 +560,11 @@ def _detect_tier2_category(
     if hint in ("buck", "dcdc", "dc-dc", "step_down", "converter"):
         return "buck"
 
+    # Digital boundary ICs (MCUs, I2C/SPI current/ADC/DAC monitors like INA226, ADS1115)
+    # must never be misclassified as pure analog Tier-2 macros.
+    if is_digital_boundary_component(comp):
+        return None
+
     des = comp.designator.strip()
     combined_upper = " ".join(_candidate_part_strings(comp)).upper()
 
@@ -633,11 +641,15 @@ def _resolve_passive(
 def resolve_models(
     schematic: SchematicModel,
     custom_specs: dict[str, dict[str, Any]] | None = None,
+    *,
+    registry_dir: Path | None = None,
 ) -> ModelResolutionReport:
-    """Resolve SPICE models for every component in a schematic using the 3-tier engine.
+    """Resolve SPICE models for every component in a schematic using the tiered engine.
 
     Tiers:
     - passive_native: Native R/C/L components with engineering values.
+    - Tier 0 (custom registry): Persistent vendor ``.lib``/``.sub`` or datasheet-synthesized
+      models in ``.qpd_models/`` (checked before Tier 1 built-ins).
     - tier1_library: Curated, ngspice-47-verified .model/.subckt library matches.
     - tier2_behavioral_macro: Parameterized behavioral .subckt macro-model for unknown
       diodes, MOSFETs, BJTs, op-amps, LDOs, or Buck converters.
@@ -715,15 +727,44 @@ def resolve_models(
             )
             continue
 
-        # 2. Tier 1 curated library match (unless custom_specs overrides behavioral params)
+        # 2. Tier 0 persistent custom registry & Tier 1 curated library match
+        # (unless custom_specs overrides behavioral params)
         has_behavioral_override = bool(
             spec and any(k not in ("part_name", "model_name") for k in spec)
         )
         if not has_behavioral_override:
-            tier1_entry = None
             lookup_candidates = list(_candidate_part_strings(comp))
             if "part_name" in spec:
                 lookup_candidates.insert(0, str(spec["part_name"]))
+
+            # Tier 0: persistent custom SPICE model registry (overrides Tier 1 built-ins)
+            tier0_entry = None
+            for cand in lookup_candidates:
+                tier0_entry = lookup_custom_model(cand, registry_dir=registry_dir)
+                if tier0_entry is not None:
+                    break
+
+            if tier0_entry is not None:
+                models.append(
+                    ResolvedModel(
+                        designator=des,
+                        raw_value=raw_val or tier0_entry.part_name,
+                        part_type=tier0_entry.part_type,
+                        spice_prefix=tier0_entry.spice_prefix,
+                        model_name=tier0_entry.model_name,
+                        subckt_or_model_card=tier0_entry.card,
+                        confidence="tier1_library",
+                        assumptions=list(tier0_entry.notes)
+                        or [
+                            f"Tier-0 custom registry model ({tier0_entry.source}) for {tier0_entry.part_name}."
+                        ],
+                        pin_order=list(tier0_entry.pin_order),
+                    )
+                )
+                continue
+
+            # Tier 1: curated built-in library
+            tier1_entry = None
             for cand in lookup_candidates:
                 tier1_entry = lookup_builtin_model(cand)
                 if tier1_entry is not None:

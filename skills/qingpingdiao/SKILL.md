@@ -10,7 +10,7 @@ description: >-
   Codex, OpenCode, or Antigravity.
 ---
 
-# 清平调 · QingPingDiao Agent Skill (`v0.7.0`)
+# 清平调 · QingPingDiao Agent Skill (`v0.8.0`)
 
 Use this skill when working with **JLCEDA Pro / EasyEDA Pro** hardware projects (`.epro2`, `.epru`, `.eprj3`, `.esch2`, `.epcb2`). All measurements, risk rankings, and waveforms MUST come from real parsed schematics and real `ngspice` simulations — never fabricate or mock electrical metrics.
 
@@ -56,15 +56,32 @@ uv run qpd sim <project.epro2|.eprj3> --type ac --seed U6 --max-hops 3
 uv run qpd tune <project.epro2|.eprj3> --seed U6 --max-hops 3 --target-fc 1000 --tunable R1 --series E24 --report tune_report.html
 ```
 
-### C. Multi-Domain Thermal (`Tj`), PDN Impedance `Z(f)`, & EMI FFT Analysis
+### C. Multi-Domain Thermal (`Tj`), Multi-Rail PDN `Z(f)`, & Auto Switching-Node EMI FFT
 
-Compute real junction temperatures ($T_j = T_a + P_d \cdot R_{\theta JA}$ at 85°C worst-case ambient), log-log PDN decoupling impedance $Z(f)$ with anti-resonance detection, and NumPy EMI FFT spectrum (`dBµV`) in a self-contained Chinese offline HTML+SVG report:
+Compute real junction temperatures ($T_j = T_a + P_d \cdot R_{\theta JA}$ at 85°C worst-case ambient), automatic multi-rail PDN decoupling impedance $Z(f)$ overlay (or single rail via `--rail`), and automatic switching-node NumPy EMI FFT spectrum (`dBµV`) in one self-contained Chinese offline HTML+SVG report:
 
 ```bash
-uv run qpd multidomain <project.epro2|.eprj3> --rail 3V3 --ambient-c 85.0 --target-z 0.5 --html multidomain_report.html
+uv run qpd multidomain <project.epro2|.eprj3> --ambient-c 85.0 --target-z 0.5 --html multidomain_report.html
 ```
 
-### D. Hardware-Firmware Calibration Patch & JLCPCB Basic-Parts BOM ECO CSV
+### D. AC Loop Stability Analysis (Bode Plot, Phase Margin PM & Gain Margin GM)
+
+Injects a classic SPICE AC loop-breaker (`1GH` DC-short/AC-open + `1TF` DC-open/AC-short) to preserve the exact DC operating point while extracting open-loop Bode plots, crossover frequency $f_c$, Phase Margin (PM), Gain Margin (GM), and Chinese compensation advice:
+
+```bash
+uv run qpd stability <project.epro2|.eprj3> --ic U1 --html stability_report.html
+```
+
+### E. Tier-0 Persistent SPICE Model Registry (Vendor `.lib`/`.sub` Import & Datasheet Synthesis)
+
+Import vendor `.lib`/`.sub` SPICE models or synthesize ngspice-verified `.subckt` models from datasheet parameters into project-local `.qpd_models/` (resolved as Tier-0 before built-ins):
+
+```bash
+uv run qpd model-import --file vendor.lib --part OPA197 --project .
+uv run qpd model-synth --kind opamp --part OPA197 --gbw 10Meg --sr 20 --aol-db 120 --project .
+```
+
+### F. Hardware-Firmware Calibration Patch & JLCPCB Basic-Parts BOM ECO CSV
 
 After tuning/ECO parameter changes (e.g., `R65=16k`), automatically generate a ready-to-compile C/C++ calibration header (`board_cal_patch.h` with before/after ADC & gain macros + `static_assert`) and a JLCPCB SMT Basic-Parts BOM ECO CSV (`utf-8-sig`):
 
@@ -72,7 +89,7 @@ After tuning/ECO parameter changes (e.g., `R65=16k`), automatically generate a r
 uv run qpd fw-cal <project.epro2|.eprj3> --eco R65=16k --adc-bits 12 --vref 3.3 --out board_cal_patch.h --bom-csv bom_eco.csv
 ```
 
-### E. Post-Layout PCB Parasitic & Monte Carlo Yield Analysis
+### G. Post-Layout PCB Parasitic & Monte Carlo Yield Analysis
 
 Extract lumped RLC parasitics from routed `.epcb2` traces/vias, compare Pre/Post-Layout waveforms, run Monte Carlo yield/Cpk, and match LCSC basic-library BOM parts:
 
@@ -80,7 +97,7 @@ Extract lumped RLC parasitics from routed `.epcb2` traces/vias, compare Pre/Post
 uv run qpd post-layout <project.eprj3> --mc-runs 25 --out post_layout_report.html
 ```
 
-### F. Closed-Loop MCP Server Integration (`qpd-mcp`)
+### H. Closed-Loop MCP Server Integration (`qpd-mcp`)
 
 Register `qpd-mcp` in Claude Code, Cursor, Codex, OpenCode, or Antigravity:
 
@@ -95,20 +112,23 @@ Register `qpd-mcp` in Claude Code, Cursor, Codex, OpenCode, or Antigravity:
 }
 ```
 
-**13 Standard MCP Tools**:
+**16 Standard MCP Tools**:
 1. `check_environment` — Verify `ngspice` and optional `lceda-pro` CLI readiness.
 2. `audit_board` — Zero-config full-board proactive audit (real `ngspice` + SOA + EVA + HTML/SVG report, read-only by default).
 3. `inspect_eprj3` — Parse `.epro2`/`.eprj3` netlist, components, footprints, and static ERC (supports `seed_designators`, `seed_nets`, `max_hops`).
-4. `resolve_spice_models` — 3-tier SPICE model resolution (Tier-1 built-in, Tier-2 behavioral macro with confidence tag, Tier-3 missing alert).
-5. `run_circuit_simulation` — Run `.op` / `.ac` / `.tran` / temp sweep / Monte Carlo with multi-stage convergence self-healing (supports `seed_designators`, `seed_nets`, `max_hops`).
+4. `resolve_spice_models` — 4-tier SPICE model resolution (Tier-0 persistent custom `.qpd_models/`, Tier-1 built-in, Tier-2 behavioral macro with confidence tag, Tier-3 missing alert).
+5. `run_circuit_simulation` — Run `.op` / `.ac` / `.tran` / temp sweep / Monte Carlo with multi-stage & adaptive convergence self-healing (supports `seed_designators`, `seed_nets`, `max_hops`).
 6. `diagnose_root_cause` — Tornado sensitivity ranking, opposite-sign `EVA_Worst_Low`/`EVA_Worst_High` corners, SOA derating, and static topology defect detection (supports `seed_designators`, `seed_nets`, `max_hops`).
 7. `optimize_circuit` — 2-stage coupled LHS + Powell + E12/E24/E96 optimization with SOA derating and optional MCU ADC/C99 co-design.
 8. `apply_eco_and_verify` — Atomic parameter ECO write-back (with first-time `.bak` backup) and disk reload re-verification.
 9. `apply_topology_patch_and_verify` — Schematic-level topology write-back (`decoupling_cap`, `rc_snubber`, `bias_divider`, `series_damping`) with strict fatal-hazard refusal.
 10. `analyze_post_layout_and_yield` — `.epcb2` trace/via lumped RLC back-annotation, Pre/Post-Layout comparison, Monte Carlo Cpk, and LCSC BOM diff.
 11. `generate_diagnostic_report` — Emit self-contained offline HTML report with interactive SVG root-cause topology map, waveforms, SOA table, and reproducible `.cir` deck.
-12. `analyze_multidomain` — Real junction thermal ($T_j$), PDN impedance $Z(f)$, and EMI FFT multi-domain analysis with Chinese offline HTML+SVG report.
+12. `analyze_multidomain` — Real junction thermal ($T_j$), multi-rail PDN impedance $Z(f)$ overlay, and auto switching-node EMI FFT multi-domain analysis with Chinese offline HTML+SVG report.
 13. `export_firmware_cal_and_bom` — Generate C/C++ firmware calibration header (`board_cal_patch.h`) and JLCPCB SMT Basic-Parts BOM ECO CSV from hardware ECO updates.
+14. `analyze_loop_stability_tool` — Classic `1GH`/`1TF` AC loop-breaking Bode plot, Phase Margin (PM), Gain Margin (GM), and Chinese compensation advice HTML+SVG report.
+15. `import_spice_model` — Import vendor `.lib`/`.sub` SPICE models into persistent Tier-0 `.qpd_models/` registry.
+16. `synthesize_spice_model` — Deterministically synthesize ngspice-verified `.subckt` models (`opamp`/`ldo`/`mosfet`/`diode`) from datasheet parameters into Tier-0 `.qpd_models/`.
 
 ## 3. Explicit Engineering Boundaries & Safety Rules
 

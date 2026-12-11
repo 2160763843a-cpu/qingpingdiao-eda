@@ -8,7 +8,7 @@ from __future__ import annotations
 import html
 import math
 import re
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 from pydantic import BaseModel, Field
@@ -16,8 +16,18 @@ from pydantic import BaseModel, Field
 from qingpingdiao.eda.epcb2_parser import PcbParasiticModel
 from qingpingdiao.eda.eprj3_parser import is_ground_net, parse_engineering_value
 from qingpingdiao.eda.models import PinConnection, SchematicComponent, SchematicModel
+from qingpingdiao.spice.models import resolve_models
 from qingpingdiao.spice.parasitics import estimate_cap_esr
-from qingpingdiao.spice.schemas import BranchStress, SimulationResult
+from qingpingdiao.spice.schemas import (
+    BranchStress,
+    ModelResolutionReport,
+    SimulationRequest,
+    SimulationResult,
+    StimulusSpec,
+)
+
+if TYPE_CHECKING:
+    from qingpingdiao.spice.runner import NgspiceRunner
 
 DomainStatus = Literal["PASS", "WARN", "FAIL"]
 ThermalCategory = Literal["ldo", "mosfet", "diode", "resistor"]
@@ -77,6 +87,59 @@ _ELECTROLYTIC_RE = re.compile(
 )
 
 _DNP_VALUES = frozenset({"NC", "DNP", "DNI", "NF", "NM", "OPEN", "NOT POPULATED", "空贴", "不焊"})
+
+_CORE_RAIL_RE = re.compile(
+    r"(?:^|[_\-\s+])(?:"
+    r"3V3|3\.3V|5V0?|12V|24V|15V|9V|1V8|1\.8V|2V5|2\.5V|1V2|1\.2V|1V5|1\.5V|1V0|"
+    r"VCC\w*|VDD\w*|VREG\w*|PVDD\w*|AVDD\w*|DVDD\w*|VCORE\w*|VDDIO\w*|"
+    r"DCBUS\w*|VBUS\w*|VIN\w*|VBAT\w*|VSYS\w*|VMOT\w*|VOUT\w*|PWR\w*|POWER\w*"
+    r")(?:$|[_\-\s])",
+    re.IGNORECASE,
+)
+
+_NON_RAIL_SIGNAL_RE = re.compile(
+    r"(?:^|[_\-\s])(?:"
+    r"SW\d*|LX\d*|PWM\d*|GATE\d*|PHASE\d*|PH\d*|CLK\w*|SCL\w*|SDA\w*|"
+    r"TX\w*|RX\w*|UART\w*|SPI\w*|MOSI\w*|MISO\w*|SCLK\w*|CAN\w*|USB[_\-]?D[PM]|"
+    r"RST\w*|NRST\w*|RESET\w*|BOOT\d*|FB\d*|COMP\d*|ADC\w*|DAC\w*|LED\d*|KEY\d*|BTN\d*"
+    r")(?:$|[_\-\s])",
+    re.IGNORECASE,
+)
+
+_AUTO_NET_RE = re.compile(r"^(?:NET[_\-$]?\d+|N\$\d+|\$N\d+|UNCONNECTED\w*|NC\d*)$", re.IGNORECASE)
+
+_SWITCH_NODE_RE = re.compile(
+    r"(?:^|[_\-\s])(?:"
+    r"SW\d*|SW[_\-]?NODE\d*|LX\d*|PH\d*|PHASE\d*|PWM\d*|GATE\d*|"
+    r"MOS[_\-]?D\d*|DR[VH]\d*|HO\d*|LO\d*|SWITCH\d*"
+    r")(?:$|[_\-\s])",
+    re.IGNORECASE,
+)
+
+_GATE_DRIVE_NET_RE = re.compile(
+    r"(?:^|[_\-\s])(?:PWM\d*|GATE\d*|HIN\d*|LIN\d*|DR[VH]\d*|G[_\-]?DRV\d*|CTRL\d*)(?:$|[_\-\s])",
+    re.IGNORECASE,
+)
+
+_SWITCHING_IC_RE = re.compile(
+    r"(?:BUCK|BOOST|DCDC|DC[-_\s]?DC|SMPS|PWM|HALF[-_\s]?BRIDGE|GATE[-_\s]?DRIV|"
+    r"MP\d{4}|TPS5\d+|TPS6\d+|LM25\d+|LM26\d+|XL\d{4}|SY8\d+|MT3608|"
+    r"EG2104|IR21\d+|FD6288|DRV83\d+|UCC27\d+|LTC3\d+|RT8\d+)",
+    re.IGNORECASE,
+)
+
+_SWITCH_PIN_NAMES = frozenset({"SW", "LX", "PH", "PHASE", "HO", "LO", "D", "DRAIN", "PWM", "OUT"})
+
+_MULTIRAIL_PALETTE: tuple[str, ...] = (
+    "#38bdf8",
+    "#f472b6",
+    "#34d399",
+    "#fbbf24",
+    "#a78bfa",
+    "#fb7185",
+    "#2dd4bf",
+    "#f97316",
+)
 
 
 # ---------------------------------------------------------------------------
@@ -153,6 +216,24 @@ class PdnImpedanceResult(BaseModel):
     has_anti_resonance: bool = False
     status: DomainStatus = "PASS"
     svg_chart: str = ""
+    summary: str = ""
+    recommendations: list[str] = Field(default_factory=list)
+
+
+class MultiRailPdnResult(BaseModel):
+    """多电源轨 PDN 阻抗联合扫描与对比汇总结果。"""
+
+    rails_scanned: list[str] = Field(default_factory=list)
+    target_z_ohm: float = 0.5
+    results: list[PdnImpedanceResult] = Field(default_factory=list)
+    worst_rail: str | None = None
+    worst_z_peak_ohm: float = 0.0
+    worst_f_peak_hz: float = 0.0
+    fail_count: int = 0
+    warn_count: int = 0
+    pass_count: int = 0
+    status: DomainStatus = "PASS"
+    svg_overlay_chart: str = ""
     summary: str = ""
     recommendations: list[str] = Field(default_factory=list)
 
@@ -1067,6 +1148,321 @@ def analyze_pdn_impedance(
     )
 
 
+def discover_power_rails(
+    schematic: SchematicModel,
+    *,
+    max_rails: int = 6,
+) -> list[str]:
+    """扫描原理图网络，自动发现真实供电电源轨（优先具备去耦电容与负载的核心电源轨，自动排除地网与信号线）。"""
+    if max_rails <= 0:
+        return []
+
+    # Map canonical net name by sanitized uppercase key
+    canonical_names: dict[str, str] = {}
+    is_power_map: dict[str, bool] = {}
+
+    for net_name, net_obj in schematic.nets.items():
+        clean = net_name.strip()
+        if not clean or net_obj.is_ground or net_obj.spice_node == "0" or is_ground_net(clean):
+            continue
+        key = _sanitize_node_name(clean).upper()
+        if key == "0":
+            continue
+        if key not in canonical_names:
+            canonical_names[key] = clean
+        is_power_map[key] = is_power_map.get(key, False) or bool(net_obj.is_power)
+
+    # Also inspect pins in case schematic.nets is partially populated
+    cap_counts: dict[str, int] = {}
+    attached_comps: dict[str, set[str]] = {}
+
+    for comp in schematic.components:
+        des = comp.designator.strip()
+        is_cap = _is_capacitor(comp)
+        cap_f = _get_capacitance_f(comp) if is_cap else None
+
+        pin_keys: list[tuple[str, str, bool]] = []
+        for pin in comp.pins:
+            if not pin.connected:
+                continue
+            raw_net = (pin.net_name or "").strip()
+            if not raw_net:
+                continue
+            is_gnd = is_ground_net(raw_net) or pin.spice_node == "0"
+            key = "0" if is_gnd else _sanitize_node_name(raw_net).upper()
+            pin_keys.append((key, raw_net, is_gnd))
+            if not is_gnd and key != "0":
+                canonical_names.setdefault(key, raw_net)
+                attached_comps.setdefault(key, set()).add(des)
+
+        if is_cap and cap_f is not None and cap_f > 0 and len(pin_keys) >= 2:
+            has_gnd = any(is_gnd for _, _, is_gnd in pin_keys)
+            if has_gnd:
+                for key, _, is_gnd in pin_keys:
+                    if not is_gnd and key != "0":
+                        cap_counts[key] = cap_counts.get(key, 0) + 1
+
+    scored: list[tuple[int, int, int, int, int, str]] = []
+    for key, name in canonical_names.items():
+        if _AUTO_NET_RE.fullmatch(name) and not (is_power_map.get(key, False) and cap_counts.get(key, 0) > 0):
+            continue
+
+        is_pwr = is_power_map.get(key, False)
+        is_core = bool(_CORE_RAIL_RE.search(name))
+        is_signal = bool(_NON_RAIL_SIGNAL_RE.search(name))
+        caps_n = cap_counts.get(key, 0)
+        loads_n = len(attached_comps.get(key, set()))
+
+        if is_signal and not is_core:
+            continue
+        if not (is_pwr or is_core):
+            continue
+        # Require real attached capacitors or loads (or explicit power net with >=1 component)
+        if caps_n == 0 and loads_n < 2 and not (is_pwr and loads_n >= 1):
+            continue
+
+        scored.append(
+            (
+                1 if caps_n > 0 else 0,
+                1 if is_core else 0,
+                1 if is_pwr else 0,
+                caps_n,
+                loads_n,
+                name,
+            )
+        )
+
+    scored.sort(key=lambda row: (-row[0], -row[1], -row[2], -row[3], -row[4], row[5]))
+    return [row[5] for row in scored[:max_rails]]
+
+
+def _render_multirail_pdn_svg(
+    results: list[PdnImpedanceResult],
+    target_z_ohm: float,
+) -> str:
+    """Render an offline dark-theme Chinese SVG log-log overlay chart comparing multiple PDN rails."""
+    w = 780
+    legend_rows = max(1, math.ceil(len(results) / 2)) if results else 1
+    legend_h = 22 * legend_rows + 14
+    h = 340 + legend_h
+    pad_l, pad_r, pad_t, pad_b = 76, 36, 46, 52 + legend_h
+    plot_w = w - pad_l - pad_r
+    plot_h = h - pad_t - pad_b
+
+    valid = [r for r in results if r.frequencies_hz and r.impedance_ohm]
+    if not valid:
+        return (
+            f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} 320" width="100%" height="320">'
+            f'<rect width="{w}" height="320" fill="#0b1220" rx="8"/>'
+            f'<text x="{w // 2}" y="160" fill="#94a3b8" font-size="14" text-anchor="middle">'
+            f"未检测到可绘制的多轨 PDN 电源阻抗数据</text></svg>"
+        )
+
+    f_min = max(min(min(r.frequencies_hz) for r in valid), 1.0)
+    f_max = max(max(max(r.frequencies_hz) for r in valid), f_min * 10.0)
+    log_f_min = math.log10(f_min)
+    log_f_max = math.log10(f_max)
+
+    all_z = [max(z, 1e-4) for r in valid for z in r.impedance_ohm]
+    z_lo = min(min(all_z), target_z_ohm * 0.2, 1e-2)
+    z_hi = max(max(all_z), target_z_ohm * 3.0, 1.0)
+    log_z_min = math.floor(math.log10(z_lo))
+    log_z_max = math.ceil(math.log10(z_hi))
+    if log_z_max <= log_z_min:
+        log_z_max = log_z_min + 2
+
+    def x_px(f: float) -> float:
+        lf = math.log10(max(f, 1.0))
+        return pad_l + (lf - log_f_min) / max(log_f_max - log_f_min, 1e-9) * plot_w
+
+    def y_px(z: float) -> float:
+        lz = math.log10(max(z, 1e-5))
+        return pad_t + (log_z_max - lz) / max(log_z_max - log_z_min, 1e-9) * plot_h
+
+    grid_lines: list[str] = []
+    for exp in range(math.floor(log_f_min), math.ceil(log_f_max) + 1):
+        fv = 10.0 ** exp
+        if f_min * 0.99 <= fv <= f_max * 1.01:
+            xp = x_px(fv)
+            grid_lines.append(
+                f'<line x1="{xp:.1f}" y1="{pad_t}" x2="{xp:.1f}" y2="{pad_t + plot_h}" '
+                f'stroke="#1e293b" stroke-width="1"/>'
+            )
+            grid_lines.append(
+                f'<text x="{xp:.1f}" y="{pad_t + plot_h + 18}" fill="#94a3b8" font-size="11" '
+                f'text-anchor="middle">{html.escape(_format_freq_zh(fv))}</text>'
+            )
+
+    for exp in range(log_z_min, log_z_max + 1):
+        zv = 10.0 ** exp
+        yp = y_px(zv)
+        grid_lines.append(
+            f'<line x1="{pad_l}" y1="{yp:.1f}" x2="{pad_l + plot_w}" y2="{yp:.1f}" '
+            f'stroke="#1e293b" stroke-width="1"/>'
+        )
+        grid_lines.append(
+            f'<text x="{pad_l - 8}" y="{yp + 4:.1f}" fill="#94a3b8" font-size="11" '
+            f'text-anchor="end">{html.escape(_format_ohm_zh(zv))}</text>'
+        )
+
+    yt = y_px(target_z_ohm)
+    target_line = (
+        f'<line x1="{pad_l}" y1="{yt:.1f}" x2="{pad_l + plot_w}" y2="{yt:.1f}" '
+        f'stroke="#f87171" stroke-width="1.5" stroke-dasharray="6,4"/>'
+        f'<text x="{pad_l + plot_w - 4}" y="{yt - 6:.1f}" fill="#fca5a5" font-size="11" '
+        f'text-anchor="end">目标阻抗限值 {_format_ohm_zh(target_z_ohm)}</text>'
+    )
+
+    curves: list[str] = []
+    markers: list[str] = []
+    legends: list[str] = []
+    legend_y0 = pad_t + plot_h + 44
+    col_w = plot_w / 2.0
+
+    for idx, res in enumerate(valid):
+        color = _MULTIRAIL_PALETTE[idx % len(_MULTIRAIL_PALETTE)]
+        pts = " ".join(
+            f"{x_px(f):.1f},{y_px(max(z, 1e-4)):.1f}"
+            for f, z in zip(res.frequencies_hz, res.impedance_ohm)
+        )
+        curves.append(
+            f'<polyline fill="none" stroke="{color}" stroke-width="2.1" points="{pts}"/>'
+        )
+        px = x_px(res.f_peak_hz)
+        py = y_px(max(res.z_peak_ohm, 1e-4))
+        markers.append(
+            f'<circle cx="{px:.1f}" cy="{py:.1f}" r="4.2" fill="{color}" '
+            f'stroke="#0f172a" stroke-width="1.2"/>'
+        )
+
+        lx = pad_l + (idx % 2) * col_w
+        ly = legend_y0 + (idx // 2) * 22
+        legends.append(
+            f'<line x1="{lx:.1f}" y1="{ly - 4:.1f}" x2="{lx + 18:.1f}" y2="{ly - 4:.1f}" '
+            f'stroke="{color}" stroke-width="2.5"/>'
+            f'<text x="{lx + 24:.1f}" y="{ly:.1f}" fill="#e2e8f0" font-size="11">'
+            f"{html.escape(res.rail_net)}: 峰值 {_format_ohm_zh(res.z_peak_ohm)} "
+            f"@ {_format_freq_zh(res.f_peak_hz)} [{res.status}]</text>"
+        )
+
+    return (
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="100%" height="{h}" '
+        f'role="img" aria-label="多轨 PDN 电源阻抗对比曲线">'
+        f'<rect width="{w}" height="{h}" fill="#0b1220" rx="8"/>'
+        f'<text x="{pad_l}" y="26" fill="#f8fafc" font-size="14" font-weight="bold">'
+        f"多轨 PDN 电源阻抗对比曲线 |Z(f)|（共 {len(valid)} 条电源轨）</text>"
+        f'<rect x="{pad_l}" y="{pad_t}" width="{plot_w}" height="{plot_h}" '
+        f'fill="#0f172a" stroke="#334155" stroke-width="1"/>'
+        f"{''.join(grid_lines)}"
+        f"{target_line}"
+        f"{''.join(curves)}"
+        f"{''.join(markers)}"
+        f'<text x="{pad_l + plot_w / 2:.1f}" y="{pad_t + plot_h + 34}" fill="#cbd5e1" font-size="11" '
+        f'text-anchor="middle">频率 (Hz，对数坐标)</text>'
+        f'<text x="18" y="{pad_t + plot_h / 2:.1f}" fill="#cbd5e1" font-size="12" '
+        f'text-anchor="middle" transform="rotate(-90 18 {pad_t + plot_h / 2:.1f})">阻抗 |Z(f)| (Ω，对数坐标)</text>'
+        f"{''.join(legends)}"
+        f"</svg>"
+    )
+
+
+def analyze_multirail_pdn(
+    schematic: SchematicModel,
+    *,
+    rails: list[str] | None = None,
+    pcb_model: PcbParasiticModel | None = None,
+    target_z_ohm: float = 0.5,
+    max_rails: int = 6,
+    f_start_hz: float = 1e3,
+    f_stop_hz: float = 1e8,
+) -> MultiRailPdnResult:
+    """对原理图自动发现（或指定）的多条核心电源轨执行真实 PDN 阻抗扫描，按最坏峰值阻抗降序排列并生成中文对比 SVG。"""
+    if rails is None:
+        target_rails = discover_power_rails(schematic, max_rails=max_rails)
+    else:
+        seen_keys: set[str] = set()
+        target_rails = []
+        for raw in rails:
+            clean = (raw or "").strip()
+            if not clean or is_ground_net(clean):
+                continue
+            key = _sanitize_node_name(clean).upper()
+            if key == "0" or key in seen_keys:
+                continue
+            seen_keys.add(key)
+            target_rails.append(clean)
+
+    if not target_rails:
+        empty_svg = _render_multirail_pdn_svg([], target_z_ohm)
+        return MultiRailPdnResult(
+            rails_scanned=[],
+            target_z_ohm=target_z_ohm,
+            results=[],
+            status="WARN",
+            svg_overlay_chart=empty_svg,
+            summary="未在原理图中自动识别到具备去耦电容或负载的有效电源轨，请通过 --rail 参数显式指定目标网络。",
+            recommendations=["请检查电源网络命名（如 3V3、5V、12V、VCC、VDD）或通过 --rail 手动指定待分析电源轨。"],
+        )
+
+    per_rail: list[PdnImpedanceResult] = [
+        analyze_pdn_impedance(
+            schematic,
+            rail_name,
+            pcb_model=pcb_model,
+            target_z_ohm=target_z_ohm,
+            f_start_hz=f_start_hz,
+            f_stop_hz=f_stop_hz,
+        )
+        for rail_name in target_rails
+    ]
+    per_rail.sort(key=lambda r: (-r.z_peak_ohm, r.rail_net))
+
+    fail_n = sum(1 for r in per_rail if r.status == "FAIL")
+    warn_n = sum(1 for r in per_rail if r.status == "WARN")
+    pass_n = sum(1 for r in per_rail if r.status == "PASS")
+
+    worst = per_rail[0]
+    overall: DomainStatus = "PASS"
+    if fail_n > 0:
+        overall = "FAIL"
+    elif warn_n > 0:
+        overall = "WARN"
+
+    svg_overlay = _render_multirail_pdn_svg(per_rail, target_z_ohm)
+
+    recs: list[str] = []
+    for r in per_rail:
+        if r.status in ("FAIL", "WARN") and r.recommendations:
+            recs.append(f"[{r.rail_net}] {r.recommendations[0]}")
+    if not recs:
+        recs.append(
+            f"全部 {len(per_rail)} 条电源轨峰值阻抗均低于目标限值 {_format_ohm_zh(target_z_ohm)}，多轨去耦网络设计良好。"
+        )
+
+    summary = (
+        f"多轨 PDN 联合扫描共覆盖 {len(per_rail)} 条电源轨（目标限值 {_format_ohm_zh(target_z_ohm)}）："
+        f"不达标 {fail_n} 条、告警 {warn_n} 条、通过 {pass_n} 条；"
+        f"最坏电源轨为 {worst.rail_net}（峰值阻抗 {_format_ohm_zh(worst.z_peak_ohm)} @ {_format_freq_zh(worst.f_peak_hz)}），"
+        f"综合判定：{overall}。"
+    )
+
+    return MultiRailPdnResult(
+        rails_scanned=[r.rail_net for r in per_rail],
+        target_z_ohm=target_z_ohm,
+        results=per_rail,
+        worst_rail=worst.rail_net,
+        worst_z_peak_ohm=worst.z_peak_ohm,
+        worst_f_peak_hz=worst.f_peak_hz,
+        fail_count=fail_n,
+        warn_count=warn_n,
+        pass_count=pass_n,
+        status=overall,
+        svg_overlay_chart=svg_overlay,
+        summary=summary,
+        recommendations=recs,
+    )
+
+
 # ---------------------------------------------------------------------------
 # 3. Switching Node EMI FFT Spectrum Analysis
 # ---------------------------------------------------------------------------
@@ -1428,6 +1824,298 @@ def analyze_emi_fft(
     )
 
 
+def _is_inductor(comp: SchematicComponent) -> bool:
+    des_up = comp.designator.strip().upper()
+    return des_up.startswith("L") and not des_up.startswith(("LED", "LD", "LCD")) and len(comp.pins) >= 2
+
+
+def _is_mosfet_component(comp: SchematicComponent) -> bool:
+    des_up = comp.designator.strip().upper()
+    if des_up.startswith(("Q", "M")):
+        return len(comp.pins) >= 3
+    return bool(_MOSFET_RE.search(_comp_haystack(comp)))
+
+
+def _is_switching_ic(comp: SchematicComponent) -> bool:
+    des_up = comp.designator.strip().upper()
+    if not des_up.startswith(("U", "IC", "VR", "REG")):
+        return False
+    if _SWITCHING_IC_RE.search(_comp_haystack(comp)):
+        return True
+    pin_names = {p.pin_name.strip().upper() for p in comp.pins if p.pin_name}
+    return bool(pin_names & {"SW", "LX", "PH", "PHASE", "HO", "LO", "BST", "BOOT"})
+
+
+def _infer_supply_voltage(rail_name: str) -> float:
+    upper = rail_name.upper()
+    for pat, volt in (
+        (r"48V", 48.0),
+        (r"36V", 36.0),
+        (r"24V", 24.0),
+        (r"15V", 15.0),
+        (r"12V", 12.0),
+        (r"9V", 9.0),
+        (r"5V", 5.0),
+        (r"3V3|3\.3V", 3.3),
+        (r"2V5|2\.5V", 2.5),
+        (r"1V8|1\.8V", 1.8),
+        (r"1V2|1\.2V", 1.2),
+        (r"VBUS", 5.0),
+        (r"VBAT|DCBUS|VMOT", 12.0),
+    ):
+        if re.search(pat, upper):
+            return volt
+    return 12.0
+
+
+def _discover_switching_nodes(
+    schematic: SchematicModel,
+    *,
+    max_nodes: int = 2,
+) -> list[tuple[str, str]]:
+    """Return up to ``max_nodes`` real switching nodes as ``(net_name, spice_node)``."""
+    if max_nodes <= 0:
+        return []
+
+    net_inductors: dict[str, int] = {}
+    net_mosfets: dict[str, int] = {}
+    net_sw_ics: dict[str, int] = {}
+    net_sw_pin_hits: dict[str, int] = {}
+    canonical: dict[str, tuple[str, str]] = {}
+
+    for net_name, net_obj in schematic.nets.items():
+        clean = net_name.strip()
+        if not clean or net_obj.is_ground or net_obj.spice_node == "0" or is_ground_net(clean):
+            continue
+        key = _sanitize_node_name(clean).upper()
+        if key != "0":
+            canonical[key] = (clean, _sanitize_node_name(net_obj.spice_node or clean))
+
+    for comp in schematic.components:
+        is_ind = _is_inductor(comp)
+        is_mos = _is_mosfet_component(comp)
+        is_sw_ic = _is_switching_ic(comp)
+        if not (is_ind or is_mos or is_sw_ic):
+            continue
+
+        for pin in comp.pins:
+            if not pin.connected:
+                continue
+            raw_net = (pin.net_name or "").strip()
+            if not raw_net or is_ground_net(raw_net) or pin.spice_node == "0":
+                continue
+            key = _sanitize_node_name(raw_net).upper()
+            if key == "0":
+                continue
+            canonical.setdefault(key, (raw_net, _sanitize_node_name(pin.spice_node or raw_net)))
+            if is_ind:
+                net_inductors[key] = net_inductors.get(key, 0) + 1
+            if is_mos:
+                net_mosfets[key] = net_mosfets.get(key, 0) + 1
+            if is_sw_ic:
+                net_sw_ics[key] = net_sw_ics.get(key, 0) + 1
+            if pin.pin_name.strip().upper() in _SWITCH_PIN_NAMES:
+                net_sw_pin_hits[key] = net_sw_pin_hits.get(key, 0) + 1
+
+    candidates: list[tuple[int, int, int, str, str]] = []
+    for key, (net_name, spice_node) in canonical.items():
+        n_ind = net_inductors.get(key, 0)
+        n_mos = net_mosfets.get(key, 0)
+        n_ic = net_sw_ics.get(key, 0)
+        if (n_ind + n_mos + n_ic) == 0:
+            continue
+
+        name_matches = bool(_SWITCH_NODE_RE.search(net_name))
+        sw_pin_with_ind = n_ind > 0 and net_sw_pin_hits.get(key, 0) > 0
+        if not (name_matches or sw_pin_with_ind):
+            continue
+
+        # Exclude pure DC power rails unless explicitly named as a switching node
+        net_obj = schematic.nets.get(net_name)
+        if (net_obj and net_obj.is_power) and not name_matches:
+            continue
+
+        is_gate_only = bool(_GATE_DRIVE_NET_RE.search(net_name)) and n_ind == 0
+        # Priority: power SW node with inductor + active switch > inductor/MOSFET SW > gate drive
+        tier = 3 if (n_ind > 0 and (n_mos > 0 or n_ic > 0)) else (2 if not is_gate_only else 1)
+        candidates.append((tier, n_ind, n_mos + n_ic, net_name, spice_node))
+
+    candidates.sort(key=lambda item: (-item[0], -item[1], -item[2], item[3]))
+    return [(item[3], item[4]) for item in candidates[:max_nodes]]
+
+
+def _build_switching_tran_stimuli(
+    schematic: SchematicModel,
+    sw_nodes: list[tuple[str, str]],
+) -> list[StimulusSpec]:
+    """Construct realistic DC supply + switching pulse stimuli for real ngspice `.tran` EMI probing."""
+    sw_spice_set = {sp.upper() for _, sp in sw_nodes}
+    driven_nodes: set[str] = set()
+    stimuli: list[StimulusSpec] = []
+
+    # 1. Identify gate/PWM drive nets connected to MOSFETs or switching ICs (if any)
+    gate_candidates: list[tuple[str, str]] = []
+    for comp in schematic.components:
+        if not (_is_mosfet_component(comp) or _is_switching_ic(comp)):
+            continue
+        for pin in comp.pins:
+            if not pin.connected:
+                continue
+            raw_net = (pin.net_name or "").strip()
+            if not raw_net or is_ground_net(raw_net) or pin.spice_node == "0":
+                continue
+            pin_up = pin.pin_name.strip().upper()
+            if pin_up in ("G", "GATE", "PWM", "HIN", "LIN", "IN") or _GATE_DRIVE_NET_RE.search(raw_net):
+                sp = _sanitize_node_name(pin.spice_node or raw_net)
+                if sp != "0" and sp.upper() not in driven_nodes:
+                    gate_candidates.append((raw_net, sp))
+
+    # 2. Identify primary input power rails (VIN / 12V / 24V / VBUS / VCC)
+    supply_candidates: list[tuple[int, str, str]] = []
+    for net_name, net_obj in schematic.nets.items():
+        if net_obj.is_ground or net_obj.spice_node == "0" or is_ground_net(net_name):
+            continue
+        sp = _sanitize_node_name(net_obj.spice_node or net_name)
+        if sp == "0" or sp.upper() in sw_spice_set:
+            continue
+        up = net_name.upper()
+        if up in ("VIN", "VIN_12V", "V12_IN", "VBUS", "12V", "24V", "+12V", "+24V", "DCBUS", "PVDD"):
+            supply_candidates.append((3, net_name, sp))
+        elif net_obj.is_power or _CORE_RAIL_RE.search(net_name):
+            supply_candidates.append((2, net_name, sp))
+
+    supply_candidates.sort(key=lambda item: (-item[0], item[1]))
+
+    if gate_candidates:
+        # Power rails stay DC; gate/PWM net receives a realistic 200 kHz switching pulse
+        if supply_candidates:
+            _, rail_name, sp_node = supply_candidates[0]
+            stimuli.append(
+                StimulusSpec(
+                    name="VSUP_EMI",
+                    node_pos=sp_node,
+                    node_neg="0",
+                    kind="dc",
+                    params={"dc": _infer_supply_voltage(rail_name)},
+                )
+            )
+            driven_nodes.add(sp_node.upper())
+
+        for idx, (_, g_sp) in enumerate(gate_candidates[:2], start=1):
+            if g_sp.upper() in driven_nodes:
+                continue
+            stimuli.append(
+                StimulusSpec(
+                    name=f"VPWM_EMI{idx}",
+                    node_pos=g_sp,
+                    node_neg="0",
+                    kind="pulse",
+                    params={
+                        "v1": 0.0,
+                        "v2": 10.0,
+                        "td": "100n",
+                        "tr": "10n",
+                        "tf": "10n",
+                        "pw": "2.5u",
+                        "per": "5u",
+                    },
+                )
+            )
+            driven_nodes.add(g_sp.upper())
+    elif supply_candidates:
+        # Passive LC/RLC switching stage (no separate gate pin): excite input rail with a switching pulse
+        _, rail_name, sp_node = supply_candidates[0]
+        v_hi = _infer_supply_voltage(rail_name)
+        stimuli.append(
+            StimulusSpec(
+                name="VSW_EMI",
+                node_pos=sp_node,
+                node_neg="0",
+                kind="pulse",
+                params={
+                    "v1": 0.0,
+                    "v2": v_hi,
+                    "td": "50n",
+                    "tr": "5n",
+                    "tf": "5n",
+                    "pw": "500n",
+                    "per": "2u",
+                },
+            )
+        )
+        driven_nodes.add(sp_node.upper())
+
+    return stimuli
+
+
+def auto_analyze_switching_emi(
+    schematic: SchematicModel,
+    runner: NgspiceRunner,
+    resolved: ModelResolutionReport | None = None,
+    *,
+    max_nodes: int = 2,
+) -> EmiSpectrumResult | None:
+    """自动识别真实开关节点（挂载电感/MOSFET/开关 IC 的 SW/PWM/GATE/PHASE 等），运行真实 ngspice `.tran` 并执行 EMI FFT。
+
+    若原理图不存在开关节点或瞬态仿真未收敛，则安全返回 ``None``，绝不伪造波形或频谱。
+    """
+    sw_nodes = _discover_switching_nodes(schematic, max_nodes=max_nodes)
+    if not sw_nodes:
+        return None
+
+    stimuli = _build_switching_tran_stimuli(schematic, sw_nodes)
+    if not stimuli:
+        return None
+
+    model_report = resolved if resolved is not None else resolve_models(schematic)
+    probe_nodes = [sp for _, sp in sw_nodes]
+
+    req = SimulationRequest(
+        sim_type="tran",
+        stimuli=stimuli,
+        probe_nodes=probe_nodes,
+        tran_step="20n",
+        tran_stop="20u",
+        timeout_s=20,
+        include_parasitics=False,
+    )
+
+    try:
+        sim = runner.run_schematic(schematic, model_report, req)
+    except (RuntimeError, ValueError, OSError):
+        return None
+
+    if not sim.ok or not sim.x_values or not sim.waveforms:
+        return None
+
+    emi_results: list[EmiSpectrumResult] = []
+    for net_name, spice_node in sw_nodes:
+        target_key = spice_node if _find_waveform_key(sim.waveforms, spice_node) is not None else net_name
+        if _find_waveform_key(sim.waveforms, target_key) is None:
+            continue
+        try:
+            res = analyze_emi_fft(sim, target_key)
+        except ValueError:
+            continue
+        # Preserve original readable net name
+        if res.node_name != net_name:
+            res = res.model_copy(update={"node_name": net_name})
+        emi_results.append(res)
+
+    if not emi_results:
+        return None
+
+    severity_rank = {"FAIL": 2, "WARN": 1, "PASS": 0}
+    emi_results.sort(
+        key=lambda r: (
+            -severity_rank[r.status],
+            -(r.worst_hf_dbuv if r.worst_hf_dbuv is not None else -1e9),
+            -(r.peaks[0].amplitude_dbuv if r.peaks else -1e9),
+        )
+    )
+    return emi_results[0]
+
+
 # ---------------------------------------------------------------------------
 # 4. Self-Contained Offline Chinese Multidomain HTML Report
 # ---------------------------------------------------------------------------
@@ -1451,9 +2139,10 @@ def render_multidomain_html(
     *,
     thermal: ThermalAuditResult | None = None,
     pdn: PdnImpedanceResult | None = None,
+    multi_pdn: MultiRailPdnResult | None = None,
     emi: EmiSpectrumResult | None = None,
 ) -> str:
-    """生成零 CDN、纯离线、深色工程主题的中文多物理场（热/PDN/EMI）分析报告 HTML。"""
+    """生成零 CDN、纯离线、深色工程主题的中文多物理场（热/多轨 PDN/EMI）分析报告 HTML。"""
     esc = html.escape
 
     cat_zh = {
@@ -1475,7 +2164,22 @@ def render_multidomain_html(
             f'<div class="kpi"><div class="kpi-val">{thermal.total_power_w:.3f} W</div>'
             f'<div class="kpi-lbl">发热器件总功耗（共 {len(thermal.components)} 颗）</div></div>'
         )
-    if pdn is not None:
+    if multi_pdn is not None:
+        mp_color = "#f87171" if multi_pdn.status == "FAIL" else ("#facc15" if multi_pdn.status == "WARN" else "#34d399")
+        worst_lbl = (
+            f"{esc(multi_pdn.worst_rail)} @ {esc(_format_freq_zh(multi_pdn.worst_f_peak_hz))}"
+            if multi_pdn.worst_rail
+            else "未检测到电源轨"
+        )
+        kpis.append(
+            f'<div class="kpi"><div class="kpi-val" style="color:{mp_color};">{esc(_format_ohm_zh(multi_pdn.worst_z_peak_ohm))}</div>'
+            f'<div class="kpi-lbl">多轨 PDN 最坏峰值阻抗（{worst_lbl}）</div></div>'
+        )
+        kpis.append(
+            f'<div class="kpi"><div class="kpi-val">{len(multi_pdn.results)} 条电源轨</div>'
+            f'<div class="kpi-lbl">不达标 {multi_pdn.fail_count} / 告警 {multi_pdn.warn_count} / 通过 {multi_pdn.pass_count}</div></div>'
+        )
+    elif pdn is not None:
         pdn_color = "#f87171" if pdn.status == "FAIL" else ("#facc15" if pdn.status == "WARN" else "#34d399")
         kpis.append(
             f'<div class="kpi"><div class="kpi-val" style="color:{pdn_color};">{esc(_format_ohm_zh(pdn.z_peak_ohm))}</div>'
@@ -1538,9 +2242,63 @@ def render_multidomain_html(
         </div>
         """
 
-    # --- Section 2: PDN ---
+    # --- Section 2: PDN (Multi-Rail or Single-Rail) ---
     pdn_section = ""
-    if pdn is not None:
+    if multi_pdn is not None:
+        mr_rows: list[str] = []
+        for idx, r in enumerate(multi_pdn.results):
+            swatch = _MULTIRAIL_PALETTE[idx % len(_MULTIRAIL_PALETTE)]
+            pcb_str = (
+                f"R={r.pcb_r_ohm:.3f} Ω / L={r.pcb_l_nh:.2f} nH"
+                if (r.pcb_r_ohm > 0 or r.pcb_l_nh > 0)
+                else "无 PCB 寄生"
+            )
+            anti_str = "是" if r.has_anti_resonance else "否"
+            mr_rows.append(
+                f"<tr>"
+                f"<td><span style='display:inline-block;width:10px;height:10px;border-radius:50%;background:{swatch};margin-right:6px;'></span>"
+                f"<code>{esc(r.rail_net)}</code></td>"
+                f"<td>{r.cap_count} 颗 / {r.total_capacitance_uf:g} uF</td>"
+                f"<td>{esc(pcb_str)}</td>"
+                f"<td>{esc(_format_ohm_zh(r.z_min_ohm))} <div class='sub'>@ {esc(_format_freq_zh(r.f_min_hz))}</div></td>"
+                f"<td><strong>{esc(_format_ohm_zh(r.z_peak_ohm))}</strong> <div class='sub'>@ {esc(_format_freq_zh(r.f_peak_hz))}</div></td>"
+                f"<td>{anti_str}</td>"
+                f"<td>{_status_badge_html(r.status)}</td>"
+                f"</tr>"
+            )
+        mr_body = "".join(mr_rows) or '<tr><td colspan="7" class="sub">未扫描到有效电源轨。</td></tr>'
+        mp_recs = "".join(f"<li>{esc(rec)}</li>" for rec in multi_pdn.recommendations)
+        pdn_section = f"""
+        <h2>2. 多轨 PDN 电源分配网络阻抗分析（共 {len(multi_pdn.results)} 条电源轨）</h2>
+        <div class="card">
+          <div class="card-head">
+            <div>
+              <strong>评估结论：</strong>{esc(multi_pdn.summary)}
+              <div class="sub">目标阻抗限值：<strong>{esc(_format_ohm_zh(multi_pdn.target_z_ohm))}</strong> · 按峰值阻抗降序排列</div>
+            </div>
+            <div>{_status_badge_html(multi_pdn.status)}</div>
+          </div>
+          <div class="svg-box">{multi_pdn.svg_overlay_chart}</div>
+          <h4>多电源轨 PDN 阻抗对比表</h4>
+          <table>
+            <thead>
+              <tr>
+                <th>电源轨</th>
+                <th>去耦电容数 / 总容值</th>
+                <th>PCB 寄生 (R / L)</th>
+                <th>最低阻抗 Zmin</th>
+                <th>峰值阻抗 Zpeak</th>
+                <th>反谐振峰</th>
+                <th>判定</th>
+              </tr>
+            </thead>
+            <tbody>{mr_body}</tbody>
+          </table>
+          <h4>多轨 PDN 优化建议</h4>
+          <ul class="kv">{mp_recs}</ul>
+        </div>
+        """
+    elif pdn is not None:
         c_rows: list[str] = []
         for cap in pdn.capacitors:
             c_rows.append(
@@ -1636,7 +2394,7 @@ def render_multidomain_html(
 
     empty_notice = (
         '<div class="card"><p>未传入任何热-电、PDN 或 EMI 分析结果。</p></div>'
-        if not (thermal or pdn or emi)
+        if not (thermal or pdn or multi_pdn or emi)
         else ""
     )
 
@@ -1705,12 +2463,16 @@ __all__ = [
     "DomainStatus",
     "EmiPeak",
     "EmiSpectrumResult",
+    "MultiRailPdnResult",
     "PdnImpedanceResult",
     "ThermalAuditResult",
     "ThermalCategory",
     "ThermalComponentResult",
     "analyze_emi_fft",
     "analyze_junction_thermal",
+    "analyze_multirail_pdn",
     "analyze_pdn_impedance",
+    "auto_analyze_switching_emi",
+    "discover_power_rails",
     "render_multidomain_html",
 ]

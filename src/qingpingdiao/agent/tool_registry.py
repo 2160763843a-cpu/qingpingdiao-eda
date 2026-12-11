@@ -21,6 +21,8 @@ _WAVEFORM_LIST_KEYS = frozenset(
         "frequencies_hz",
         "impedance_ohm",
         "spectrum_dbuv",
+        "magnitude_db",
+        "phase_deg",
     }
 )
 
@@ -28,9 +30,12 @@ _LONG_TEXT_LIMITS: dict[str, int] = {
     "raw_stdout": 400,
     "netlist": 1000,
     "subckt_or_model_card": 400,
+    "card": 400,
     "firmware_snippet_c": 800,
     "svg_topology": 200,
     "svg_chart": 200,
+    "svg_overlay_chart": 200,
+    "svg_bode": 200,
     "header_content": 1500,
 }
 
@@ -73,10 +78,23 @@ _PRIORITY_KEYS = frozenset(
         "rail_net",
         "thermal",
         "pdn",
+        "multi_pdn",
+        "emi",
         "firmware_cal",
         "header_path",
         "bom_eco",
         "bom_csv_path",
+        "status",
+        "target_ic",
+        "break_node",
+        "dc_loop_gain_db",
+        "crossover_hz",
+        "phase_margin_deg",
+        "gain_margin_db",
+        "recommendation_zh",
+        "summary_zh",
+        "entry",
+        "registry_dir",
     }
 )
 
@@ -596,9 +614,10 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         name="analyze_multidomain",
         description=(
-            "Run real ngspice DC operating-point junction thermal audit (Tj = Ta + Pd * RthJA) "
-            "and Power Delivery Network (PDN) Z(f) impedance analysis with optional companion PCB "
-            "parasitics, and optionally render an offline Chinese HTML+SVG report."
+            "Run real ngspice DC operating-point junction thermal audit (Tj = Ta + Pd * RthJA), "
+            "multi-rail Power Delivery Network (PDN) Z(f) impedance auto-scan (or single rail when "
+            "rail_net is given), and automatic switching-node transient EMI FFT analysis, "
+            "optionally rendering an offline Chinese HTML+SVG report."
         ),
         parameters={
             "type": "object",
@@ -609,7 +628,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                 },
                 "rail_net": {
                     "type": "string",
-                    "description": "Optional power rail net name for PDN Z(f) analysis (auto-detected if omitted).",
+                    "description": "Optional power rail net name (when omitted, scans all main rails + auto switching EMI).",
                 },
                 "ambient_temp_c": {
                     "type": "number",
@@ -669,13 +688,111 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         },
         func=mcp_server.export_firmware_cal_and_bom,
     ),
+    ToolSpec(
+        name="analyze_loop_stability_tool",
+        description=(
+            "Run real ngspice AC loop-breaking stability analysis (1GH/1TF injection) on an op-amp "
+            "or LDO feedback loop to measure open-loop Bode plot, crossover frequency fc, Phase Margin "
+            "(PM), and Gain Margin (GM), with Chinese compensation advice and optional HTML+SVG report."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to .eprj3 project directory/file, .epro2 archive, or .esch2 sheet.",
+                },
+                "target_ic": {
+                    "type": "string",
+                    "description": "Optional op-amp or regulator designator (e.g. 'U1') to analyze.",
+                },
+                "break_node": {
+                    "type": "string",
+                    "description": "Optional feedback net name where the AC loop breaker should be injected.",
+                },
+                **_SUBCIRCUIT_PROPERTIES,
+                "html_out": {
+                    "type": "string",
+                    "description": "Optional destination path for the offline Chinese HTML+SVG Bode stability report.",
+                },
+            },
+            "required": ["path"],
+        },
+        func=mcp_server.analyze_loop_stability_tool,
+    ),
+    ToolSpec(
+        name="import_spice_model",
+        description=(
+            "Import a vendor `.lib`/`.sub`/`.mod` SPICE subcircuit or model file into the "
+            "Tier-0 persistent `.qpd_models/` registry so future simulations automatically resolve it."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "lib_path": {
+                    "type": "string",
+                    "description": "Path to vendor SPICE `.lib`, `.sub`, or `.mod` file.",
+                },
+                "part_name": {
+                    "type": "string",
+                    "description": "Component part name to register under (e.g. 'OPA2188').",
+                },
+                "project_dir": {
+                    "type": "string",
+                    "description": "Optional project directory whose `.qpd_models/` registry will be updated.",
+                },
+                "subckt_name": {
+                    "type": "string",
+                    "description": "Optional explicit `.SUBCKT` or `.MODEL` name inside the library file.",
+                },
+            },
+            "required": ["lib_path", "part_name"],
+        },
+        func=mcp_server.import_spice_model,
+    ),
+    ToolSpec(
+        name="synthesize_spice_model",
+        description=(
+            "Deterministically synthesize an ngspice-verified `.subckt` from datasheet specs "
+            "(opamp/ldo/mosfet/diode) and persist it into the Tier-0 `.qpd_models/` registry."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "kind": {
+                    "type": "string",
+                    "enum": ["opamp", "ldo", "mosfet", "diode"],
+                    "description": "Device category to synthesize.",
+                },
+                "part_name": {
+                    "type": "string",
+                    "description": "Component part name to register under (e.g. 'TLV9001').",
+                },
+                "params": {
+                    "type": "object",
+                    "description": (
+                        "Datasheet parameters dict, e.g. opamp: {gbw_hz, aol_db, slew_rate_v_us, rout_ohm}; "
+                        "ldo: {vout_v, vdrop_v, iq_a, rout_ohm}; mosfet: {vth_v, rds_on_ohm}; "
+                        "diode: {vf_v, rs_ohm}."
+                    ),
+                    "additionalProperties": {"type": "number"},
+                },
+                "project_dir": {
+                    "type": "string",
+                    "description": "Optional project directory whose `.qpd_models/` registry will be updated.",
+                },
+            },
+            "required": ["kind", "part_name", "params"],
+        },
+        func=mcp_server.synthesize_spice_model,
+    ),
 )
 
 TOOL_DISPATCH: dict[str, ToolSpec] = {spec.name: spec for spec in TOOL_SPECS}
 
 
 def get_openai_tools() -> list[dict[str, Any]]:
-    """Return all 13 QingPingDiao tools formatted for OpenAI-compatible chat completions."""
+    """Return all 16 QingPingDiao tools formatted for OpenAI-compatible chat completions."""
     return [
         {
             "type": "function",
@@ -690,7 +807,7 @@ def get_openai_tools() -> list[dict[str, Any]]:
 
 
 def get_anthropic_tools() -> list[dict[str, Any]]:
-    """Return all 13 QingPingDiao tools formatted for Anthropic Messages API."""
+    """Return all 16 QingPingDiao tools formatted for Anthropic Messages API."""
     return [
         {
             "name": spec.name,
@@ -708,11 +825,16 @@ def _sanitize_number(value: float) -> float | None:
     return value
 
 
-def _summarize_list(items: list[Any], *, max_items: int = 8) -> Any:
+def _summarize_list(
+    items: list[Any],
+    *,
+    max_items: int = 8,
+    aggressive: bool = False,
+) -> Any:
     """Compact long lists, especially numeric waveform arrays, while preserving bounds."""
     n = len(items)
     if n <= max_items:
-        return [_compact_value(item, key_hint="", aggressive=False) for item in items]
+        return [_compact_value(item, key_hint="", aggressive=aggressive) for item in items]
 
     # Check if this is a numeric array (e.g. waveform vector or frequency axis)
     sample = items[: min(n, 20)]
@@ -729,7 +851,7 @@ def _summarize_list(items: list[Any], *, max_items: int = 8) -> Any:
             summary["max"] = max(finite)
         return summary
 
-    head = [_compact_value(item, key_hint="", aggressive=False) for item in items[:max_items]]
+    head = [_compact_value(item, key_hint="", aggressive=aggressive) for item in items[:max_items]]
     head.append(f"... ({n - max_items} more items truncated)")
     return head
 
@@ -754,21 +876,28 @@ def _compact_value(
         max_items = 4 if aggressive else 10
         if key_hint in _WAVEFORM_LIST_KEYS:
             max_items = 4
-        return _summarize_list(value, max_items=max_items)
+        return _summarize_list(value, max_items=max_items, aggressive=aggressive)
 
     if isinstance(value, dict):
         compacted: dict[str, Any] = {}
         for k, v in value.items():
             key_str = str(k)
-            if aggressive and key_str in _WAVEFORM_LIST_KEYS:
+            if aggressive and (key_str in _WAVEFORM_LIST_KEYS or key_str == "capacitors"):
                 if isinstance(v, list):
-                    compacted[key_str] = f"<omitted {len(v)} points>"
+                    compacted[key_str] = f"<omitted {len(v)} items>"
                 elif isinstance(v, dict):
                     compacted[key_str] = f"<omitted {len(v)} waveform series>"
                 else:
                     compacted[key_str] = "<omitted>"
                 continue
-            if aggressive and key_str in ("raw_stdout", "netlist"):
+            if aggressive and key_str in (
+                "raw_stdout",
+                "netlist",
+                "svg_chart",
+                "svg_overlay_chart",
+                "svg_bode",
+                "svg_topology",
+            ):
                 if isinstance(v, str) and v:
                     compacted[key_str] = f"<omitted {len(v)} chars>"
                 continue
@@ -804,17 +933,19 @@ def truncate_tool_result(result: dict[str, Any], max_chars: int = 6000) -> str:
             if len(serialized) <= max_chars:
                 return serialized
 
-    # Final hard guard so caller never overflows context window.
+    # Final hard guard so caller never overflows context window while staying valid JSON.
     overhead = 64
     preview_budget = max(0, max_chars - overhead)
-    wrapper = {
-        "_truncated": True,
-        "preview": serialized[:preview_budget],
-    }
-    encoded = json.dumps(wrapper, ensure_ascii=False, separators=(",", ":"))
-    if len(encoded) > max_chars:
-        return encoded[:max_chars]
-    return encoded
+    while True:
+        wrapper = {
+            "_truncated": True,
+            "preview": serialized[:preview_budget],
+        }
+        encoded = json.dumps(wrapper, ensure_ascii=False, separators=(",", ":"))
+        if len(encoded) <= max_chars or preview_budget == 0:
+            return encoded
+        excess = len(encoded) - max_chars
+        preview_budget = max(0, preview_budget - max(excess, 32))
 
 
 def execute_tool(

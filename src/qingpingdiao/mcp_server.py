@@ -1118,14 +1118,17 @@ def analyze_multidomain(
     max_hops: int = 3,
     html_out: str | None = None,
 ) -> dict[str, Any]:
-    """Run real ngspice DC operating-point thermal junction audit (Tj) and PDN impedance Z(f) analysis.
+    """Run real ngspice DC thermal audit (Tj), multi-rail PDN Z(f) scan, and auto switching-node EMI FFT.
 
-    Supports `.epro2`, `.eprj3`, and `.esch2` schematics plus optional companion PCB parasitics,
-    and optionally renders a self-contained offline Chinese HTML+SVG report (`html_out`).
+    When ``rail_net`` is omitted, automatically scans all discovered power rails via
+    ``analyze_multirail_pdn`` and attempts real transient switching-node EMI FFT via
+    ``auto_analyze_switching_emi``. Optionally renders an offline Chinese HTML+SVG report.
     """
     from qingpingdiao.analysis.multidomain import (
         analyze_junction_thermal,
+        analyze_multirail_pdn,
         analyze_pdn_impedance,
+        auto_analyze_switching_emi,
         render_multidomain_html,
     )
 
@@ -1139,16 +1142,48 @@ def analyze_multidomain(
     pcb_model = _load_optional_pcb(target_path)
     resolved = resolve_models(model)
     op_req = _build_multidomain_op_request(model)
-    sim_res = NgspiceRunner().run_schematic(model, resolved, op_req)
+    sim_runner = NgspiceRunner()
+    sim_res = sim_runner.run_schematic(model, resolved, op_req)
 
     thermal = analyze_junction_thermal(model, sim_res, ambient_temp_c=ambient_temp_c)
-    selected_rail = (rail_net or "").strip() or _pick_primary_pdn_rail(model)
-    pdn = analyze_pdn_impedance(
-        model,
-        selected_rail,
-        pcb_model=pcb_model,
-        target_z_ohm=target_z_ohm,
-    )
+
+    explicit_rail = (rail_net or "").strip()
+    multi_pdn = None
+    emi = None
+    if explicit_rail:
+        selected_rail = explicit_rail
+        pdn = analyze_pdn_impedance(
+            model,
+            selected_rail,
+            pcb_model=pcb_model,
+            target_z_ohm=target_z_ohm,
+        )
+    else:
+        multi_pdn = analyze_multirail_pdn(
+            model,
+            pcb_model=pcb_model,
+            target_z_ohm=target_z_ohm,
+        )
+        emi = auto_analyze_switching_emi(model, sim_runner, resolved=resolved)
+        preferred_rail = _pick_primary_pdn_rail(model)
+        matched_pdn = next(
+            (item for item in multi_pdn.results if item.rail_net == preferred_rail),
+            None,
+        )
+        if matched_pdn is not None:
+            selected_rail = matched_pdn.rail_net
+            pdn = matched_pdn
+        elif multi_pdn.results:
+            pdn = multi_pdn.results[0]
+            selected_rail = pdn.rail_net
+        else:
+            selected_rail = preferred_rail
+            pdn = analyze_pdn_impedance(
+                model,
+                selected_rail,
+                pcb_model=pcb_model,
+                target_z_ohm=target_z_ohm,
+            )
 
     html_written: Path | None = None
     if html_out:
@@ -1158,6 +1193,8 @@ def analyze_multidomain(
             model.project_name or target_path.stem,
             thermal=thermal,
             pdn=pdn,
+            multi_pdn=multi_pdn,
+            emi=emi,
         )
         html_written.write_text(html_text, encoding="utf-8")
 
@@ -1170,6 +1207,8 @@ def analyze_multidomain(
         "pcb_found": pcb_model.pcb_path if pcb_model is not None else None,
         "thermal": thermal.model_dump(mode="json"),
         "pdn": pdn.model_dump(mode="json"),
+        "multi_pdn": multi_pdn.model_dump(mode="json") if multi_pdn is not None else None,
+        "emi": emi.model_dump(mode="json") if emi is not None else None,
         "html_path": html_written.as_posix() if html_written is not None else None,
     }
 
@@ -1220,6 +1259,123 @@ def export_firmware_cal_and_bom(
         "header_path": patch.output_path,
         "bom_eco": [item.model_dump(mode="json") for item in bom_items],
         "bom_csv_path": csv_written.as_posix() if csv_written is not None else None,
+    }
+
+
+def _resolve_model_registry_dir(project_dir: str | None) -> Path | None:
+    """Resolve `.qpd_models` registry directory from an optional project path."""
+    if not project_dir:
+        return None
+    base = Path(project_dir)
+    if base.is_file():
+        base = base.parent
+    return base / ".qpd_models"
+
+
+@mcp.tool()
+def analyze_loop_stability_tool(
+    path: str,
+    target_ic: str | None = None,
+    break_node: str | None = None,
+    seed_designators: list[str] | None = None,
+    seed_nets: list[str] | None = None,
+    max_hops: int = 3,
+    html_out: str | None = None,
+) -> dict[str, Any]:
+    """Run real ngspice AC loop-breaking stability analysis (open-loop Bode, PM/GM) on an op-amp/LDO loop."""
+    from qingpingdiao.analysis.stability import (
+        analyze_loop_stability,
+        render_stability_html,
+    )
+
+    target_path = Path(path)
+    model = _load_schematic(
+        target_path,
+        seed_designators=seed_designators,
+        seed_nets=seed_nets,
+        max_hops=max_hops,
+    )
+    result = analyze_loop_stability(
+        model,
+        target_ic=target_ic,
+        break_node=break_node,
+    )
+
+    project_title = model.project_name or target_path.stem
+    html_written: Path | None = None
+    if html_out:
+        html_written = Path(html_out)
+        html_written.parent.mkdir(parents=True, exist_ok=True)
+        html_text = render_stability_html(project_title, result)
+        html_written.write_text(html_text, encoding="utf-8")
+
+    payload = result.model_dump(mode="json")
+    payload["project_name"] = project_title
+    payload["html_path"] = html_written.as_posix() if html_written is not None else None
+    return payload
+
+
+@mcp.tool()
+def import_spice_model(
+    lib_path: str,
+    part_name: str,
+    project_dir: str | None = None,
+    subckt_name: str | None = None,
+) -> dict[str, Any]:
+    """Import a vendor `.lib`/`.sub`/`.mod` SPICE model into the Tier-0 persistent `.qpd_models/` registry."""
+    from qingpingdiao.spice.model_registry import (
+        get_registry_dir,
+        import_vendor_spice_model,
+    )
+
+    reg_dir = _resolve_model_registry_dir(project_dir)
+    entry = import_vendor_spice_model(
+        Path(lib_path),
+        part_name,
+        registry_dir=reg_dir,
+        subckt_name=subckt_name,
+    )
+    resolved_dir = get_registry_dir(reg_dir)
+    return {
+        "ok": True,
+        "registry_dir": resolved_dir.as_posix(),
+        "entry": entry.model_dump(mode="json"),
+    }
+
+
+@mcp.tool()
+def synthesize_spice_model(
+    kind: str,
+    part_name: str,
+    params: dict[str, float] | None = None,
+    project_dir: str | None = None,
+) -> dict[str, Any]:
+    """Synthesize a datasheet-driven ngspice `.subckt` (opamp/ldo/mosfet/diode) into the Tier-0 registry."""
+    from qingpingdiao.spice.model_registry import (
+        SynthKind,
+        get_registry_dir,
+        synthesize_datasheet_subckt,
+    )
+
+    kind_lower = kind.strip().lower()
+    if kind_lower not in ("opamp", "ldo", "mosfet", "diode"):
+        raise ValueError(f"Unsupported kind '{kind}'. Expected one of: opamp, ldo, mosfet, diode.")
+    typed_kind: SynthKind = kind_lower  # type: ignore[assignment]
+
+    reg_dir = _resolve_model_registry_dir(project_dir)
+    clean_params = {str(k): float(v) for k, v in (params or {}).items()}
+    entry = synthesize_datasheet_subckt(
+        typed_kind,
+        part_name,
+        params=clean_params,
+        registry_dir=reg_dir,
+        verify_with_ngspice=True,
+    )
+    resolved_dir = get_registry_dir(reg_dir)
+    return {
+        "ok": True,
+        "registry_dir": resolved_dir.as_posix(),
+        "entry": entry.model_dump(mode="json"),
     }
 
 

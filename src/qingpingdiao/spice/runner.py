@@ -45,6 +45,110 @@ _OP_PRINT_LINE_RE = re.compile(
 )
 _PASSIVE_PREFIXES = frozenset({"R", "C", "L"})
 _DEFAULT_WRDATA_FILE = "qpd_sim_out.txt"
+_ADAPTIVE_OPTIONS_LINE = (
+    ".options gmin=1e-10 abstol=1e-10 reltol=0.005 gminsteps=20 srcsteps=20"
+)
+_SINGULAR_MATRIX_RE = re.compile(
+    r"singular\s+matrix|matrix\s+is\s+nearly\s+singular|check\s+nodes?|no\s+dc\s+path|floating",
+    re.IGNORECASE,
+)
+
+
+def _extract_top_level_nodes(netlist: str) -> list[str]:
+    """Extract unique non-ground top-level circuit node names from a SPICE netlist."""
+    nodes: list[str] = []
+    seen: set[str] = set()
+    in_control = False
+    in_subckt = False
+
+    for line in netlist.splitlines():
+        stripped = line.strip()
+        if not stripped or stripped.startswith("*"):
+            continue
+        low = stripped.lower()
+        if low.startswith(".control"):
+            in_control = True
+            continue
+        if low.startswith(".endc"):
+            in_control = False
+            continue
+        if low.startswith(".subckt"):
+            in_subckt = True
+            continue
+        if low.startswith(".ends"):
+            in_subckt = False
+            continue
+        if in_control or in_subckt or stripped.startswith((".", "+")):
+            continue
+
+        # Strip inline SPICE comment
+        code_part = re.split(r"[;$]", stripped, maxsplit=1)[0].strip()
+        tokens = code_part.split()
+        if len(tokens) < 3:
+            continue
+        prefix = tokens[0][0].upper()
+        cand_nodes: list[str] = []
+        if prefix in ("R", "C", "L", "D", "V", "I", "B"):
+            cand_nodes = tokens[1:3]
+        elif prefix in ("Q", "J"):
+            cand_nodes = tokens[1:4]
+        elif prefix in ("M", "E", "G"):
+            cand_nodes = tokens[1:5]
+        elif prefix == "X":
+            # Exclude trailing subckt name and key=val parameter tokens
+            raw_args = [tok for tok in tokens[1:] if "=" not in tok]
+            if len(raw_args) >= 2:
+                cand_nodes = raw_args[:-1]
+
+        for node in cand_nodes:
+            norm = node.strip()
+            if not norm or norm == "0" or "=" in norm:
+                continue
+            key = norm.lower()
+            if key not in seen:
+                seen.add(key)
+                nodes.append(norm)
+
+    return nodes
+
+
+def _inject_adaptive_convergence(
+    netlist: str,
+    *,
+    add_dc_shunt: bool = False,
+    shunt_resistance: str = "1G",
+) -> str:
+    """Inject adaptive convergence `.options` and optional 1G DC node-to-ground shunts."""
+    lines = netlist.splitlines()
+    insert_idx: int | None = None
+    for idx, line in enumerate(lines):
+        if _CONTROL_BLOCK_RE.match(line):
+            insert_idx = idx
+            break
+    if insert_idx is None:
+        for idx, line in enumerate(lines):
+            if _END_LINE_RE.match(line):
+                insert_idx = idx
+                break
+
+    injected: list[str] = [
+        "* [QingPingDiao adaptive convergence retry]",
+        _ADAPTIVE_OPTIONS_LINE,
+    ]
+    if add_dc_shunt:
+        top_nodes = _extract_top_level_nodes(netlist)
+        if top_nodes:
+            injected.append(f"* [QingPingDiao DC {shunt_resistance} node-to-ground shunt fallback]")
+            for idx_n, node in enumerate(top_nodes, 1):
+                injected.append(f"R_QPD_SHUNT_{idx_n} {node} 0 {shunt_resistance}")
+
+    if insert_idx is not None:
+        lines = lines[:insert_idx] + injected + lines[insert_idx:]
+    else:
+        lines.extend(injected)
+
+    trailing_newline = "\n" if netlist.endswith("\n") else ""
+    return "\n".join(lines) + trailing_newline
 
 
 def _sanitize_node(node: str) -> str:
@@ -417,6 +521,8 @@ def _extract_resistors_and_sources(netlist: str) -> tuple[list[tuple[str, str, s
 
         tokens = stripped.split()
         if len(tokens) >= 4 and tokens[0][0].upper() == "R":
+            if tokens[0].upper().startswith("R_QPD_SHUNT_"):
+                continue
             ohms = parse_engineering_value(tokens[3])
             if ohms is not None and ohms > 0:
                 resistors.append((tokens[0], tokens[1].lower(), tokens[2].lower(), ohms))
@@ -934,13 +1040,21 @@ class NgspiceRunner:
         last_stdout = ""
         last_error = ""
         final_netlist = prepared_netlist
+        saw_singular = False
+        aborted_non_convergence = False
 
-        for strategy in CONVERGENCE_STRATEGIES:
-            stage_netlist = inject_convergence_options(prepared_netlist, strategy.stage)
+        def _execute_attempt(
+            stage_num: int,
+            strategy_name: str,
+            stage_netlist: str,
+            opts_list: list[str],
+        ) -> tuple[SimulationResult | None, bool, bool]:
+            """Run one ngspice attempt.
+
+            Returns ``(result_or_none, singular_detected, hard_syntax_failure)``.
+            """
+            nonlocal last_stdout, last_error, final_netlist
             final_netlist = stage_netlist
-            opts_list = [strategy.options_line] if strategy.options_line else []
-            if strategy.use_uic:
-                opts_list.append("uic")
 
             with tempfile.TemporaryDirectory(prefix="qpd_sim_") as tmp_dir:
                 tmp_path = Path(tmp_dir)
@@ -960,31 +1074,33 @@ class NgspiceRunner:
                     err_msg = f"ngspice timed out after {request.timeout_s}s"
                     attempts.append(
                         ConvergenceAttempt(
-                            stage=strategy.stage,
-                            strategy=strategy.name,
+                            stage=stage_num,
+                            strategy=strategy_name,
                             options=opts_list,
                             succeeded=False,
                             error_summary=err_msg,
                         )
                     )
                     last_error = err_msg
-                    continue
+                    return None, False, False
 
                 last_stdout = proc.stdout
+                combined_out = f"{proc.stdout}\n{proc.stderr}"
+                singular_hit = bool(_SINGULAR_MATRIX_RE.search(combined_out))
                 conv_err = detect_convergence_failure(proc.stdout, proc.stderr, proc.returncode)
 
                 if conv_err is not None:
                     attempts.append(
                         ConvergenceAttempt(
-                            stage=strategy.stage,
-                            strategy=strategy.name,
+                            stage=stage_num,
+                            strategy=strategy_name,
                             options=opts_list,
                             succeeded=False,
                             error_summary=conv_err,
                         )
                     )
                     last_error = conv_err
-                    continue
+                    return None, singular_hit, False
 
                 # Parse outputs
                 x_name = ""
@@ -1006,26 +1122,28 @@ class NgspiceRunner:
                 )
                 if missing_data or proc.returncode != 0:
                     err_detail = (proc.stderr or proc.stdout).strip()
-                    err_summary = err_detail.splitlines()[-1] if err_detail else f"ngspice exited with code {proc.returncode}"
+                    err_summary = (
+                        err_detail.splitlines()[-1]
+                        if err_detail
+                        else f"ngspice exited with code {proc.returncode}"
+                    )
                     attempts.append(
                         ConvergenceAttempt(
-                            stage=strategy.stage,
-                            strategy=strategy.name,
+                            stage=stage_num,
+                            strategy=strategy_name,
                             options=opts_list,
                             succeeded=False,
                             error_summary=err_summary,
                         )
                     )
                     last_error = err_summary
-                    # Non-convergence syntax error: no point retrying convergence ladder if no data & non-zero exit
-                    if proc.returncode != 0 and conv_err is None:
-                        break
-                    continue
+                    hard_syntax = proc.returncode != 0 and conv_err is None and not singular_hit
+                    return None, singular_hit, hard_syntax
 
                 attempts.append(
                     ConvergenceAttempt(
-                        stage=strategy.stage,
-                        strategy=strategy.name,
+                        stage=stage_num,
+                        strategy=strategy_name,
                         options=opts_list,
                         succeeded=True,
                         error_summary="",
@@ -1039,19 +1157,77 @@ class NgspiceRunner:
                     op_branch_currents,
                 )
 
-                return SimulationResult(
-                    ok=True,
-                    sim_type=request.sim_type,
-                    netlist=stage_netlist,
-                    x_name=x_name,
-                    x_values=x_values,
-                    waveforms=waveforms,
-                    op_voltages=op_voltages,
-                    branch_stresses=stresses,
-                    convergence_attempts=attempts,
-                    raw_stdout=proc.stdout,
-                    error=None,
+                return (
+                    SimulationResult(
+                        ok=True,
+                        sim_type=request.sim_type,
+                        netlist=stage_netlist,
+                        x_name=x_name,
+                        x_values=x_values,
+                        waveforms=waveforms,
+                        op_voltages=op_voltages,
+                        branch_stresses=stresses,
+                        convergence_attempts=attempts,
+                        raw_stdout=proc.stdout,
+                        error=None,
+                    ),
+                    singular_hit,
+                    False,
                 )
+
+        for strategy in CONVERGENCE_STRATEGIES:
+            stage_netlist = inject_convergence_options(prepared_netlist, strategy.stage)
+            opts_list = [strategy.options_line] if strategy.options_line else []
+            if strategy.use_uic:
+                opts_list.append("uic")
+
+            sim_res, singular_hit, hard_syntax = _execute_attempt(
+                strategy.stage,
+                strategy.name,
+                stage_netlist,
+                opts_list,
+            )
+            if singular_hit:
+                saw_singular = True
+            if sim_res is not None:
+                return sim_res
+            if hard_syntax:
+                aborted_non_convergence = True
+                break
+
+        # Adaptive convergence fallback retry with relaxed options and 1G DC node-to-ground shunts
+        if not aborted_non_convergence:
+            next_stage = len(CONVERGENCE_STRATEGIES)
+            if saw_singular:
+                shunt_netlist = _inject_adaptive_convergence(prepared_netlist, add_dc_shunt=True)
+                sim_res, _, _ = _execute_attempt(
+                    next_stage,
+                    "adaptive_convergence_shunt_1g",
+                    shunt_netlist,
+                    [_ADAPTIVE_OPTIONS_LINE, "dc_shunt=1G"],
+                )
+                if sim_res is not None:
+                    return sim_res
+            else:
+                adaptive_netlist = _inject_adaptive_convergence(prepared_netlist, add_dc_shunt=False)
+                sim_res, singular_hit, _ = _execute_attempt(
+                    next_stage,
+                    "adaptive_convergence_retry",
+                    adaptive_netlist,
+                    [_ADAPTIVE_OPTIONS_LINE],
+                )
+                if sim_res is not None:
+                    return sim_res
+                if singular_hit:
+                    shunt_netlist = _inject_adaptive_convergence(prepared_netlist, add_dc_shunt=True)
+                    sim_res, _, _ = _execute_attempt(
+                        next_stage + 1,
+                        "adaptive_convergence_shunt_1g",
+                        shunt_netlist,
+                        [_ADAPTIVE_OPTIONS_LINE, "dc_shunt=1G"],
+                    )
+                    if sim_res is not None:
+                        return sim_res
 
         return SimulationResult(
             ok=False,

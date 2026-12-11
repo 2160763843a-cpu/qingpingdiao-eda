@@ -322,7 +322,7 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
         part_type="opamp",
         spice_prefix="X",
         pin_order=("IN+", "IN-", "VCC", "VEE", "OUT"),
-        aliases=("OPA2376", "OPA2376AIDR", "OPA2376AIDGKR", "OPA376"),
+        aliases=("OPA2376", "OPA2376AIDR", "OPA2376AIDGKR"),
         notes=(
             (
                 "Precision CMOS rail-to-rail op-amp behavioral macro "
@@ -353,7 +353,7 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
         part_type="opamp",
         spice_prefix="X",
         pin_order=("IN+", "IN-", "VCC", "VEE", "OUT"),
-        aliases=("LMV358", "LMV358IDR", "LMV358MM", "LMV321", "LMV324"),
+        aliases=("LMV358", "LMV358IDR", "LMV358MM", "LMV324"),
         notes=(
             (
                 "Low-voltage rail-to-rail output op-amp behavioral macro "
@@ -375,6 +375,92 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
             B_out n_drv 0 V = 0.5*((V(vcc)-0.1)+(V(vee)+0.05)) + 0.5*max(0.1, (V(vcc)-0.1)-(V(vee)+0.05))*tanh(V(n_gain)/max(0.05, 0.5*((V(vcc)-0.1)-(V(vee)+0.05))))
             Rout n_drv out 45
             .ends X_LMV358
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="OPAMP_5PIN",
+        model_name="X_OPAMP_5PIN",
+        part_type="opamp",
+        spice_prefix="X",
+        pin_order=("1", "2", "3", "4", "5"),
+        aliases=(
+            "OPAMP_5PIN",
+            "OPA197",
+            "OPA197IDBVR",
+            "OPA197IDBVT",
+            "OPA333",
+            "OPA333AIDBVR",
+            "OPA376",
+            "OPA376AIDBVR",
+            "TLV9001",
+            "TLV9001IDBVR",
+            "SGM8551",
+            "SGM8551XN5G",
+            "RS8551",
+            "TP5551",
+            "MCP6001",
+            "MCP6001T",
+        ),
+        notes=(
+            (
+                "5-pin SOT-23-5 single rail-to-rail op-amp macro "
+                "(standard pinout 1=OUT, 2=V-, 3=IN+, 4=IN-, 5=V+; GBW=10MHz, Aol=120dB)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_OPAMP_5PIN out vee inp inn vcc
+            Rin inp inn 1e12
+            Ricmp inp vee 1e12
+            Ricmn inn vee 1e12
+            Rq vcc vee 8k
+            * Single-pole gain stage: Aol=1e6 (120dB), f_p=10Hz => GBW=10MHz
+            G1 0 n_gain inp inn 1.0
+            Rpole n_gain 0 1e6
+            Cpole n_gain 0 15.915n
+            * Smooth rail-to-rail output stage (50mV headroom)
+            B_out n_drv 0 V = 0.5*((V(vcc)-0.05)+(V(vee)+0.05)) + 0.5*max(0.1, (V(vcc)-0.05)-(V(vee)+0.05))*tanh(V(n_gain)/max(0.05, 0.5*((V(vcc)-0.05)-(V(vee)+0.05))))
+            Rout n_drv out 30
+            .ends X_OPAMP_5PIN
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="LMV321",
+        model_name="X_LMV321_5PIN",
+        part_type="opamp",
+        spice_prefix="X",
+        pin_order=("1", "2", "3", "4", "5"),
+        aliases=(
+            "LMV321",
+            "LMV321IDBVR",
+            "LMV321IDBVT",
+            "LMV321IDBVR_C7972",
+            "LMV321M5",
+            "LMV321SQ",
+        ),
+        notes=(
+            (
+                "5-pin SOT-23-5 LMV321 single rail-to-rail op-amp macro "
+                "(TI DBV pinout 1=IN+, 2=V-, 3=IN-, 4=OUT, 5=V+; GBW=1MHz, Aol=100dB)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_LMV321_5PIN inp vee inn out vcc
+            Rin inp inn 1e9
+            Ricmp inp vee 1e9
+            Ricmn inn vee 1e9
+            Rq vcc vee 25k
+            * Single-pole gain stage: Aol=1e5 (100dB), f_p=10Hz => GBW=1MHz
+            G1 0 n_gain inp inn 1e-1
+            Rpole n_gain 0 1e6
+            Cpole n_gain 0 15.915n
+            * Smooth rail-to-rail output stage (Voh=VCC-0.1V, Vol=VEE+0.05V)
+            B_out n_drv 0 V = 0.5*((V(vcc)-0.1)+(V(vee)+0.05)) + 0.5*max(0.1, (V(vcc)-0.1)-(V(vee)+0.05))*tanh(V(n_gain)/max(0.05, 0.5*((V(vcc)-0.1)-(V(vee)+0.05))))
+            Rout n_drv out 45
+            .ends X_LMV321_5PIN
             """
         ),
     ),

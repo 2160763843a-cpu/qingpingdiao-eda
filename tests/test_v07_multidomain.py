@@ -8,11 +8,15 @@ import pytest
 
 from qingpingdiao.analysis.multidomain import (
     EmiSpectrumResult,
+    MultiRailPdnResult,
     PdnImpedanceResult,
     ThermalAuditResult,
     analyze_emi_fft,
     analyze_junction_thermal,
+    analyze_multirail_pdn,
     analyze_pdn_impedance,
+    auto_analyze_switching_emi,
+    discover_power_rails,
     render_multidomain_html,
 )
 from qingpingdiao.eda.epcb2_parser import NetParasiticSummary, PcbParasiticModel
@@ -455,3 +459,256 @@ def test_render_multidomain_html_offline_chinese() -> None:
     assert "AMS1117-3.3" in html_doc
     assert "VCC_3V3" in html_doc
     assert "Snubber" in html_doc
+
+
+def _build_multirail_schematic() -> SchematicModel:
+    """Build a multi-rail board with 3V3 (bad anti-res), 5V (well-decoupled), 12V (no caps), plus GND/signals."""
+    return SchematicModel(
+        project_name="多轨电源测试板",
+        components=[
+            # 3V3 rail: 100uF electrolytic + 10nF 0603 -> strong anti-resonance peak
+            SchematicComponent(
+                id="c_3v3_bulk",
+                designator="C1",
+                value="100uF",
+                numeric_value=100e-6,
+                footprint="CP_Radial_D6.3mm",
+                pins=[_pin("1", "+", "VCC_3V3"), _pin("2", "-", "GND", "0")],
+            ),
+            SchematicComponent(
+                id="c_3v3_hf",
+                designator="C2",
+                value="10nF",
+                numeric_value=10e-9,
+                footprint="C_0603",
+                pins=[_pin("1", "1", "VCC_3V3"), _pin("2", "2", "GND", "0")],
+            ),
+            # 5V rail: well-graded 10uF + 1uF + 100nF (0402/0603)
+            SchematicComponent(
+                id="c_5v_1",
+                designator="C3",
+                value="10uF",
+                numeric_value=10e-6,
+                footprint="C_0805",
+                pins=[_pin("1", "1", "VCC_5V"), _pin("2", "2", "GND", "0")],
+            ),
+            SchematicComponent(
+                id="c_5v_2",
+                designator="C4",
+                value="1uF",
+                numeric_value=1e-6,
+                footprint="C_0603",
+                pins=[_pin("1", "1", "VCC_5V"), _pin("2", "2", "GND", "0")],
+            ),
+            SchematicComponent(
+                id="c_5v_3",
+                designator="C5",
+                value="100nF",
+                numeric_value=100e-9,
+                footprint="C_0402",
+                pins=[_pin("1", "1", "VCC_5V"), _pin("2", "2", "GND", "0")],
+            ),
+            # 12V rail: attached to LDO and resistor, zero decoupling caps
+            SchematicComponent(
+                id="u_reg",
+                designator="U1",
+                value="AMS1117-3.3",
+                manufacturer_part="AMS1117-3.3",
+                footprint="SOT-223",
+                pins=[
+                    _pin("1", "GND", "GND", "0"),
+                    _pin("2", "VOUT", "VCC_3V3"),
+                    _pin("3", "VIN", "VIN_12V"),
+                ],
+            ),
+            SchematicComponent(
+                id="r_12v",
+                designator="R10",
+                value="1k",
+                numeric_value=1000.0,
+                footprint="R_0603",
+                pins=[_pin("1", "1", "VIN_12V"), _pin("2", "2", "GND", "0")],
+            ),
+            # Signal & switching nets that must NOT be discovered as power rails
+            SchematicComponent(
+                id="r_sig",
+                designator="R11",
+                value="10k",
+                numeric_value=10000.0,
+                footprint="R_0603",
+                pins=[_pin("1", "1", "UART_TX"), _pin("2", "2", "NET_42")],
+            ),
+            SchematicComponent(
+                id="c_sig",
+                designator="C9",
+                value="100pF",
+                numeric_value=100e-12,
+                footprint="C_0402",
+                pins=[_pin("1", "1", "SW_NODE"), _pin("2", "2", "GND", "0")],
+            ),
+        ],
+        nets={
+            "GND": SchematicNet(name="GND", spice_node="0", is_ground=True),
+            "VCC_3V3": SchematicNet(name="VCC_3V3", spice_node="VCC_3V3", is_power=True),
+            "VCC_5V": SchematicNet(name="VCC_5V", spice_node="VCC_5V", is_power=True),
+            "VIN_12V": SchematicNet(name="VIN_12V", spice_node="VIN_12V", is_power=True),
+            "UART_TX": SchematicNet(name="UART_TX", spice_node="UART_TX"),
+            "SW_NODE": SchematicNet(name="SW_NODE", spice_node="SW_NODE"),
+            "NET_42": SchematicNet(name="NET_42", spice_node="NET_42"),
+        },
+    )
+
+
+def test_discover_power_rails_filters_gnd_and_signals() -> None:
+    """Verify discover_power_rails finds core power rails, prioritizes capped rails, and excludes GND/signals."""
+    sch = _build_multirail_schematic()
+    rails = discover_power_rails(sch, max_rails=6)
+
+    assert "VCC_5V" in rails
+    assert "VCC_3V3" in rails
+    assert "VIN_12V" in rails
+    assert "GND" not in rails
+    assert "UART_TX" not in rails
+    assert "SW_NODE" not in rails
+    assert "NET_42" not in rails
+    # Capped rails (VCC_5V, VCC_3V3) must rank ahead of uncapped rail (VIN_12V)
+    assert rails.index("VCC_5V") < rails.index("VIN_12V")
+    assert rails.index("VCC_3V3") < rails.index("VIN_12V")
+
+    # Respects max_rails cap
+    assert len(discover_power_rails(sch, max_rails=2)) == 2
+
+
+def test_analyze_multirail_pdn_sorting_and_chinese_overlay_svg() -> None:
+    """Verify analyze_multirail_pdn scans all rails, sorts by worst z_peak descending, and emits Chinese SVG."""
+    sch = _build_multirail_schematic()
+    multi = analyze_multirail_pdn(sch, target_z_ohm=0.5, max_rails=6)
+
+    assert isinstance(multi, MultiRailPdnResult)
+    assert len(multi.results) == 3
+    assert set(multi.rails_scanned) == {"VCC_3V3", "VCC_5V", "VIN_12V"}
+    # Sorted descending by worst z_peak_ohm
+    peaks = [r.z_peak_ohm for r in multi.results]
+    assert peaks == sorted(peaks, reverse=True)
+    assert multi.worst_rail == multi.results[0].rail_net
+    assert multi.worst_z_peak_ohm == multi.results[0].z_peak_ohm
+    assert multi.fail_count >= 2  # VIN_12V (no caps) + VCC_3V3 (anti-resonance)
+    assert multi.status == "FAIL"
+    assert "<svg " in multi.svg_overlay_chart
+    assert "多轨 PDN 电源阻抗对比曲线" in multi.svg_overlay_chart
+    assert "目标阻抗限值" in multi.svg_overlay_chart
+    assert "VCC_3V3" in multi.svg_overlay_chart
+    assert "VCC_5V" in multi.svg_overlay_chart
+    assert "多轨 PDN 联合扫描" in multi.summary
+
+    # Explicit rail subset override
+    subset = analyze_multirail_pdn(sch, rails=["VCC_5V", "GND"])
+    assert subset.rails_scanned == ["VCC_5V"]
+    assert len(subset.results) == 1
+
+
+def test_auto_analyze_switching_emi_real_ngspice_and_clean_none() -> None:
+    """Verify auto_analyze_switching_emi runs real ngspice .tran on SW nodes and returns None when absent or failed."""
+    runner = NgspiceRunner()
+
+    # 1. Pure LDO/resistor schematic with no switching node -> cleanly returns None
+    sch_linear = SchematicModel(
+        project_name="纯线性电源板",
+        components=[
+            SchematicComponent(
+                id="r1",
+                designator="R1",
+                value="100",
+                numeric_value=100.0,
+                pins=[_pin("1", "1", "VCC_3V3"), _pin("2", "2", "GND", "0")],
+            ),
+        ],
+        nets={
+            "VCC_3V3": SchematicNet(name="VCC_3V3", spice_node="VCC_3V3", is_power=True),
+            "GND": SchematicNet(name="GND", spice_node="0", is_ground=True),
+        },
+    )
+    assert auto_analyze_switching_emi(sch_linear, runner) is None
+
+    # 2. Real switching RLC node (L=1uH, C=100pF -> f0 ~ 15.9 MHz) -> real ngspice .tran + FFT
+    sch_sw = SchematicModel(
+        project_name="真实开关节点自动EMI",
+        components=[
+            SchematicComponent(
+                id="r1",
+                designator="R1",
+                value="2",
+                numeric_value=2.0,
+                pins=[_pin("1", "1", "VIN_12V"), _pin("2", "2", "N1")],
+            ),
+            SchematicComponent(
+                id="l1",
+                designator="L1",
+                value="1u",
+                numeric_value=1e-6,
+                pins=[_pin("1", "1", "N1"), _pin("2", "2", "SW")],
+            ),
+            SchematicComponent(
+                id="c1",
+                designator="C1",
+                value="100p",
+                numeric_value=100e-12,
+                pins=[_pin("1", "1", "SW"), _pin("2", "2", "GND", "0")],
+            ),
+        ],
+        nets={
+            "VIN_12V": SchematicNet(name="VIN_12V", spice_node="VIN_12V", is_power=True),
+            "N1": SchematicNet(name="N1", spice_node="N1"),
+            "SW": SchematicNet(name="SW", spice_node="SW"),
+            "GND": SchematicNet(name="GND", spice_node="0", is_ground=True),
+        },
+    )
+    emi = auto_analyze_switching_emi(sch_sw, runner)
+    assert isinstance(emi, EmiSpectrumResult)
+    assert emi.node_name == "SW"
+    assert emi.sample_count >= 1024
+    assert emi.has_hf_ringing is True
+    assert emi.worst_hf_freq_hz is not None
+    assert any(11e6 <= p.frequency_hz <= 21e6 for p in emi.peaks)
+    assert "<svg " in emi.svg_chart
+
+    # 3. Runner failure -> returns None cleanly (never fabricates fake waveforms)
+    class _FailingRunner:
+        def run_schematic(self, *args, **kwargs):
+            return SimulationResult(ok=False, sim_type="tran", error="timestep too small")
+
+    assert auto_analyze_switching_emi(sch_sw, _FailingRunner()) is None  # type: ignore[arg-type]
+
+
+def test_render_multidomain_html_with_multirail_pdn_and_emi() -> None:
+    """Verify upgraded render_multidomain_html renders thermal + multi-rail PDN comparison & overlay SVG + EMI."""
+    sch_th = _build_power_stage_schematic()
+    sim_op = SimulationResult(ok=True, sim_type="op", op_voltages={"VIN_12V": 12.0, "VCC_3V3": 3.3})
+    thermal = analyze_junction_thermal(sch_th, sim_op, ambient_temp_c=85.0)
+
+    multi_pdn = analyze_multirail_pdn(_build_multirail_schematic(), target_z_ohm=0.5)
+
+    t = np.linspace(0.0, 20e-6, 2048)
+    v = 5.0 * np.sin(2.0 * np.pi * 200e3 * t) + 0.35 * np.sin(2.0 * np.pi * 14e6 * t)
+    sim_tran = SimulationResult(ok=True, sim_type="tran", x_name="time", x_values=t.tolist(), waveforms={"SW": v.tolist()})
+    emi = analyze_emi_fft(sim_tran, "SW", fundamental_hz=200e3)
+
+    html_doc = render_multidomain_html(
+        "多轨FOC驱动板",
+        thermal=thermal,
+        multi_pdn=multi_pdn,
+        emi=emi,
+    )
+    assert '<html lang="zh-CN">' in html_doc
+    assert "https://" not in html_doc
+    assert "<script" not in html_doc.lower()
+    assert "<link " not in html_doc.lower()
+    assert "热-电结温审计" in html_doc
+    assert "多轨 PDN 电源分配网络阻抗分析" in html_doc
+    assert "多电源轨 PDN 阻抗对比表" in html_doc
+    assert "多轨 PDN 电源阻抗对比曲线" in html_doc
+    assert "开关节点 EMI FFT 频谱分析" in html_doc
+    assert "VCC_3V3" in html_doc
+    assert "VCC_5V" in html_doc
+    assert "VIN_12V" in html_doc
+    assert html_doc.count("<svg ") >= 2

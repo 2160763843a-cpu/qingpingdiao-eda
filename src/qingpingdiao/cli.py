@@ -1106,7 +1106,7 @@ def multidomain_cmd(
     project_path: Annotated[Path, typer.Argument(help="工程目录、.eprj3、.epro2 或 .esch2 文件路径")],
     rail: Annotated[
         str | None,
-        typer.Option("--rail", help="目标 PDN 电源轨网络名（留空则自动识别主供电轨）"),
+        typer.Option("--rail", help="目标 PDN 电源轨网络名（留空则自动多轨扫描 + 开关节点 EMI 频谱）"),
     ] = None,
     ambient_c: Annotated[
         float,
@@ -1137,10 +1137,12 @@ def multidomain_cmd(
         typer.Option("--json", help="导出结构化 JSON 多物理场分析结果路径"),
     ] = None,
 ) -> None:
-    """运行真实 ngspice 直流工作点热-电结温审计 (Tj) 与 PDN 电源阻抗 Z(f) 联合分析。"""
+    """运行真实 ngspice 直流结温审计 (Tj)、多轨 PDN 阻抗 Z(f) 扫描与开关节点 EMI FFT 联合分析。"""
     from qingpingdiao.analysis.multidomain import (
         analyze_junction_thermal,
+        analyze_multirail_pdn,
         analyze_pdn_impedance,
+        auto_analyze_switching_emi,
         render_multidomain_html,
     )
     from qingpingdiao.mcp_server import (
@@ -1157,27 +1159,65 @@ def multidomain_cmd(
     pcb_model = _load_optional_pcb(project_path)
     resolved = resolve_models(model)
     op_req = _build_multidomain_op_request(model)
+    sim_runner = NgspiceRunner()
 
     try:
-        sim_res = NgspiceRunner().run_schematic(model, resolved, op_req)
+        sim_res = sim_runner.run_schematic(model, resolved, op_req)
     except RuntimeError as exc:
         console.print(f"[red]ngspice 直流工作点仿真失败:[/red] {exc}")
         raise typer.Exit(code=1) from exc
 
     thermal = analyze_junction_thermal(model, sim_res, ambient_temp_c=ambient_c)
-    selected_rail = (rail or "").strip() or _pick_primary_pdn_rail(model)
-    pdn = analyze_pdn_impedance(
-        model,
-        selected_rail,
-        pcb_model=pcb_model,
-        target_z_ohm=target_z,
-    )
+
+    explicit_rail = (rail or "").strip()
+    multi_pdn = None
+    emi = None
+    if explicit_rail:
+        selected_rail = explicit_rail
+        pdn = analyze_pdn_impedance(
+            model,
+            selected_rail,
+            pcb_model=pcb_model,
+            target_z_ohm=target_z,
+        )
+    else:
+        multi_pdn = analyze_multirail_pdn(
+            model,
+            pcb_model=pcb_model,
+            target_z_ohm=target_z,
+        )
+        emi = auto_analyze_switching_emi(model, sim_runner, resolved=resolved)
+        preferred_rail = _pick_primary_pdn_rail(model)
+        matched_pdn = next(
+            (item for item in multi_pdn.results if item.rail_net == preferred_rail),
+            None,
+        )
+        if matched_pdn is not None:
+            selected_rail = matched_pdn.rail_net
+            pdn = matched_pdn
+        elif multi_pdn.results:
+            pdn = multi_pdn.results[0]
+            selected_rail = pdn.rail_net
+        else:
+            selected_rail = preferred_rail
+            pdn = analyze_pdn_impedance(
+                model,
+                selected_rail,
+                pcb_model=pcb_model,
+                target_z_ohm=target_z,
+            )
 
     project_title = model.project_name or project_path.stem
     html_written: Path | None = None
     if html is not None:
         html.parent.mkdir(parents=True, exist_ok=True)
-        html_text = render_multidomain_html(project_title, thermal=thermal, pdn=pdn)
+        html_text = render_multidomain_html(
+            project_title,
+            thermal=thermal,
+            pdn=pdn,
+            multi_pdn=multi_pdn,
+            emi=emi,
+        )
         html.write_text(html_text, encoding="utf-8")
         html_written = html
 
@@ -1193,6 +1233,8 @@ def multidomain_cmd(
             "pcb_found": pcb_model.pcb_path if pcb_model is not None else None,
             "thermal": thermal.model_dump(mode="json"),
             "pdn": pdn.model_dump(mode="json"),
+            "multi_pdn": multi_pdn.model_dump(mode="json") if multi_pdn is not None else None,
+            "emi": emi.model_dump(mode="json") if emi is not None else None,
             "html_path": html_written.as_posix() if html_written is not None else None,
         }
         json_out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -1215,12 +1257,32 @@ def multidomain_cmd(
         f"热-电结温审计 (Ta={ambient_c:g}°C)",
         f"[{th_color}]{thermal.status}[/{th_color}] | 最高结温 {hottest} | 总功耗 {thermal.total_power_w * 1e3:.1f} mW",
     )
-    pdn_color = status_style.get(pdn.status, "white")
-    summary_tbl.add_row(
-        f"PDN 电源阻抗 ({selected_rail})",
-        f"[{pdn_color}]{pdn.status}[/{pdn_color}] | 去耦电容 {pdn.cap_count} 颗 ({pdn.total_capacitance_uf:.2f} µF) | "
-        f"峰值 Z={pdn.z_peak_ohm:.3f} Ω @ {pdn.f_peak_hz / 1e6:.2f} MHz (目标 ≤ {target_z:g} Ω)",
-    )
+    if multi_pdn is not None and multi_pdn.results:
+        mp_color = status_style.get(multi_pdn.status, "white")
+        summary_tbl.add_row(
+            f"多轨 PDN 扫描 ({len(multi_pdn.results)} 轨)",
+            f"[{mp_color}]{multi_pdn.status}[/{mp_color}] | 最差电源轨 {multi_pdn.worst_rail or '-'} "
+            f"(Zpeak={multi_pdn.worst_z_peak_ohm:.3f} Ω @ {multi_pdn.worst_f_peak_hz / 1e6:.2f} MHz, 目标 ≤ {target_z:g} Ω)",
+        )
+    else:
+        pdn_color = status_style.get(pdn.status, "white")
+        summary_tbl.add_row(
+            f"PDN 电源阻抗 ({selected_rail})",
+            f"[{pdn_color}]{pdn.status}[/{pdn_color}] | 去耦电容 {pdn.cap_count} 颗 ({pdn.total_capacitance_uf:.2f} µF) | "
+            f"峰值 Z={pdn.z_peak_ohm:.3f} Ω @ {pdn.f_peak_hz / 1e6:.2f} MHz (目标 ≤ {target_z:g} Ω)",
+        )
+    if emi is not None:
+        emi_color = status_style.get(emi.status, "white")
+        fund_str = f"{emi.fundamental_hz / 1e3:.1f} kHz" if emi.fundamental_hz else "-"
+        hf_str = (
+            f"{emi.worst_hf_dbuv:.1f} dBµV @ {emi.worst_hf_freq_hz / 1e6:.2f} MHz"
+            if emi.worst_hf_freq_hz and emi.worst_hf_dbuv is not None
+            else "无明显高频振铃"
+        )
+        summary_tbl.add_row(
+            f"开关节点 EMI ({emi.node_name})",
+            f"[{emi_color}]{emi.status}[/{emi_color}] | 基频 {fund_str} | 高频峰值 {hf_str}",
+        )
     if html_written is not None:
         summary_tbl.add_row("中文 HTML 报告", f"[green]{html_written.as_posix()}[/green]")
     if json_written is not None:
@@ -1253,6 +1315,28 @@ def multidomain_cmd(
         thermal_tbl.add_row("-", "-", "未检出带功耗的发热器件", "-", "-", "-", "-", "[green]PASS[/green]")
     console.print(thermal_tbl)
 
+    if multi_pdn is not None and multi_pdn.results:
+        mp_tbl = Table(title=f"多轨 PDN 阻抗对比汇总 ({len(multi_pdn.results)} 轨)")
+        mp_tbl.add_column("电源轨", style="cyan", no_wrap=True)
+        mp_tbl.add_column("去耦电容数", justify="right")
+        mp_tbl.add_column("总容值 (µF)", justify="right")
+        mp_tbl.add_column("峰值阻抗 Zpeak (Ω)", justify="right", style="bold")
+        mp_tbl.add_column("峰值频率 (MHz)", justify="right")
+        mp_tbl.add_column("反谐振", no_wrap=True)
+        mp_tbl.add_column("状态", style="bold", no_wrap=True)
+        for r in multi_pdn.results:
+            r_style = status_style.get(r.status, "white")
+            mp_tbl.add_row(
+                r.rail_net,
+                str(r.cap_count),
+                f"{r.total_capacitance_uf:.2f}",
+                f"{r.z_peak_ohm:.3f}",
+                f"{r.f_peak_hz / 1e6:.2f}",
+                "是" if r.has_anti_resonance else "否",
+                f"[{r_style}]{r.status}[/{r_style}]",
+            )
+        console.print(mp_tbl)
+
     pdn_tbl = Table(title=f"PDN 去耦电容清单 — {selected_rail} ({pdn.cap_count})")
     pdn_tbl.add_column("位号", style="cyan", no_wrap=True)
     pdn_tbl.add_column("容值")
@@ -1273,6 +1357,27 @@ def multidomain_cmd(
     else:
         pdn_tbl.add_row("-", "该电源轨未发现对地去耦电容", "-", "-", "-", "-")
     console.print(pdn_tbl)
+
+    if emi is not None:
+        emi_tbl = Table(title=f"开关节点 EMI 频谱峰值 — {emi.node_name} ({len(emi.peaks)} 峰)")
+        emi_tbl.add_column("频率", style="cyan", justify="right", no_wrap=True)
+        emi_tbl.add_column("幅值 (dBµV)", justify="right", style="bold")
+        emi_tbl.add_column("幅值 (mV)", justify="right")
+        emi_tbl.add_column("分类")
+        emi_tbl.add_column("高频振铃", no_wrap=True)
+        if emi.peaks:
+            for pk in emi.peaks[:8]:
+                f_str = f"{pk.frequency_hz / 1e6:.2f} MHz" if pk.frequency_hz >= 1e6 else f"{pk.frequency_hz / 1e3:.1f} kHz"
+                emi_tbl.add_row(
+                    f_str,
+                    f"{pk.amplitude_dbuv:.1f}",
+                    f"{pk.amplitude_v * 1e3:.2f}",
+                    pk.classification,
+                    "[red]是[/red]" if pk.is_hf_ringing else "否",
+                )
+        else:
+            emi_tbl.add_row("-", "-", "-", "未检出显著 EMI 峰值", "否")
+        console.print(emi_tbl)
 
 
 @app.command(name="fw-cal")
@@ -1384,6 +1489,276 @@ def fw_cal_cmd(
     console.print(f"[green]C/C++ 固件标定头文件已生成:[/green] {out.as_posix()}")
     if csv_written is not None:
         console.print(f"[green]嘉立创 BOM ECO CSV 已导出:[/green] {csv_written.as_posix()}")
+
+
+@app.command(name="stability")
+def stability_cmd(
+    project_path: Annotated[Path, typer.Argument(help="工程目录、.eprj3、.epro2 或 .esch2 文件路径")],
+    ic: Annotated[
+        str | None,
+        typer.Option("--ic", help="指定待测运放或稳压器位号（如 U1；留空自动发现）"),
+    ] = None,
+    break_node: Annotated[
+        str | None,
+        typer.Option("--break-node", help="指定 AC 断环注入网络名（留空自动定位反馈节点）"),
+    ] = None,
+    seed: Annotated[
+        list[str] | None,
+        typer.Option("--seed", help="子电路提取种子器件位号（可多次指定或逗号分隔）"),
+    ] = None,
+    seed_net: Annotated[
+        list[str] | None,
+        typer.Option("--seed-net", help="子电路提取种子网络名（可多次指定或逗号分隔）"),
+    ] = None,
+    max_hops: Annotated[
+        int,
+        typer.Option("--max-hops", min=0, help="子电路 BFS 最大跳数（默认 3，仅在指定种子时生效）"),
+    ] = 3,
+    html: Annotated[
+        Path | None,
+        typer.Option("--html", help="导出离线单文件中文 HTML+SVG 开环波特图报告路径"),
+    ] = None,
+    json_out: Annotated[
+        Path | None,
+        typer.Option("--json", help="导出结构化 JSON 环路稳定性结果路径"),
+    ] = None,
+) -> None:
+    """执行经典 1GH/1TF SPICE AC 断环环路稳定性分析，实测相位裕度 (PM)、增益裕度 (GM) 与波特图。"""
+    from qingpingdiao.analysis.stability import (
+        analyze_loop_stability,
+        render_stability_html,
+    )
+
+    if not project_path.exists():
+        console.print(f"[red]路径不存在:[/red] {project_path.as_posix()}")
+        raise typer.Exit(code=1)
+
+    model = _load_schematic_with_subcircuit(project_path, seed=seed, seed_net=seed_net, max_hops=max_hops)
+    result = analyze_loop_stability(model, target_ic=ic, break_node=break_node)
+    project_title = model.project_name or project_path.stem
+
+    html_written: Path | None = None
+    if html is not None:
+        html.parent.mkdir(parents=True, exist_ok=True)
+        html.write_text(render_stability_html(project_title, result), encoding="utf-8")
+        html_written = html
+
+    json_written: Path | None = None
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        payload = result.model_dump(mode="json")
+        payload["project_name"] = project_title
+        payload["html_path"] = html_written.as_posix() if html_written is not None else None
+        json_out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        json_written = json_out
+
+    status_style = {"PASS": "green", "WARN": "yellow", "FAIL": "red", "UNCONVERGED": "magenta"}
+    st_color = status_style.get(result.status, "white")
+
+    def _fmt_freq(hz: float | None) -> str:
+        if hz is None:
+            return "-"
+        if hz >= 1e6:
+            return f"{hz / 1e6:.3g} MHz"
+        if hz >= 1e3:
+            return f"{hz / 1e3:.3g} kHz"
+        return f"{hz:.3g} Hz"
+
+    tbl = Table(title=f"环路稳定性分析总览 (AC 断环波特图) — {project_title}")
+    tbl.add_column("项目", style="cyan", no_wrap=True)
+    tbl.add_column("实测结果")
+    tbl.add_row("稳定性状态", f"[{st_color}]{result.status}[/{st_color}]")
+    tbl.add_row("目标器件", f"{result.target_ic or '-'} ({result.target_ic_value or '-'}, {result.ic_kind})")
+    tbl.add_row("断环节点 / 引脚", f"{result.break_node or '-'} / {result.break_pin or '-'} ({result.break_mode})")
+    tbl.add_row(
+        "直流开环增益 (DC)",
+        f"{result.dc_loop_gain_db:.2f} dB" if result.dc_loop_gain_db is not None else "-",
+    )
+    tbl.add_row("穿越频率 fc (0 dB)", _fmt_freq(result.crossover_hz))
+    tbl.add_row(
+        "相位裕度 (PM)",
+        f"[bold]{result.phase_margin_deg:.2f}°[/bold]" if result.phase_margin_deg is not None else "-",
+    )
+    tbl.add_row(
+        "增益裕度 (GM)",
+        f"{result.gain_margin_db:.2f} dB" if result.gain_margin_db is not None else "∞ (相位未达 -180°)",
+    )
+    if result.error:
+        tbl.add_row("[red]诊断说明[/red]", result.error)
+    if html_written is not None:
+        tbl.add_row("中文 HTML 报告", f"[green]{html_written.as_posix()}[/green]")
+    if json_written is not None:
+        tbl.add_row("JSON 报告", f"[green]{json_written.as_posix()}[/green]")
+    console.print(tbl)
+
+    if result.recommendation_zh:
+        console.print(
+            Panel(
+                result.recommendation_zh,
+                title="[bold cyan]中文环路补偿与稳定性建议[/bold cyan]",
+                border_style="cyan",
+            )
+        )
+
+
+def _resolve_cli_registry_dir(project: Path | None) -> Path | None:
+    if project is None:
+        return None
+    base = project.parent if project.is_file() else project
+    return base / ".qpd_models"
+
+
+@app.command(name="model-import")
+def model_import_cmd(
+    file: Annotated[
+        Path,
+        typer.Option("--file", "-f", help="厂商 SPICE 模型文件路径 (.lib / .sub / .mod)"),
+    ],
+    part: Annotated[
+        str,
+        typer.Option("--part", "-p", help="器件型号名称（如 OPA2188、TLV9001）"),
+    ],
+    subckt: Annotated[
+        str | None,
+        typer.Option("--subckt", help="可选指定库文件内的 .SUBCKT 或 .MODEL 名称"),
+    ] = None,
+    project: Annotated[
+        Path | None,
+        typer.Option("--project", help="可选工程目录（将模型写入 <project>/.qpd_models/）"),
+    ] = None,
+) -> None:
+    """导入厂商 .lib/.sub SPICE 模型到 Tier-0 持久化模型库 (.qpd_models/)。"""
+    from qingpingdiao.spice.model_registry import (
+        get_registry_dir,
+        import_vendor_spice_model,
+    )
+
+    if not file.is_file():
+        console.print(f"[red]SPICE 模型文件不存在:[/red] {file.as_posix()}")
+        raise typer.Exit(code=1)
+
+    reg_dir = _resolve_cli_registry_dir(project)
+    try:
+        entry = import_vendor_spice_model(file, part, registry_dir=reg_dir, subckt_name=subckt)
+    except (OSError, ValueError) as exc:
+        console.print(f"[red]模型导入失败:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    resolved_dir = get_registry_dir(reg_dir)
+    tbl = Table(title="Tier-0 SPICE 厂商模型导入成功")
+    tbl.add_column("字段", style="cyan", no_wrap=True)
+    tbl.add_column("取值", style="green")
+    tbl.add_row("器件型号", entry.part_name)
+    tbl.add_row("规范化键名", entry.canonical_key)
+    tbl.add_row("SPICE 模型名", f"{entry.model_name} (前缀 {entry.spice_prefix})")
+    tbl.add_row("引脚数 / 顺序", f"{entry.pin_count} ({', '.join(entry.pin_order) or '-'})")
+    tbl.add_row("持久化目录", resolved_dir.as_posix())
+    tbl.add_row("模型文件", (resolved_dir / entry.file_path).as_posix())
+    console.print(tbl)
+
+
+@app.command(name="model-synth")
+def model_synth_cmd(
+    kind: Annotated[
+        str,
+        typer.Option("--kind", "-k", help="合成器件类别: opamp / ldo / mosfet / diode"),
+    ],
+    part: Annotated[
+        str,
+        typer.Option("--part", "-p", help="器件型号名称（如 TLV9001、ME6211）"),
+    ],
+    gbw: Annotated[
+        str | None,
+        typer.Option("--gbw", help="运放增益带宽积 GBW（支持工程后缀，如 10Meg、1M、500k）"),
+    ] = None,
+    sr: Annotated[
+        float | None,
+        typer.Option("--sr", help="运放压摆率 Slew Rate (V/µs)"),
+    ] = None,
+    aol_db: Annotated[
+        float | None,
+        typer.Option("--aol-db", help="运放直流开环增益 Aol (dB)"),
+    ] = None,
+    rds_on: Annotated[
+        float | None,
+        typer.Option("--rds-on", help="MOSFET 导通电阻 Rds(on) (Ω)"),
+    ] = None,
+    vdrop: Annotated[
+        float | None,
+        typer.Option("--vdrop", help="LDO 最小压差 Vdrop (V)"),
+    ] = None,
+    vout: Annotated[
+        float | None,
+        typer.Option("--vout", help="LDO 标称输出电压 Vout (V)"),
+    ] = None,
+    vf: Annotated[
+        float | None,
+        typer.Option("--vf", help="二极管正向压降 Vf (V)"),
+    ] = None,
+    project: Annotated[
+        Path | None,
+        typer.Option("--project", help="可选工程目录（将模型写入 <project>/.qpd_models/）"),
+    ] = None,
+) -> None:
+    """根据 Datasheet 关键指标确定性合成 ngspice .subckt 并写入 Tier-0 持久化模型库。"""
+    from qingpingdiao.eda.eprj3_parser import parse_engineering_value
+    from qingpingdiao.spice.model_registry import (
+        SynthKind,
+        get_registry_dir,
+        synthesize_datasheet_subckt,
+    )
+
+    kind_lower = kind.strip().lower()
+    if kind_lower not in ("opamp", "ldo", "mosfet", "diode"):
+        console.print(f"[red]不支持的合成类别:[/red] {kind} (支持: opamp / ldo / mosfet / diode)")
+        raise typer.Exit(code=1)
+    typed_kind: SynthKind = kind_lower  # type: ignore[assignment]
+
+    params: dict[str, float] = {}
+    if gbw is not None:
+        gbw_hz = parse_engineering_value(gbw)
+        if gbw_hz is None or gbw_hz <= 0:
+            console.print(f"[red]无法解析 --gbw 参数:[/red] {gbw}")
+            raise typer.Exit(code=1)
+        params["gbw_hz"] = float(gbw_hz)
+    if sr is not None:
+        params["slew_rate_v_us"] = float(sr)
+    if aol_db is not None:
+        params["aol_db"] = float(aol_db)
+    if rds_on is not None:
+        params["rds_on_ohm"] = float(rds_on)
+    if vdrop is not None:
+        params["vdrop_v"] = float(vdrop)
+    if vout is not None:
+        params["vout_v"] = float(vout)
+    if vf is not None:
+        params["vf_v"] = float(vf)
+
+    reg_dir = _resolve_cli_registry_dir(project)
+    try:
+        entry = synthesize_datasheet_subckt(
+            typed_kind,
+            part,
+            params=params,
+            registry_dir=reg_dir,
+            verify_with_ngspice=True,
+        )
+    except (OSError, RuntimeError, ValueError) as exc:
+        console.print(f"[red]模型合成失败:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    resolved_dir = get_registry_dir(reg_dir)
+    tbl = Table(title="Tier-0 Datasheet SPICE 模型合成成功")
+    tbl.add_column("字段", style="cyan", no_wrap=True)
+    tbl.add_column("取值", style="green")
+    tbl.add_row("器件型号", entry.part_name)
+    tbl.add_row("合成类别", entry.part_type)
+    tbl.add_row("SPICE 模型名", entry.model_name)
+    tbl.add_row("引脚数 / 顺序", f"{entry.pin_count} ({', '.join(entry.pin_order) or '-'})")
+    tbl.add_row("ngspice 冒烟校验", "[green]PASS[/green]" if entry.verified_with_ngspice else "[yellow]SKIPPED[/yellow]")
+    tbl.add_row("持久化目录", resolved_dir.as_posix())
+    tbl.add_row("模型文件", (resolved_dir / entry.file_path).as_posix())
+    console.print(tbl)
 
 
 def main() -> None:
