@@ -16,6 +16,7 @@ from qingpingdiao.analysis.schemas import (
     SoaCheckItem,
     TopologyFinding,
 )
+from qingpingdiao.analysis.topology_svg import render_subcircuit_topology_svg
 
 
 def _esc(value: Any) -> str:
@@ -1618,12 +1619,61 @@ def _number_section_headings(html: str) -> str:
     return re.sub(r"<h2>(.*?)</h2>", _repl, html)
 
 
+def _render_topology_svg_section(
+    data: DiagnosticReportData,
+    schematic: Any,
+    target_nodes: list[str] | None = None,
+) -> str:
+    """Render the interactive SVG Root-Cause Topology Map section when a schematic is available."""
+    if schematic is None:
+        return ""
+
+    eco_updates: dict[str, str] = {}
+    for ch in data.eco_changes:
+        des = str(ch.get("designator") or ch.get("component") or ch.get("ref") or "").strip()
+        if not des:
+            continue
+        old_v = str(ch.get("old_value") or ch.get("before") or ch.get("old") or ch.get("from") or "").strip()
+        new_v = str(ch.get("new_value") or ch.get("after") or ch.get("new") or ch.get("to") or "").strip()
+        if old_v and new_v:
+            eco_updates[des] = f"{old_v} → {new_v}"
+        elif new_v:
+            eco_updates[des] = new_v
+
+    effective_targets: list[str] = list(target_nodes or [])
+    for finding in data.topology_findings:
+        for net_name in finding.affected_nets:
+            if net_name and net_name not in effective_targets:
+                effective_targets.append(net_name)
+
+    svg_block = render_subcircuit_topology_svg(
+        schematic,
+        root_cause=data.sensitivity,
+        eco_updates=eco_updates or None,
+        soa_items=data.soa_checks,
+        target_nodes=effective_targets or None,
+    )
+    return (
+        '<section class="card" id="section-topology-map">'
+        '<div class="section-head">'
+        "<h2>根因高亮子电路拓扑图 (Root-Cause Topology Map)</h2>"
+        '<span class="pill pill-info">INTERACTIVE SVG · ZERO CDN</span>'
+        "</div>"
+        '<p class="section-desc">基于真实解析的原理图连接关系与仿真诊断结果自动布局：红框为关键根因器件，橙色为目标/违规网络，绿色标注 ECO 改参前后阻容值，点击网络标签可高亮关联连线。</p>'
+        f"{svg_block}"
+        "</section>"
+    )
+
+
 def render_html_report(
     data: DiagnosticReportData,
     *,
     cir_filename: str | None = None,
+    schematic: Any = None,
+    target_nodes: list[str] | None = None,
 ) -> str:
     """Render a 100% self-contained single-file offline interactive HTML diagnostic report."""
+    effective_schematic = schematic if schematic is not None else getattr(data, "schematic", None)
     active_metrics = data.after_metrics if data.after_metrics else data.before_metrics
     passed_metrics = sum(1 for m in active_metrics if m.passed)
     total_metrics = len(active_metrics)
@@ -1740,6 +1790,8 @@ def render_html_report(
 
   {_render_waveform_or_op_section(data)}
 
+  {_render_topology_svg_section(data, effective_schematic, target_nodes=target_nodes)}
+
   <section class="card" id="section-sensitivity">
     <div class="section-head">
       <h2>参数灵敏度龙卷风图 (Parameter Sensitivity Tornado)</h2>
@@ -1793,6 +1845,9 @@ def write_html_report(
     data: DiagnosticReportData,
     output_path: Path,
     netlist_text: str | None = None,
+    *,
+    schematic: Any = None,
+    target_nodes: list[str] | None = None,
 ) -> Path:
     """Render and write the offline HTML diagnostic report to ``output_path`` as UTF-8.
 
@@ -1810,7 +1865,15 @@ def write_html_report(
         cir_path.write_text(effective_netlist, encoding="utf-8")
         cir_filename = cir_path.name
 
-    path.write_text(render_html_report(data, cir_filename=cir_filename), encoding="utf-8")
+    path.write_text(
+        render_html_report(
+            data,
+            cir_filename=cir_filename,
+            schematic=schematic,
+            target_nodes=target_nodes,
+        ),
+        encoding="utf-8",
+    )
     return path
 
 

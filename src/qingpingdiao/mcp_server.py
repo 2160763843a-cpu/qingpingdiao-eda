@@ -981,6 +981,36 @@ def generate_diagnostic_report(
     }
 
 
+@mcp.tool()
+def audit_board(
+    path: str,
+    max_modules: int = 6,
+    run_eva: bool = True,
+    auto_fix: bool = False,
+    html_out: str | None = None,
+    json_out: str | None = None,
+) -> dict[str, Any]:
+    """Run zero-config Full-Board Proactive Audit using real JLCEDA parsing and real ngspice simulations.
+
+    Discovers analog/power sub-blocks (op-amp stages, LDO/DC-DC rails, voltage dividers/ADC sense,
+    RC filters), runs real ngspice DC/AC/SOA/EVA checks, ranks electrical risks, and optionally
+    writes an offline HTML and/or JSON report. Strictly read-only by default (``auto_fix=False``).
+    """
+    from qingpingdiao.analysis.board_audit import audit_board_project
+
+    report = audit_board_project(
+        Path(path),
+        max_modules=max_modules,
+        run_eva=run_eva,
+        auto_fix=auto_fix,
+        html_out=Path(html_out) if html_out else None,
+        json_out=Path(json_out) if json_out else None,
+    )
+    payload = report.model_dump(mode="json")
+    payload["ok"] = True
+    return payload
+
+
 def main() -> None:
     mcp.run()
 

@@ -1,6 +1,6 @@
 [project]
 name = "qingpingdiao"
-version = "0.5.0"
+version = "0.6.0"
 description = "清平调 (QingPingDiao) — 面向嘉立创EDA专业版的 AI 电路仿真、根因定位与参数/拓扑自动调优 Agent"
 readme = "README.md"
 requires-python = ">=3.11"

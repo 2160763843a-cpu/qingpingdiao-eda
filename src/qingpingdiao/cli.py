@@ -962,6 +962,129 @@ def post_layout_cmd(
     console.print(tbl)
 
 
+@app.command(name="audit")
+def audit_cmd(
+    project_path: Annotated[Path, typer.Argument(help="工程目录、.eprj3、.epro2 或 .esch2 文件路径")],
+    max_modules: Annotated[
+        int,
+        typer.Option("--max-modules", min=1, max=32, help="最多自动发现并仿真的功能子模块数量"),
+    ] = 6,
+    no_eva: Annotated[
+        bool,
+        typer.Option("--no-eva", help="跳过最坏容差/温漂 (EVA) 角落扫描以加速体检"),
+    ] = False,
+    html: Annotated[
+        Path | None,
+        typer.Option("--html", help="导出离线单文件 HTML 全板主动体检报告路径"),
+    ] = None,
+    json_out: Annotated[
+        Path | None,
+        typer.Option("--json", help="导出结构化 JSON 全板体检结果路径"),
+    ] = None,
+    auto_fix: Annotated[
+        bool,
+        typer.Option("--auto-fix", help="允许安全自动修复（默认严格只读不改动工程文件）"),
+    ] = False,
+) -> None:
+    """零配置全板主动体检：自动发现模拟/电源子模块并运行真实 ngspice 仿真与风险排行。"""
+    from qingpingdiao.analysis.board_audit import audit_board_project
+
+    if not project_path.exists():
+        console.print(f"[red]路径不存在:[/red] {project_path.as_posix()}")
+        raise typer.Exit(code=1)
+
+    try:
+        report = audit_board_project(
+            project_path,
+            max_modules=max_modules,
+            run_eva=not no_eva,
+            auto_fix=auto_fix,
+            html_out=html,
+            json_out=json_out,
+        )
+    except (OSError, ValueError) as exc:
+        console.print(f"[red]全板体检失败:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    summary_tbl = Table(title=f"清平调全板主动体检总览 — {report.project_name}")
+    summary_tbl.add_column("项目", style="cyan", no_wrap=True)
+    summary_tbl.add_column("实测结果")
+    summary_tbl.add_row("工程规模", f"{report.total_components} 器件, {report.total_nets} 网络, {report.total_sheets} 页")
+    summary_tbl.add_row("运行模式", "[green]严格只读 (READ-ONLY)[/green]" if report.read_only else "[yellow]AUTO-FIX[/yellow]")
+    sim_ok = sum(1 for m in report.modules if m.status != "SIM_SKIPPED")
+    summary_tbl.add_row("自动发现子模块", f"{len(report.modules)} 个（真实 ngspice 仿真成功 {sim_ok} 个）")
+    if report.pcb_summary:
+        summary_tbl.add_row(
+            "配套 PCB (.epcb2/.epro2)",
+            f"{report.pcb_summary.track_count} 铜线, {report.pcb_summary.via_count} 过孔, {report.pcb_summary.net_count} 寄生网络",
+        )
+    summary_tbl.add_row(
+        "风险统计",
+        f"CRITICAL={report.risk_counts.get('CRITICAL', 0)}, "
+        f"HIGH={report.risk_counts.get('HIGH', 0)}, "
+        f"MEDIUM={report.risk_counts.get('MEDIUM', 0)}, "
+        f"WARN={report.risk_counts.get('WARN', 0)}, "
+        f"INFO={report.risk_counts.get('INFO', 0)}",
+    )
+    if report.html_path:
+        summary_tbl.add_row("HTML 体检报告", f"[green]{report.html_path}[/green]")
+    if report.json_path:
+        summary_tbl.add_row("JSON 体检报告", f"[green]{report.json_path}[/green]")
+    console.print(summary_tbl)
+
+    if report.modules:
+        mod_tbl = Table(title=f"已发现功能子模块 ({len(report.modules)})")
+        mod_tbl.add_column("ID", style="cyan", no_wrap=True)
+        mod_tbl.add_column("模块名称")
+        mod_tbl.add_column("状态", style="bold", no_wrap=True)
+        mod_tbl.add_column("实测关键指标")
+        for m_res in report.modules:
+            st_color = {"PASS": "green", "RISK_FOUND": "red", "SIM_SKIPPED": "yellow"}[m_res.status]
+            parts: list[str] = []
+            if m_res.dc_voltages:
+                dc_preview = ", ".join(f"V({k})={v:.2f}V" for k, v in list(m_res.dc_voltages.items())[:3])
+                parts.append(dc_preview)
+            if "cutoff_hz" in m_res.ac_metrics:
+                parts.append(f"fc={m_res.ac_metrics['cutoff_hz']:.1f}Hz")
+            if m_res.eva_max_drift_pct is not None:
+                parts.append(f"EVA={m_res.eva_max_drift_pct:.1f}%")
+            if m_res.status == "SIM_SKIPPED":
+                parts.append(m_res.sim_skip_reason)
+            mod_tbl.add_row(
+                m_res.module.module_id,
+                m_res.module.name,
+                f"[{st_color}]{m_res.status}[/{st_color}]",
+                " | ".join(parts) or "-",
+            )
+        console.print(mod_tbl)
+
+    risk_tbl = Table(title=f"电气风险排行榜 ({len(report.risks)})")
+    risk_tbl.add_column("级别", style="bold", no_wrap=True)
+    risk_tbl.add_column("问题 / 模块", style="cyan")
+    risk_tbl.add_column("实测详情")
+    risk_tbl.add_column("可执行修复命令", style="green")
+    if report.risks:
+        sev_style = {
+            "CRITICAL": "red",
+            "HIGH": "bright_red",
+            "MEDIUM": "yellow",
+            "WARN": "yellow",
+            "INFO": "blue",
+            "PASS": "green",
+        }
+        for r in report.risks:
+            c = sev_style.get(r.severity, "white")
+            risk_tbl.add_row(
+                f"[{c}]{r.severity}[/{c}]",
+                f"{r.title} ({r.module_name})",
+                r.measured_detail,
+                r.action_command or "-",
+            )
+    else:
+        risk_tbl.add_row("[green]PASS[/green]", "全板未发现显著电气风险", "-", "-")
+    console.print(risk_tbl)
+
+
 def main() -> None:
     app()
 

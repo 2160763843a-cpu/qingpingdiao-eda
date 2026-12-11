@@ -123,23 +123,43 @@ def apply_parameter_updates(
     backup: bool = True,
     atomic: bool = True,
     strict: bool = False,
+    out_path: str | Path | None = None,
+    verify_roundtrip: bool = True,
 ) -> EcoReport:
-    """Surgically update component Name/Value ATTR lines in .esch2 schematic file(s).
+    """Surgically update component Name/Value ATTR lines in .esch2 or .epro2/.epru files.
 
     Preserves all other lines, ticket ordering, line endings, and formatting verbatim.
+    When given a JLCEDA Pro V3 ``.epro2`` archive (or ``.epru`` stream), dispatches to
+    :func:`qingpingdiao.eda.epro2_writer.apply_epro2_parameter_updates`.
 
     Args:
-        project_or_esch2_path: Path to an `.esch2` sheet, `.eprj3` project file, or project folder.
+        project_or_esch2_path: Path to an `.esch2` sheet, `.eprj3` project file,
+            `.epro2`/`.epru` archive, or project folder.
         updates: Mapping of component designator -> new parameter value (e.g. `{"R1": "1.6k"}`).
-        backup: If True, create a `.bak` copy of each modified `.esch2` file before writing.
+        backup: If True, create a `.bak` copy of each modified file before writing in-place.
         atomic: If True, write via temporary file + `os.replace` to prevent partial writes.
         strict: If True, raise `KeyError` when any designator in `updates` is not found
             (before modifying any files on disk).
+        out_path: Optional output path (used for `.epro2`/`.epru` non-destructive write-back).
+        verify_roundtrip: Re-parse `.epro2`/`.epru` after writing to verify changes took effect.
 
     Returns:
         Structured `EcoReport` describing all applied changes and modified files.
     """
     target_path = Path(project_or_esch2_path)
+    if target_path.suffix.lower() in {".epro2", ".epru"}:
+        from qingpingdiao.eda.epro2_writer import apply_epro2_parameter_updates
+
+        return apply_epro2_parameter_updates(
+            target_path,
+            updates,
+            out_path=out_path,
+            create_backup=backup,
+            verify_roundtrip=verify_roundtrip,
+            atomic=atomic,
+            strict=strict,
+        )
+
     sheet_paths = _resolve_target_sheets(target_path)
 
     if not updates:

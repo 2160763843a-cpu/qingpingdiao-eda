@@ -26,6 +26,7 @@ _LONG_TEXT_LIMITS: dict[str, int] = {
     "netlist": 1000,
     "subckt_or_model_card": 400,
     "firmware_snippet_c": 800,
+    "svg_topology": 200,
 }
 
 _PRIORITY_KEYS = frozenset(
@@ -59,6 +60,11 @@ _PRIORITY_KEYS = frozenset(
         "version",
         "ngspice_ready",
         "offline_eprj3_ready",
+        "risks",
+        "risk_counts",
+        "modules",
+        "html_path",
+        "json_path",
     }
 )
 
@@ -534,6 +540,46 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "required": ["report_data", "output_path"],
         },
         func=mcp_server.generate_diagnostic_report,
+    ),
+    ToolSpec(
+        name="audit_board",
+        description=(
+            "Run zero-config Full-Board Proactive Audit on an .eprj3/.epro2/.esch2 project. "
+            "Discovers analog/power sub-modules, runs real ngspice DC/AC/SOA/EVA simulations, "
+            "ranks electrical risks, and optionally outputs an offline HTML/JSON audit report. "
+            "Read-only by default (auto_fix=False)."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to .eprj3 project directory/file, .epro2 archive, or .esch2 sheet.",
+                },
+                "max_modules": {
+                    "type": "integer",
+                    "description": "Maximum number of functional analog/power modules to discover and simulate (default 6).",
+                },
+                "run_eva": {
+                    "type": "boolean",
+                    "description": "Whether to run worst-case EVA temperature & passive tolerance corners (default true).",
+                },
+                "auto_fix": {
+                    "type": "boolean",
+                    "description": "Whether to allow safe auto-fix (default false — strictly read-only).",
+                },
+                "html_out": {
+                    "type": "string",
+                    "description": "Optional destination path for the offline HTML Full-Board Audit Report.",
+                },
+                "json_out": {
+                    "type": "string",
+                    "description": "Optional destination path for the structured JSON audit report.",
+                },
+            },
+            "required": ["path"],
+        },
+        func=mcp_server.audit_board,
     ),
 )
 

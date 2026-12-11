@@ -1,23 +1,100 @@
 ---
 name: qingpingdiao
 description: >-
-  清平调 (QingPingDiao) — AI circuit simulation, worst-case corner hunting,
-  root-cause diagnosis, and E24/E96 + SOA + topology auto-tuning agent for
-  JLCEDA Pro / EasyEDA Pro (.eprj3) schematics via built-in ngspice and CLI.
+  清平调 (QingPingDiao) — AI-driven native SPICE simulation, zero-config full-board
+  proactive audit, worst-case EVA corner hunting, root-cause SVG topology diagnosis,
+  and E24/E96 + SOA + atomic ECO auto-tuning agent for JLCEDA Pro / EasyEDA Pro
+  (.epro2 / .epru / .eprj3 / .esch2 / .epcb2) projects via built-in ngspice.
+  Use whenever the user asks to inspect, audit, simulate, debug, stress-test, or
+  tune a JLCEDA Pro / EasyEDA Pro schematic or PCB board in Claude Code, Cursor,
+  Codex, OpenCode, or Antigravity.
 ---
 
-# 清平调 · QingPingDiao Agent Skill
+# 清平调 · QingPingDiao Agent Skill (`v0.6.0`)
 
-Use this skill when the user wants to simulate, diagnose, stress-test, or
-automatically optimize an EasyEDA Pro / JLCEDA Pro (`.eprj3`) schematic.
+Use this skill when working with **JLCEDA Pro / EasyEDA Pro** hardware projects (`.epro2`, `.epru`, `.eprj3`, `.esch2`, `.epcb2`). All measurements, risk rankings, and waveforms MUST come from real parsed schematics and real `ngspice` simulations — never fabricate or mock electrical metrics.
 
-## Standard Closed-Loop Workflow
+## 1. Environment Preflight
 
-1. **Check environment**: Call `check_environment` to verify local `ngspice` and optional `lceda-pro` CLI status.
-2. **Inspect schematic**: Call `inspect_eprj3` to extract netlist, components, footprints, values, and static wiring faults.
-3. **Resolve SPICE models**: Call `resolve_spice_models` to map components to Tier-1 models or Tier-2 behavioral macro-models (always surface confidence tags).
-4. **Simulate & hunt corners**: Call `run_circuit_simulation` (tran / ac / temp / Monte Carlo / PWM mixed-signal) with automatic convergence self-healing.
-5. **Diagnose root cause**: Call `diagnose_root_cause` to locate culprit components/nets via sensitivity ranking, check SOA derating, and flag topology defects.
-6. **Optimize & patch**: Call `optimize_circuit` to snap tuned values to E24/E96 standard parts, enforce SOA derating, and derive embedded firmware parameters if applicable.
-7. **Write back & re-verify**: Call `apply_eco_and_verify` for surgical parameter ECO updates, or `apply_topology_patch_and_verify` for real schematic-level topology write-back (inserting decoupling capacitors, RC snubbers, bias dividers, or series damping resistors directly into `.esch2` with automatic fatal-defect refusal), then re-parse and re-simulate from disk to confirm all target metrics pass.
-8. **Deliver report**: Call `generate_diagnostic_report` to emit the offline interactive HTML diagnostic report, ECO diff, and reproducible SPICE deck.
+Before running simulations or audits, verify local `ngspice` and CLI readiness:
+
+```bash
+uv run qpd version
+uv run qpd doctor
+```
+
+If `ngspice` is missing, provision it automatically:
+
+```bash
+uv run qpd setup-ngspice
+```
+
+## 2. Workflow Decision Tree
+
+Choose the workflow that matches the user's goal:
+
+### A. Zero-Config Full-Board Proactive Audit (First Step for Any Unfamiliar Board)
+
+Automatically discovers functional analog/power blocks (op-amp stages, LDO/DC-DC rails, voltage dividers, RC filters), runs real `ngspice` DC/AC + SOA + EVA checks, ranks electrical risks (`CRITICAL` / `HIGH` / `MEDIUM` / `WARN` / `PASS`), and generates a self-contained offline HTML report with interactive SVG topology previews. **Strictly read-only by default**:
+
+```bash
+uv run qpd audit <project.epro2|.eprj3> --max-modules 6 --html audit_report.html
+```
+
+### B. Large-Board (100+ Parts) Subcircuit Extraction, Simulation & Tuning
+
+For mixed-signal boards containing MCUs, SoCs, Flash, or transceivers, isolate the target analog/power subsystem via BFS over non-supply signal nets using `--seed` (designators), `--seed-net` (nets), and `--max-hops`:
+
+```bash
+# Inspect extracted subcircuit (component/net reduction summary)
+uv run qpd inspect <project.epro2|.eprj3> --seed U6 --max-hops 3
+
+# Run OP / AC / TRAN simulation on extracted subcircuit
+uv run qpd sim <project.epro2|.eprj3> --type ac --seed U6 --max-hops 3
+
+# Root-cause + E24/E96 + SOA parameter optimization + atomic ECO write-back + HTML/SVG report
+uv run qpd tune <project.epro2|.eprj3> --seed U6 --max-hops 3 --target-fc 1000 --tunable R1 --series E24 --report tune_report.html
+```
+
+### C. Post-Layout PCB Parasitic & Monte Carlo Yield Analysis
+
+Extract lumped RLC parasitics from routed `.epcb2` traces/vias, compare Pre/Post-Layout waveforms, run Monte Carlo yield/Cpk, and match LCSC basic-library BOM parts:
+
+```bash
+uv run qpd post-layout <project.eprj3> --mc-runs 25 --out post_layout_report.html
+```
+
+### D. Closed-Loop MCP Server Integration (`qpd-mcp`)
+
+Register `qpd-mcp` in Claude Code, Cursor, Codex, OpenCode, or Antigravity:
+
+```json
+{
+  "mcpServers": {
+    "qingpingdiao": {
+      "command": "uv",
+      "args": ["--directory", "/path/to/qingpingdiao", "run", "qpd-mcp"]
+    }
+  }
+}
+```
+
+**11 Standard MCP Tools**:
+1. `check_environment` — Verify `ngspice` and optional `lceda-pro` CLI readiness.
+2. `audit_board` — Zero-config full-board proactive audit (real `ngspice` + SOA + EVA + HTML/SVG report, read-only by default).
+3. `inspect_eprj3` — Parse `.epro2`/`.eprj3` netlist, components, footprints, and static ERC (supports `seed_designators`, `seed_nets`, `max_hops`).
+4. `resolve_spice_models` — 3-tier SPICE model resolution (Tier-1 built-in, Tier-2 behavioral macro with confidence tag, Tier-3 missing alert).
+5. `run_circuit_simulation` — Run `.op` / `.ac` / `.tran` / temp sweep / Monte Carlo with multi-stage convergence self-healing (supports `seed_designators`, `seed_nets`, `max_hops`).
+6. `diagnose_root_cause` — Tornado sensitivity ranking, opposite-sign `EVA_Worst_Low`/`EVA_Worst_High` corners, SOA derating, and static topology defect detection (supports `seed_designators`, `seed_nets`, `max_hops`).
+7. `optimize_circuit` — 2-stage coupled LHS + Powell + E12/E24/E96 optimization with SOA derating and optional MCU ADC/C99 co-design.
+8. `apply_eco_and_verify` — Atomic parameter ECO write-back (with first-time `.bak` backup) and disk reload re-verification.
+9. `apply_topology_patch_and_verify` — Schematic-level topology write-back (`decoupling_cap`, `rc_snubber`, `bias_divider`, `series_damping`) with strict fatal-hazard refusal.
+10. `analyze_post_layout_and_yield` — `.epcb2` trace/via lumped RLC back-annotation, Pre/Post-Layout comparison, Monte Carlo Cpk, and LCSC BOM diff.
+11. `generate_diagnostic_report` — Emit self-contained offline HTML report with interactive SVG root-cause topology map, waveforms, SOA table, and reproducible `.cir` deck.
+
+## 3. Explicit Engineering Boundaries & Safety Rules
+
+- **`.epro2` / `.epru` V3 Archive Support**: Native parsing (`DEVICE` & `FOOTPRINT` + `PCB PAD_NET` cross-sheet connectivity), BFS subcircuit extraction, real `ngspice` simulation, **atomic parameter write-back** (preserving unrelated ZIP entries byte-for-byte with first-time `.epro2.bak` or `--out` + round-trip verification), and offline HTML + interactive SVG report delivery.
+- **Topology Patch Insertion**: Adding new schematic components and wires (e.g., `rc_snubber`, `decoupling_cap`) targets `.eprj3` / `.esch2` projects.
+- **Strict Fatal-Hazard Refusal**: Projects with fatal electrical faults such as `POWER_GND_SHORT` or `FLOATING_PIN` (e.g., `case4_fault_tolerance`) MUST be refused (`safe_to_auto_fix=False`) — never auto-modify disk files on fatal hazards.
+- **Model Scope Transparency**: Built-in `LM2596` and `TP4056` are steady-state/averaged behavioral macro-models (for DC loop & PDN drop analysis, not high-frequency switching ripple); `.epcb2` post-layout uses lumped RLC extraction on critical nets (not 3D full-wave EM); unknown SMD footprints report `WARN` rather than `PASS` in SOA checks.
