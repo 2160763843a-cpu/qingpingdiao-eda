@@ -1,6 +1,7 @@
 """Command-line interface (`qpd`) for QingPingDiao."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 from pathlib import Path
@@ -1083,6 +1084,306 @@ def audit_cmd(
     else:
         risk_tbl.add_row("[green]PASS[/green]", "全板未发现显著电气风险", "-", "-")
     console.print(risk_tbl)
+
+
+def _parse_eco_options(values: list[str] | None) -> dict[str, str]:
+    """Parse repeatable or comma-separated `--eco R1=16k` arguments into a dict."""
+    updates: dict[str, str] = {}
+    for item in _parse_csv_options(values):
+        if "=" not in item:
+            raise ValueError(f"无效的 --eco 参数 '{item}'，请使用 `位号=新阻值` 格式（例如 R1=16k）")
+        des, val = item.split("=", 1)
+        des = des.strip()
+        val = val.strip()
+        if not des or not val:
+            raise ValueError(f"无效的 --eco 参数 '{item}'，位号与参数值均不能为空")
+        updates[des] = val
+    return updates
+
+
+@app.command(name="multidomain")
+def multidomain_cmd(
+    project_path: Annotated[Path, typer.Argument(help="工程目录、.eprj3、.epro2 或 .esch2 文件路径")],
+    rail: Annotated[
+        str | None,
+        typer.Option("--rail", help="目标 PDN 电源轨网络名（留空则自动识别主供电轨）"),
+    ] = None,
+    ambient_c: Annotated[
+        float,
+        typer.Option("--ambient-c", help="极限环境温度 Ta (°C，默认 85.0)"),
+    ] = 85.0,
+    target_z: Annotated[
+        float,
+        typer.Option("--target-z", help="PDN 目标阻抗阈值 (Ω，默认 0.5)"),
+    ] = 0.5,
+    seed: Annotated[
+        list[str] | None,
+        typer.Option("--seed", help="子电路提取种子器件位号（可多次指定或逗号分隔）"),
+    ] = None,
+    seed_net: Annotated[
+        list[str] | None,
+        typer.Option("--seed-net", help="子电路提取种子网络名（可多次指定或逗号分隔）"),
+    ] = None,
+    max_hops: Annotated[
+        int,
+        typer.Option("--max-hops", min=0, help="子电路 BFS 最大跳数（默认 3，仅在指定种子时生效）"),
+    ] = 3,
+    html: Annotated[
+        Path | None,
+        typer.Option("--html", help="导出离线单文件中文 HTML+SVG 多物理场报告路径"),
+    ] = None,
+    json_out: Annotated[
+        Path | None,
+        typer.Option("--json", help="导出结构化 JSON 多物理场分析结果路径"),
+    ] = None,
+) -> None:
+    """运行真实 ngspice 直流工作点热-电结温审计 (Tj) 与 PDN 电源阻抗 Z(f) 联合分析。"""
+    from qingpingdiao.analysis.multidomain import (
+        analyze_junction_thermal,
+        analyze_pdn_impedance,
+        render_multidomain_html,
+    )
+    from qingpingdiao.mcp_server import (
+        _build_multidomain_op_request,
+        _load_optional_pcb,
+        _pick_primary_pdn_rail,
+    )
+
+    if not project_path.exists():
+        console.print(f"[red]路径不存在:[/red] {project_path.as_posix()}")
+        raise typer.Exit(code=1)
+
+    model = _load_schematic_with_subcircuit(project_path, seed=seed, seed_net=seed_net, max_hops=max_hops)
+    pcb_model = _load_optional_pcb(project_path)
+    resolved = resolve_models(model)
+    op_req = _build_multidomain_op_request(model)
+
+    try:
+        sim_res = NgspiceRunner().run_schematic(model, resolved, op_req)
+    except RuntimeError as exc:
+        console.print(f"[red]ngspice 直流工作点仿真失败:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    thermal = analyze_junction_thermal(model, sim_res, ambient_temp_c=ambient_c)
+    selected_rail = (rail or "").strip() or _pick_primary_pdn_rail(model)
+    pdn = analyze_pdn_impedance(
+        model,
+        selected_rail,
+        pcb_model=pcb_model,
+        target_z_ohm=target_z,
+    )
+
+    project_title = model.project_name or project_path.stem
+    html_written: Path | None = None
+    if html is not None:
+        html.parent.mkdir(parents=True, exist_ok=True)
+        html_text = render_multidomain_html(project_title, thermal=thermal, pdn=pdn)
+        html.write_text(html_text, encoding="utf-8")
+        html_written = html
+
+    json_written: Path | None = None
+    if json_out is not None:
+        json_out.parent.mkdir(parents=True, exist_ok=True)
+        payload = {
+            "ok": True,
+            "project_name": project_title,
+            "simulation_ok": sim_res.ok,
+            "simulation_error": sim_res.error,
+            "rail_net": selected_rail,
+            "pcb_found": pcb_model.pcb_path if pcb_model is not None else None,
+            "thermal": thermal.model_dump(mode="json"),
+            "pdn": pdn.model_dump(mode="json"),
+            "html_path": html_written.as_posix() if html_written is not None else None,
+        }
+        json_out.write_text(json.dumps(payload, ensure_ascii=False, indent=2), encoding="utf-8")
+        json_written = json_out
+
+    status_style = {"PASS": "green", "WARN": "yellow", "FAIL": "red"}
+
+    summary_tbl = Table(title=f"多物理场联合分析总览 — {project_title}")
+    summary_tbl.add_column("分析维度", style="cyan", no_wrap=True)
+    summary_tbl.add_column("实测结果")
+    summary_tbl.add_row("原理图规模", f"{len(model.components)} 器件, {len(model.nets)} 网络")
+    if pcb_model is not None:
+        summary_tbl.add_row(
+            "配套 PCB 寄生",
+            f"{pcb_model.track_count} 铜线, {pcb_model.via_count} 过孔 ({pcb_model.pcb_name or Path(pcb_model.pcb_path).name})",
+        )
+    th_color = status_style.get(thermal.status, "white")
+    hottest = f"{thermal.hottest_designator} ({thermal.max_junction_temp_c:.1f} °C)" if thermal.hottest_designator else "-"
+    summary_tbl.add_row(
+        f"热-电结温审计 (Ta={ambient_c:g}°C)",
+        f"[{th_color}]{thermal.status}[/{th_color}] | 最高结温 {hottest} | 总功耗 {thermal.total_power_w * 1e3:.1f} mW",
+    )
+    pdn_color = status_style.get(pdn.status, "white")
+    summary_tbl.add_row(
+        f"PDN 电源阻抗 ({selected_rail})",
+        f"[{pdn_color}]{pdn.status}[/{pdn_color}] | 去耦电容 {pdn.cap_count} 颗 ({pdn.total_capacitance_uf:.2f} µF) | "
+        f"峰值 Z={pdn.z_peak_ohm:.3f} Ω @ {pdn.f_peak_hz / 1e6:.2f} MHz (目标 ≤ {target_z:g} Ω)",
+    )
+    if html_written is not None:
+        summary_tbl.add_row("中文 HTML 报告", f"[green]{html_written.as_posix()}[/green]")
+    if json_written is not None:
+        summary_tbl.add_row("JSON 报告", f"[green]{json_written.as_posix()}[/green]")
+    console.print(summary_tbl)
+
+    thermal_tbl = Table(title=f"发热器件结温评估明细 ({len(thermal.components)})")
+    thermal_tbl.add_column("位号", style="cyan", no_wrap=True)
+    thermal_tbl.add_column("类别", no_wrap=True)
+    thermal_tbl.add_column("封装")
+    thermal_tbl.add_column("RθJA (°C/W)", justify="right")
+    thermal_tbl.add_column("压降 (V)", justify="right")
+    thermal_tbl.add_column("功耗 (mW)", justify="right")
+    thermal_tbl.add_column("结温 Tj (°C)", justify="right", style="bold")
+    thermal_tbl.add_column("状态", style="bold", no_wrap=True)
+    if thermal.components:
+        for item in thermal.components:
+            c_style = status_style.get(item.status, "white")
+            thermal_tbl.add_row(
+                item.designator,
+                item.category,
+                item.package,
+                f"{item.r_theta_ja_c_per_w:.1f}",
+                f"{item.voltage_drop_v:.3f}",
+                f"{item.power_w * 1e3:.2f}",
+                f"{item.junction_temp_c:.1f}",
+                f"[{c_style}]{item.status}[/{c_style}]",
+            )
+    else:
+        thermal_tbl.add_row("-", "-", "未检出带功耗的发热器件", "-", "-", "-", "-", "[green]PASS[/green]")
+    console.print(thermal_tbl)
+
+    pdn_tbl = Table(title=f"PDN 去耦电容清单 — {selected_rail} ({pdn.cap_count})")
+    pdn_tbl.add_column("位号", style="cyan", no_wrap=True)
+    pdn_tbl.add_column("容值")
+    pdn_tbl.add_column("封装")
+    pdn_tbl.add_column("ESR (mΩ)", justify="right")
+    pdn_tbl.add_column("ESL (nH)", justify="right")
+    pdn_tbl.add_column("自谐振 SRF (MHz)", justify="right")
+    if pdn.capacitors:
+        for cap in pdn.capacitors:
+            pdn_tbl.add_row(
+                cap.designator,
+                cap.value_str,
+                cap.package,
+                f"{cap.esr_ohm * 1e3:.1f}",
+                f"{cap.esl_nh:.2f}",
+                f"{cap.srf_hz / 1e6:.2f}",
+            )
+    else:
+        pdn_tbl.add_row("-", "该电源轨未发现对地去耦电容", "-", "-", "-", "-")
+    console.print(pdn_tbl)
+
+
+@app.command(name="fw-cal")
+def fw_cal_cmd(
+    project_path: Annotated[Path, typer.Argument(help="工程目录、.eprj3、.epro2 或 .esch2 文件路径")],
+    eco: Annotated[
+        list[str],
+        typer.Option("--eco", help="硬件 ECO 参数变更，格式 `位号=新阻值`（如 R1=16k，可多次指定）"),
+    ],
+    adc_bits: Annotated[
+        int,
+        typer.Option("--adc-bits", min=6, max=24, help="MCU ADC 分辨率位数（默认 12）"),
+    ] = 12,
+    vref: Annotated[
+        float,
+        typer.Option("--vref", help="ADC 参考电压 VREF (V，默认 3.3)"),
+    ] = 3.3,
+    out: Annotated[
+        Path,
+        typer.Option("--out", "-o", help="输出 C/C++ 固件标定头文件路径"),
+    ] = Path("board_cal_patch.h"),
+    bom_csv: Annotated[
+        Path | None,
+        typer.Option("--bom-csv", help="可选导出嘉立创 SMT 基础库优先 BOM ECO CSV 路径"),
+    ] = None,
+) -> None:
+    """根据硬件 ECO 自动生成 C/C++ 固件 ADC/增益标定头文件与嘉立创基础库 BOM ECO CSV。"""
+    from qingpingdiao.analysis.firmware_cal import generate_firmware_cal_patch
+    from qingpingdiao.eda.lcsc_catalog import build_bom_eco_items, export_lcsc_bom_eco_csv
+
+    if not project_path.exists():
+        console.print(f"[red]路径不存在:[/red] {project_path.as_posix()}")
+        raise typer.Exit(code=1)
+
+    try:
+        eco_updates = _parse_eco_options(eco)
+    except ValueError as exc:
+        console.print(f"[red]参数错误:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    if not eco_updates:
+        console.print("[red]请至少通过 --eco 指定一项硬件参数变更（例如 --eco R1=16k）。[/red]")
+        raise typer.Exit(code=1)
+
+    model = _load_schematic_with_subcircuit(project_path)
+    patch = generate_firmware_cal_patch(
+        model,
+        eco_updates,
+        adc_bits=adc_bits,
+        vref_v=vref,
+        out_path=out,
+    )
+
+    orig_vals = {c.designator.upper(): c.value for c in model.components}
+    orig_fps = {c.designator.upper(): c.footprint for c in model.components}
+    eco_changes = [
+        {
+            "designator": des,
+            "old_value": orig_vals.get(des.upper(), ""),
+            "new_value": new_val,
+            "footprint": orig_fps.get(des.upper(), ""),
+        }
+        for des, new_val in eco_updates.items()
+    ]
+    bom_items = build_bom_eco_items(eco_changes, footprints=orig_fps, prefer_basic=True)
+    csv_written = export_lcsc_bom_eco_csv(bom_items, bom_csv) if bom_csv is not None else None
+
+    stage_tbl = Table(title=f"软硬联动固件标定补丁 — {patch.project_name or project_path.stem}")
+    stage_tbl.add_column("级标识", style="cyan", no_wrap=True)
+    stage_tbl.add_column("电路类型")
+    stage_tbl.add_column("硬件 ECO 变更")
+    stage_tbl.add_column("增益 (前 -> 后)", justify="right")
+    stage_tbl.add_column("满量程 Vfs (前 -> 后)", justify="right")
+    stage_tbl.add_column("变化率", justify="right", style="bold")
+    if patch.stages:
+        for st in patch.stages:
+            diffs_str = ", ".join(f"{d.designator}:{d.old_value}->{d.new_value}" for d in st.eco_diffs)
+            stage_tbl.add_row(
+                st.stage_id,
+                st.stage_label_zh,
+                diffs_str or f"{st.primary_resistor}/{st.secondary_resistor}",
+                f"{st.gain_before:.4g} -> {st.gain_after:.4g}",
+                f"{st.full_scale_before_v:.3f}V -> {st.full_scale_after_v:.3f}V",
+                f"{st.gain_change_pct:+.2f}%",
+            )
+    else:
+        stage_tbl.add_row("-", "未匹配到分压/运放增益级（已写入通用 ECO 注释头文件）", str(eco_updates), "-", "-", "-")
+    console.print(stage_tbl)
+
+    bom_tbl = Table(title=f"立创 SMT 基础库优先 BOM ECO 选型 ({len(bom_items)})")
+    bom_tbl.add_column("位号", style="cyan", no_wrap=True)
+    bom_tbl.add_column("参数变更")
+    bom_tbl.add_column("封装", no_wrap=True)
+    bom_tbl.add_column("立创编号", style="green", no_wrap=True)
+    bom_tbl.add_column("SMT 库类型")
+    bom_tbl.add_column("参考单价", justify="right")
+    for item in bom_items:
+        price_str = f"¥{item.unit_price_cny:.3f}" if item.unit_price_cny is not None else "-"
+        bom_tbl.add_row(
+            item.designator,
+            f"{item.old_value or '-'} -> {item.new_value}",
+            item.footprint,
+            item.lcsc_part,
+            item.smt_library_type,
+            price_str,
+        )
+    console.print(bom_tbl)
+
+    console.print(f"[green]C/C++ 固件标定头文件已生成:[/green] {out.as_posix()}")
+    if csv_written is not None:
+        console.print(f"[green]嘉立创 BOM ECO CSV 已导出:[/green] {csv_written.as_posix()}")
 
 
 def main() -> None:

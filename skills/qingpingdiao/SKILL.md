@@ -10,7 +10,7 @@ description: >-
   Codex, OpenCode, or Antigravity.
 ---
 
-# 清平调 · QingPingDiao Agent Skill (`v0.6.0`)
+# 清平调 · QingPingDiao Agent Skill (`v0.7.0`)
 
 Use this skill when working with **JLCEDA Pro / EasyEDA Pro** hardware projects (`.epro2`, `.epru`, `.eprj3`, `.esch2`, `.epcb2`). All measurements, risk rankings, and waveforms MUST come from real parsed schematics and real `ngspice` simulations — never fabricate or mock electrical metrics.
 
@@ -56,7 +56,23 @@ uv run qpd sim <project.epro2|.eprj3> --type ac --seed U6 --max-hops 3
 uv run qpd tune <project.epro2|.eprj3> --seed U6 --max-hops 3 --target-fc 1000 --tunable R1 --series E24 --report tune_report.html
 ```
 
-### C. Post-Layout PCB Parasitic & Monte Carlo Yield Analysis
+### C. Multi-Domain Thermal (`Tj`), PDN Impedance `Z(f)`, & EMI FFT Analysis
+
+Compute real junction temperatures ($T_j = T_a + P_d \cdot R_{\theta JA}$ at 85°C worst-case ambient), log-log PDN decoupling impedance $Z(f)$ with anti-resonance detection, and NumPy EMI FFT spectrum (`dBµV`) in a self-contained Chinese offline HTML+SVG report:
+
+```bash
+uv run qpd multidomain <project.epro2|.eprj3> --rail 3V3 --ambient-c 85.0 --target-z 0.5 --html multidomain_report.html
+```
+
+### D. Hardware-Firmware Calibration Patch & JLCPCB Basic-Parts BOM ECO CSV
+
+After tuning/ECO parameter changes (e.g., `R65=16k`), automatically generate a ready-to-compile C/C++ calibration header (`board_cal_patch.h` with before/after ADC & gain macros + `static_assert`) and a JLCPCB SMT Basic-Parts BOM ECO CSV (`utf-8-sig`):
+
+```bash
+uv run qpd fw-cal <project.epro2|.eprj3> --eco R65=16k --adc-bits 12 --vref 3.3 --out board_cal_patch.h --bom-csv bom_eco.csv
+```
+
+### E. Post-Layout PCB Parasitic & Monte Carlo Yield Analysis
 
 Extract lumped RLC parasitics from routed `.epcb2` traces/vias, compare Pre/Post-Layout waveforms, run Monte Carlo yield/Cpk, and match LCSC basic-library BOM parts:
 
@@ -64,7 +80,7 @@ Extract lumped RLC parasitics from routed `.epcb2` traces/vias, compare Pre/Post
 uv run qpd post-layout <project.eprj3> --mc-runs 25 --out post_layout_report.html
 ```
 
-### D. Closed-Loop MCP Server Integration (`qpd-mcp`)
+### F. Closed-Loop MCP Server Integration (`qpd-mcp`)
 
 Register `qpd-mcp` in Claude Code, Cursor, Codex, OpenCode, or Antigravity:
 
@@ -79,7 +95,7 @@ Register `qpd-mcp` in Claude Code, Cursor, Codex, OpenCode, or Antigravity:
 }
 ```
 
-**11 Standard MCP Tools**:
+**13 Standard MCP Tools**:
 1. `check_environment` — Verify `ngspice` and optional `lceda-pro` CLI readiness.
 2. `audit_board` — Zero-config full-board proactive audit (real `ngspice` + SOA + EVA + HTML/SVG report, read-only by default).
 3. `inspect_eprj3` — Parse `.epro2`/`.eprj3` netlist, components, footprints, and static ERC (supports `seed_designators`, `seed_nets`, `max_hops`).
@@ -91,6 +107,8 @@ Register `qpd-mcp` in Claude Code, Cursor, Codex, OpenCode, or Antigravity:
 9. `apply_topology_patch_and_verify` — Schematic-level topology write-back (`decoupling_cap`, `rc_snubber`, `bias_divider`, `series_damping`) with strict fatal-hazard refusal.
 10. `analyze_post_layout_and_yield` — `.epcb2` trace/via lumped RLC back-annotation, Pre/Post-Layout comparison, Monte Carlo Cpk, and LCSC BOM diff.
 11. `generate_diagnostic_report` — Emit self-contained offline HTML report with interactive SVG root-cause topology map, waveforms, SOA table, and reproducible `.cir` deck.
+12. `analyze_multidomain` — Real junction thermal ($T_j$), PDN impedance $Z(f)$, and EMI FFT multi-domain analysis with Chinese offline HTML+SVG report.
+13. `export_firmware_cal_and_bom` — Generate C/C++ firmware calibration header (`board_cal_patch.h`) and JLCPCB SMT Basic-Parts BOM ECO CSV from hardware ECO updates.
 
 ## 3. Explicit Engineering Boundaries & Safety Rules
 

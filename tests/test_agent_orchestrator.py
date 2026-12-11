@@ -40,6 +40,8 @@ EXPECTED_TOOLS = {
     "analyze_post_layout_and_yield",
     "generate_diagnostic_report",
     "audit_board",
+    "analyze_multidomain",
+    "export_firmware_cal_and_bom",
 }
 
 
@@ -47,8 +49,8 @@ def test_tool_schema_generation_openai_and_anthropic() -> None:
     openai_tools = get_openai_tools()
     anthropic_tools = get_anthropic_tools()
 
-    assert len(openai_tools) == 11
-    assert len(anthropic_tools) == 11
+    assert len(openai_tools) == 13
+    assert len(anthropic_tools) == 13
     assert set(TOOL_DISPATCH.keys()) == EXPECTED_TOOLS
 
     openai_names = set()
@@ -382,7 +384,7 @@ def test_anthropic_messages_tool_use_loop(tmp_path: Path) -> None:
         assert request.headers.get("anthropic-version") == "2023-06-01"
         body = json.loads(request.content.decode("utf-8"))
         assert "system" in body
-        assert len(body["tools"]) == 11
+        assert len(body["tools"]) == 13
 
         turn_state["call"] += 1
         step = turn_state["call"]

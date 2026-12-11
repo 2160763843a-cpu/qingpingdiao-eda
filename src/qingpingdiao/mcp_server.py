@@ -39,8 +39,8 @@ from qingpingdiao.eda import (
     parse_eprj3_project,
     parse_esch2_sheet,
 )
-from qingpingdiao.eda.epcb2_parser import find_project_pcb, parse_epcb2
-from qingpingdiao.eda.lcsc_catalog import build_bom_eco_items
+from qingpingdiao.eda.epcb2_parser import PcbParasiticModel, find_project_pcb, parse_epcb2
+from qingpingdiao.eda.lcsc_catalog import build_bom_eco_items, export_lcsc_bom_eco_csv
 from qingpingdiao.spice import (
     NgspiceRunner,
     SimulationRequest,
@@ -1009,6 +1009,218 @@ def audit_board(
     payload = report.model_dump(mode="json")
     payload["ok"] = True
     return payload
+
+
+def _infer_rail_voltage(net_name: str) -> float:
+    """Infer a realistic nominal DC supply voltage (V) from a power net name."""
+    upper = net_name.strip().upper()
+    if any(tok in upper for tok in ("24V", "V24", "+24")):
+        return 24.0
+    if any(tok in upper for tok in ("12V", "V12", "+12")):
+        return 12.0
+    if any(tok in upper for tok in ("9V", "V9", "+9")):
+        return 9.0
+    if any(tok in upper for tok in ("3V3", "3.3V", "+3.3", "VDD_3V3", "V3V3")):
+        return 3.3
+    if any(tok in upper for tok in ("1V8", "1.8V", "+1.8")):
+        return 1.8
+    if any(tok in upper for tok in ("5V", "V5", "+5", "VBUS", "VCC", "VDD")):
+        return 5.0
+    return 5.0
+
+
+def _load_optional_pcb(target_path: Path) -> PcbParasiticModel | None:
+    """Load companion PCB parasitic model for `.epro2`/`.eprj3` if available."""
+    try:
+        if target_path.is_file() and target_path.suffix.lower() in {".epro2", ".epru"}:
+            return parse_epcb2(target_path)
+        pcb_file = find_project_pcb(target_path)
+        if pcb_file is not None and pcb_file.is_file():
+            return parse_epcb2(pcb_file)
+    except (OSError, ValueError):
+        return None
+    return None
+
+
+def _pick_primary_pdn_rail(model: SchematicModel) -> str:
+    """Auto-select the primary power rail for PDN impedance analysis."""
+    gnd_nets = {name for name, net in model.nets.items() if net.is_ground or net.spice_node == "0"}
+    cap_counts: dict[str, int] = {}
+    for comp in model.components:
+        des = comp.designator.strip().upper()
+        if not des.startswith("C") or des.startswith(("CN", "CON", "CONN")):
+            continue
+        pin_nets = [p.net_name for p in comp.pins if p.connected and p.net_name]
+        has_gnd = any(n in gnd_nets for n in pin_nets)
+        if not has_gnd:
+            continue
+        for n in pin_nets:
+            if n not in gnd_nets:
+                cap_counts[n] = cap_counts.get(n, 0) + 1
+
+    def _rail_priority(net_name: str) -> tuple[int, int, int, str]:
+        net_obj = model.nets.get(net_name)
+        is_pwr = 1 if (net_obj and net_obj.is_power) else 0
+        upper = net_name.upper()
+        preferred_rail = (
+            1
+            if any(tok in upper for tok in ("3V3", "VDD", "VCC", "5V", "VBUS", "12V", "24V", "VOUT"))
+            else 0
+        )
+        return (cap_counts.get(net_name, 0), is_pwr, preferred_rail, net_name)
+
+    non_gnd = [name for name, net in model.nets.items() if not net.is_ground and net.spice_node != "0"]
+    if not non_gnd:
+        return "VCC"
+    non_gnd.sort(key=_rail_priority, reverse=True)
+    return non_gnd[0]
+
+
+def _build_multidomain_op_request(model: SchematicModel) -> SimulationRequest:
+    """Build a DC `.op` simulation request with realistic supply rail excitation."""
+    supply_candidates: list[tuple[int, str, str]] = []
+    for net_name, net_obj in model.nets.items():
+        if net_obj.is_ground or net_obj.spice_node == "0":
+            continue
+        upper = net_name.upper()
+        if upper in ("VBUS", "V12_IN", "VIN_12V", "VIN", "12V", "24V", "+12V", "+24V"):
+            supply_candidates.append((3, net_name, net_obj.spice_node))
+        elif net_obj.is_power or upper in ("VCC", "VDD", "5V", "+5V", "VCC_5V", "3V3", "+3V3", "VDD_3V3"):
+            supply_candidates.append((2, net_name, net_obj.spice_node))
+    if supply_candidates:
+        supply_candidates.sort(key=lambda item: (-item[0], item[1]))
+        _, rail_name, spice_node = supply_candidates[0]
+        dc_v = _infer_rail_voltage(rail_name)
+        return SimulationRequest(
+            sim_type="op",
+            stimuli=[
+                StimulusSpec(
+                    name="VSUP_MD",
+                    node_pos=spice_node,
+                    node_neg="0",
+                    kind="dc",
+                    params={"dc": dc_v},
+                )
+            ],
+            probe_nodes=[],
+        )
+    return _build_simulation_request(model, sim_type="op")
+
+
+@mcp.tool()
+def analyze_multidomain(
+    path: str,
+    rail_net: str | None = None,
+    ambient_temp_c: float = 85.0,
+    target_z_ohm: float = 0.5,
+    seed_designators: list[str] | None = None,
+    seed_nets: list[str] | None = None,
+    max_hops: int = 3,
+    html_out: str | None = None,
+) -> dict[str, Any]:
+    """Run real ngspice DC operating-point thermal junction audit (Tj) and PDN impedance Z(f) analysis.
+
+    Supports `.epro2`, `.eprj3`, and `.esch2` schematics plus optional companion PCB parasitics,
+    and optionally renders a self-contained offline Chinese HTML+SVG report (`html_out`).
+    """
+    from qingpingdiao.analysis.multidomain import (
+        analyze_junction_thermal,
+        analyze_pdn_impedance,
+        render_multidomain_html,
+    )
+
+    target_path = Path(path)
+    model = _load_schematic(
+        target_path,
+        seed_designators=seed_designators,
+        seed_nets=seed_nets,
+        max_hops=max_hops,
+    )
+    pcb_model = _load_optional_pcb(target_path)
+    resolved = resolve_models(model)
+    op_req = _build_multidomain_op_request(model)
+    sim_res = NgspiceRunner().run_schematic(model, resolved, op_req)
+
+    thermal = analyze_junction_thermal(model, sim_res, ambient_temp_c=ambient_temp_c)
+    selected_rail = (rail_net or "").strip() or _pick_primary_pdn_rail(model)
+    pdn = analyze_pdn_impedance(
+        model,
+        selected_rail,
+        pcb_model=pcb_model,
+        target_z_ohm=target_z_ohm,
+    )
+
+    html_written: Path | None = None
+    if html_out:
+        html_written = Path(html_out)
+        html_written.parent.mkdir(parents=True, exist_ok=True)
+        html_text = render_multidomain_html(
+            model.project_name or target_path.stem,
+            thermal=thermal,
+            pdn=pdn,
+        )
+        html_written.write_text(html_text, encoding="utf-8")
+
+    return {
+        "ok": True,
+        "project_name": model.project_name or target_path.stem,
+        "simulation_ok": sim_res.ok,
+        "simulation_error": sim_res.error,
+        "rail_net": selected_rail,
+        "pcb_found": pcb_model.pcb_path if pcb_model is not None else None,
+        "thermal": thermal.model_dump(mode="json"),
+        "pdn": pdn.model_dump(mode="json"),
+        "html_path": html_written.as_posix() if html_written is not None else None,
+    }
+
+
+@mcp.tool()
+def export_firmware_cal_and_bom(
+    path: str,
+    eco_updates: dict[str, str],
+    adc_bits: int = 12,
+    vref_v: float = 3.3,
+    header_out: str | None = None,
+    bom_csv_out: str | None = None,
+) -> dict[str, Any]:
+    """Generate C/C++ firmware calibration header (`board_cal_patch.h`) and JLCPCB Basic-Parts BOM ECO CSV."""
+    from qingpingdiao.analysis.firmware_cal import generate_firmware_cal_patch
+
+    target_path = Path(path)
+    model = _load_schematic(target_path)
+    patch = generate_firmware_cal_patch(
+        model,
+        eco_updates,
+        adc_bits=adc_bits,
+        vref_v=vref_v,
+        out_path=Path(header_out) if header_out else None,
+    )
+
+    orig_vals = {c.designator.upper(): c.value for c in model.components}
+    orig_fps = {c.designator.upper(): c.footprint for c in model.components}
+    eco_changes = [
+        {
+            "designator": des,
+            "old_value": orig_vals.get(des.upper(), ""),
+            "new_value": new_val,
+            "footprint": orig_fps.get(des.upper(), ""),
+        }
+        for des, new_val in eco_updates.items()
+    ]
+    bom_items = build_bom_eco_items(eco_changes, footprints=orig_fps, prefer_basic=True)
+
+    csv_written: Path | None = None
+    if bom_csv_out:
+        csv_written = export_lcsc_bom_eco_csv(bom_items, Path(bom_csv_out))
+
+    return {
+        "ok": True,
+        "project_name": patch.project_name or target_path.stem,
+        "firmware_cal": patch.model_dump(mode="json"),
+        "header_path": patch.output_path,
+        "bom_eco": [item.model_dump(mode="json") for item in bom_items],
+        "bom_csv_path": csv_written.as_posix() if csv_written is not None else None,
+    }
 
 
 def main() -> None:

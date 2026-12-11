@@ -18,6 +18,9 @@ _WAVEFORM_LIST_KEYS = frozenset(
         "before_waveform",
         "after_waveform",
         "corners",
+        "frequencies_hz",
+        "impedance_ohm",
+        "spectrum_dbuv",
     }
 )
 
@@ -27,6 +30,8 @@ _LONG_TEXT_LIMITS: dict[str, int] = {
     "subckt_or_model_card": 400,
     "firmware_snippet_c": 800,
     "svg_topology": 200,
+    "svg_chart": 200,
+    "header_content": 1500,
 }
 
 _PRIORITY_KEYS = frozenset(
@@ -65,6 +70,13 @@ _PRIORITY_KEYS = frozenset(
         "modules",
         "html_path",
         "json_path",
+        "rail_net",
+        "thermal",
+        "pdn",
+        "firmware_cal",
+        "header_path",
+        "bom_eco",
+        "bom_csv_path",
     }
 )
 
@@ -581,13 +593,89 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         },
         func=mcp_server.audit_board,
     ),
+    ToolSpec(
+        name="analyze_multidomain",
+        description=(
+            "Run real ngspice DC operating-point junction thermal audit (Tj = Ta + Pd * RthJA) "
+            "and Power Delivery Network (PDN) Z(f) impedance analysis with optional companion PCB "
+            "parasitics, and optionally render an offline Chinese HTML+SVG report."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to .eprj3 project directory/file, .epro2 archive, or .esch2 sheet.",
+                },
+                "rail_net": {
+                    "type": "string",
+                    "description": "Optional power rail net name for PDN Z(f) analysis (auto-detected if omitted).",
+                },
+                "ambient_temp_c": {
+                    "type": "number",
+                    "description": "Worst-case ambient temperature in Celsius for Tj calculation (default 85.0).",
+                },
+                "target_z_ohm": {
+                    "type": "number",
+                    "description": "PDN target impedance threshold in Ohms (default 0.5).",
+                },
+                **_SUBCIRCUIT_PROPERTIES,
+                "html_out": {
+                    "type": "string",
+                    "description": "Optional destination path for the offline Chinese HTML+SVG multidomain report.",
+                },
+            },
+            "required": ["path"],
+        },
+        func=mcp_server.analyze_multidomain,
+    ),
+    ToolSpec(
+        name="export_firmware_cal_and_bom",
+        description=(
+            "Generate a ready-to-compile C/C++ firmware calibration header (board_cal_patch.h) "
+            "from hardware ECO resistor updates (voltage dividers & op-amp gain stages) and "
+            "export a JLCPCB SMT Basic-Parts BOM ECO CSV (utf-8-sig)."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "path": {
+                    "type": "string",
+                    "description": "Path to .eprj3 project directory/file, .epro2 archive, or .esch2 sheet.",
+                },
+                "eco_updates": {
+                    "type": "object",
+                    "description": "Mapping of component designators to new engineering values, e.g. {'R1': '16k'}.",
+                    "additionalProperties": {"type": "string"},
+                },
+                "adc_bits": {
+                    "type": "integer",
+                    "description": "MCU ADC resolution in bits (default 12).",
+                },
+                "vref_v": {
+                    "type": "number",
+                    "description": "ADC reference voltage in Volts (default 3.3).",
+                },
+                "header_out": {
+                    "type": "string",
+                    "description": "Optional output path for the generated C/C++ calibration header (.h).",
+                },
+                "bom_csv_out": {
+                    "type": "string",
+                    "description": "Optional output path for the JLCPCB SMT BOM ECO CSV file.",
+                },
+            },
+            "required": ["path", "eco_updates"],
+        },
+        func=mcp_server.export_firmware_cal_and_bom,
+    ),
 )
 
 TOOL_DISPATCH: dict[str, ToolSpec] = {spec.name: spec for spec in TOOL_SPECS}
 
 
 def get_openai_tools() -> list[dict[str, Any]]:
-    """Return all 9 QingPingDiao tools formatted for OpenAI-compatible chat completions."""
+    """Return all 13 QingPingDiao tools formatted for OpenAI-compatible chat completions."""
     return [
         {
             "type": "function",
@@ -602,7 +690,7 @@ def get_openai_tools() -> list[dict[str, Any]]:
 
 
 def get_anthropic_tools() -> list[dict[str, Any]]:
-    """Return all 9 QingPingDiao tools formatted for Anthropic Messages API."""
+    """Return all 13 QingPingDiao tools formatted for Anthropic Messages API."""
     return [
         {
             "name": spec.name,
