@@ -333,14 +333,14 @@ def discover_functional_modules(
         if len(discovered) >= max_modules:
             break
         if _is_opamp_ic(comp) and comp.designator not in used_ic_seeds:
-            label = comp.value or comp.manufacturer_part or "Op-Amp"
+            label = comp.value or comp.manufacturer_part or "运放"
             if _register_module(
                 category="opamp_stage",
-                name=f"Op-Amp Stage ({comp.designator} {label})",
+                name=f"运放放大/滤波级 ({comp.designator} {label})",
                 seeds=[comp.designator],
                 seed_nets=[],
                 max_hops=2,
-                summary=f"Active analog/filter stage centered on {comp.designator} ({label}).",
+                summary=f"以 {comp.designator} ({label}) 为核心的有源模拟/滤波子电路。",
             ):
                 used_ic_seeds.add(comp.designator)
 
@@ -349,14 +349,14 @@ def discover_functional_modules(
         if len(discovered) >= max_modules:
             break
         if _is_power_ic(comp) and comp.designator not in used_ic_seeds:
-            label = comp.value or comp.manufacturer_part or "Regulator"
+            label = comp.value or comp.manufacturer_part or "稳压芯片"
             if _register_module(
                 category="power_rail",
-                name=f"Power Rail ({comp.designator} {label})",
+                name=f"电源稳压轨 ({comp.designator} {label})",
                 seeds=[comp.designator],
                 seed_nets=[],
                 max_hops=2,
-                summary=f"Power regulation rail centered on {comp.designator} ({label}).",
+                summary=f"以 {comp.designator} ({label}) 为核心的电源稳压/供电轨子电路。",
             ):
                 used_ic_seeds.add(comp.designator)
 
@@ -402,13 +402,13 @@ def discover_functional_modules(
 
         _register_module(
             category="voltage_divider",
-            name=f"Voltage Divider / Sense ({net_name}: {top_r.designator}/{bot_r.designator})",
+            name=f"分压/采样网络 ({net_name}: {top_r.designator}/{bot_r.designator})",
             seeds=[top_r.designator, bot_r.designator],
             seed_nets=[net_name],
             max_hops=1,
             summary=(
-                f"Resistive divider {top_r.designator} ({top_r.value}) / "
-                f"{bot_r.designator} ({bot_r.value}) sensing {source_net} -> {net_name}."
+                f"电阻分压采样网络 {top_r.designator} ({top_r.value}) / "
+                f"{bot_r.designator} ({bot_r.value})，采样链路：{source_net} -> {net_name}。"
             ),
         )
 
@@ -427,13 +427,13 @@ def discover_functional_modules(
             continue
         _register_module(
             category="rc_filter",
-            name=f"RC Filter / Snubber ({net_name}: {r_comp.designator}/{c_comp.designator})",
+            name=f"RC 滤波/吸收级 ({net_name}: {r_comp.designator}/{c_comp.designator})",
             seeds=[r_comp.designator, c_comp.designator],
             seed_nets=[net_name],
             max_hops=1,
             summary=(
-                f"RC stage on net {net_name} combining {r_comp.designator} ({r_comp.value}) "
-                f"and {c_comp.designator} ({c_comp.value})."
+                f"网络 {net_name} 上的 RC 滤波/缓冲级，由 {r_comp.designator} ({r_comp.value}) "
+                f"与 {c_comp.designator} ({c_comp.value}) 组成。"
             ),
         )
 
@@ -801,6 +801,35 @@ def _convert_static_and_topology_risks(
         else:
             sev = "INFO"
 
+        code_zh_titles = {
+            "POWER_GND_SHORT": "电源对地短路（致命故障）",
+            "FLOATING_PIN": "关键引脚悬空未连接",
+            "REVERSED_POLARITY": "有极性器件反接",
+            "MISSING_DECOUPLING": "电源轨缺少去耦电容",
+            "OPAMP_CLIPPING": "运放输出削波失真",
+            "SWITCH_RINGING": "开关节点高频振铃",
+        }
+        nets_str = "、".join(f.affected_nets) if f.affected_nets else ""
+        des_str = "、".join(f.affected_designators) if f.affected_designators else ""
+        zh_title = code_zh_titles.get(f.code, f.title)
+        if nets_str and nets_str not in zh_title:
+            zh_title = f"{zh_title}（{nets_str}）"
+        elif des_str and des_str not in zh_title:
+            zh_title = f"{zh_title}（{des_str}）"
+
+        zh_detail_map = {
+            "MISSING_DECOUPLING": f"电源轨 {nets_str or '未知'} 附近未检测到对地去耦电容，建议就近并联 100 nF 陶瓷去耦电容。",
+            "POWER_GND_SHORT": "已拒绝自动修复：请核查原理图连线并移除电源轨与地之间的短路。",
+            "FLOATING_PIN": "已拒绝自动修复：请将悬空引脚连接至目标网络或显式端接。",
+            "REVERSED_POLARITY": f"已拒绝自动修复：请翻转器件 {des_str or ''} 极性后再仿真。",
+        }
+        zh_root_map = {
+            "MISSING_DECOUPLING": f"电源网络 {nets_str or '未知'} 缺少高频去耦回路，可能引入电源纹波与开关噪声。",
+            "POWER_GND_SHORT": f"电源网络 {nets_str or '未知'} 与地网络直接短接。",
+            "FLOATING_PIN": f"器件 {des_str or '未知'} 存在关键引脚悬空，导致电路工作点不确定。",
+            "REVERSED_POLARITY": f"器件 {des_str or '未知'} 极性接反，上电可能损坏器件。",
+        }
+
         seed_flag = f" --seed {f.affected_designators[0]}" if f.affected_designators else ""
         risks.append(
             AuditRisk(
@@ -808,10 +837,13 @@ def _convert_static_and_topology_risks(
                 severity=sev,
                 code=f.code,
                 module_id="BOARD_ERC",
-                module_name="Board Static ERC & Topology",
-                title=f.title,
-                measured_detail=f.proposed_patch or f"Severity={f.severity}, safe_to_auto_fix={f.safe_to_auto_fix}",
-                root_cause=f.root_cause,
+                module_name="整板静态 ERC 与拓扑检查",
+                title=zh_title,
+                measured_detail=zh_detail_map.get(
+                    f.code,
+                    f.proposed_patch or f"严重等级={f.severity}，允许自动修复={f.safe_to_auto_fix}",
+                ),
+                root_cause=zh_root_map.get(f.code, f.root_cause),
                 affected_designators=list(f.affected_designators),
                 affected_nets=list(f.affected_nets),
                 action_command=f'qpd inspect "{proj}"{seed_flag}',
@@ -836,8 +868,8 @@ def _convert_static_and_topology_risks(
                 severity=sev,
                 code=code_up,
                 module_id="BOARD_ERC",
-                module_name="Board Static ERC & Topology",
-                title=f"Static ERC: {code_up}",
+                module_name="整板静态 ERC 与拓扑检查",
+                title=f"静态 ERC 告警：{code_up}",
                 measured_detail=issue.message,
                 root_cause=issue.message,
                 affected_designators=[issue.component] if issue.component else [],
@@ -872,16 +904,16 @@ def _audit_single_module(
     stimuli_payload = [s.model_dump(mode="json") for s in stim_op]
 
     if not runner.ready:
-        skip_reason = "ngspice executable not available on host."
+        skip_reason = "本机未检测到 ngspice 仿真引擎。"
         skip_risk = AuditRisk(
             risk_id=f"{module.module_id}_SKIP",
             severity="INFO",
             code="SIM_SKIPPED",
             module_id=module.module_id,
             module_name=module.name,
-            title="Simulation Skipped (ngspice unavailable)",
+            title="跳过仿真（未安装 ngspice）",
             measured_detail=skip_reason,
-            root_cause="Local ngspice binary was not found; run `qpd setup-ngspice`.",
+            root_cause="本机未找到 ngspice 可执行文件，请先运行 `qpd setup-ngspice` 完成安装。",
             affected_designators=list(module.seed_designators),
             affected_nets=list(module.seed_nets),
             action_command="qpd setup-ngspice",
@@ -896,16 +928,16 @@ def _audit_single_module(
         )
 
     if not stim_op:
-        skip_reason = "Could not infer physically grounded DC supply/input stimulus from net names."
+        skip_reason = "无法从子电路网络名称自动推断物理合理的直流电源/输入激励。"
         skip_risk = AuditRisk(
             risk_id=f"{module.module_id}_SKIP",
             severity="INFO",
             code="SIM_SKIPPED",
             module_id=module.module_id,
             module_name=module.name,
-            title="Simulation Skipped (No Grounded Stimulus)",
+            title="跳过仿真（缺少可推断激励）",
             measured_detail=skip_reason,
-            root_cause="No recognizable supply rail or input net found for this isolated subcircuit.",
+            root_cause="该独立子电路中未识别到明确的电源轨或输入信号网络，建议手动指定激励后仿真。",
             affected_designators=list(module.seed_designators),
             affected_nets=list(module.seed_nets),
             action_command=_make_action_command(project_path, module, kind="sim", sim_type="op"),
@@ -924,16 +956,16 @@ def _audit_single_module(
     op_res: SimulationResult = runner.run_schematic(sub_sch, resolved, op_req)
 
     if not op_res.ok:
-        skip_reason = f"ngspice .op failed: {op_res.error or 'unknown convergence error'}"
+        skip_reason = f"ngspice 直流工作点 (.op) 仿真未收敛：{op_res.error or '未知收敛错误'}"
         skip_risk = AuditRisk(
             risk_id=f"{module.module_id}_SKIP",
             severity="INFO",
             code="SIM_SKIPPED",
             module_id=module.module_id,
             module_name=module.name,
-            title="DC Operating Point Simulation Failed",
+            title="直流工作点仿真未收敛",
             measured_detail=skip_reason,
-            root_cause="ngspice could not converge on this extracted subcircuit; inspect boundary nets or model resolution.",
+            root_cause="ngspice 在该子电路上未能收敛，请检查边界网络悬空状态或器件 SPICE 模型映射。",
             affected_designators=list(module.seed_designators),
             affected_nets=list(module.seed_nets),
             action_command=_make_action_command(project_path, module, kind="sim", node=out_net, sim_type="op"),
@@ -961,14 +993,14 @@ def _audit_single_module(
                     code="SOA_FAIL",
                     module_id=module.module_id,
                     module_name=module.name,
-                    title=f"SOA Overstress on {item.designator} ({item.footprint})",
+                    title=f"SOA 过载超限：{item.designator} ({item.footprint})",
                     measured_detail=(
-                        f"P={item.measured_power_w:.4g}W (rated {item.rated_power_w}W), "
-                        f"V={item.measured_voltage_v:.4g}V"
+                        f"实测功耗 P={item.measured_power_w:.4g} W（额定 {item.rated_power_w} W），"
+                        f"压降 V={item.measured_voltage_v:.4g} V"
                         if item.measured_power_w is not None and item.measured_voltage_v is not None
                         else item.recommendation
                     ),
-                    root_cause=item.recommendation or "Component exceeds rated power/voltage.",
+                    root_cause=item.recommendation or "器件实际功耗或耐压超过封装额定值。",
                     affected_designators=[item.designator],
                     action_command=_make_action_command(
                         project_path, module, kind="tune", node=out_net, tunables=[item.designator]
@@ -983,9 +1015,9 @@ def _audit_single_module(
                     code="SOA_DERATING_WARN",
                     module_id=module.module_id,
                     module_name=module.name,
-                    title=f"SOA Derating Margin Warning on {item.designator} ({item.footprint})",
+                    title=f"SOA 降额裕量告警：{item.designator} ({item.footprint})",
                     measured_detail=(
-                        f"P={item.measured_power_w:.4g}W vs derated {item.derated_power_w:.4g}W"
+                        f"实测功耗 P={item.measured_power_w:.4g} W，降额上限 {item.derated_power_w:.4g} W"
                         if item.measured_power_w is not None and item.derated_power_w is not None
                         else item.recommendation
                     ),
@@ -1022,11 +1054,11 @@ def _audit_single_module(
                             code="OPAMP_RAIL_SATURATION",
                             module_id=module.module_id,
                             module_name=module.name,
-                            title=f"Op-Amp Output Rail Saturation ({comp.designator} on {op_out})",
-                            measured_detail=f"DC V({op_out})={v_out:.3f}V vs rails [{v_neg:.2f}V, {v_pos:.2f}V]",
+                            title=f"运放输出饱和/削波风险（{comp.designator} 节点 {op_out}）",
+                            measured_detail=f"直流工作点 V({op_out})={v_out:.3f} V，供电轨范围 [{v_neg:.2f} V, {v_pos:.2f} V]",
                             root_cause=(
-                                f"{comp.designator} output {op_out} is within 0.25V of its supply rail, "
-                                "indicating DC bias clipping or excessive closed-loop gain."
+                                f"运放 {comp.designator} 输出节点 {op_out} 距离供电轨不足 0.25 V，"
+                                "存在直流偏置削波或闭环增益过大的风险。"
                             ),
                             affected_designators=[comp.designator, *tunable_resistors[:2]],
                             affected_nets=[op_out],
@@ -1054,11 +1086,11 @@ def _audit_single_module(
                     code="ADC_OVERRANGE",
                     module_id=module.module_id,
                     module_name=module.name,
-                    title=f"ADC / Sense Over-Range on {net_name}",
-                    measured_detail=f"DC V({net_name})={v_meas:.3f}V (exceeds 0–3.3V MCU ADC safe window)",
+                    title=f"ADC / 采样节点超量程风险（{net_name}）",
+                    measured_detail=f"直流电压 V({net_name})={v_meas:.3f} V（超出 0–3.3 V MCU ADC 安全量程）",
                     root_cause=(
-                        f"Measured DC voltage on {net_name} ({v_meas:.3f}V) exceeds a standard 3.3V "
-                        "MCU ADC input rail, risking ESD clamp conduction or measurement saturation."
+                        f"节点 {net_name} 实测直流电压为 {v_meas:.3f} V，超出常见 3.3 V MCU ADC 输入耐压范围，"
+                        "可能导致钳位二极管导通或采样饱和失真。"
                     ),
                     affected_designators=tunable_resistors[:2] or list(module.seed_designators),
                     affected_nets=[net_name],
@@ -1105,9 +1137,9 @@ def _audit_single_module(
                                 code="AC_PEAKING_INSTABILITY",
                                 module_id=module.module_id,
                                 module_name=module.name,
-                                title=f"High AC Gain Peaking on {out_net}",
-                                measured_detail=f"Peaking={pk:.2f} dB (fc={fc:.1f} Hz)" if fc else f"Peaking={pk:.2f} dB",
-                                root_cause="Excessive Q-factor / insufficient phase margin causes >3 dB resonant peaking.",
+                                title=f"高频 AC 增益尖峰超标（节点 {out_net}）",
+                                measured_detail=f"增益尖峰={pk:.2f} dB（截止频率 fc={fc:.1f} Hz）" if fc else f"增益尖峰={pk:.2f} dB",
+                                root_cause="电路品质因数 Q 过高或相位裕度不足，导致频响出现超过 3 dB 的谐振尖峰。",
                                 affected_designators=tunable_resistors[:2] or list(module.seed_designators),
                                 affected_nets=[out_net],
                                 action_command=_make_action_command(
@@ -1123,9 +1155,9 @@ def _audit_single_module(
                                 code="AC_PEAKING_WARN",
                                 module_id=module.module_id,
                                 module_name=module.name,
-                                title=f"Moderate AC Peaking on {out_net}",
-                                measured_detail=f"Peaking={pk:.2f} dB",
-                                root_cause="Passband peaking exceeds 1.5 dB; check damping resistor/capacitor ratio.",
+                                title=f"AC 通带增益尖峰偏高（节点 {out_net}）",
+                                measured_detail=f"增益尖峰={pk:.2f} dB",
+                                root_cause="通带谐振尖峰超过 1.5 dB，建议复核阻尼电阻与电容配比。",
                                 affected_designators=tunable_resistors[:2] or list(module.seed_designators),
                                 affected_nets=[out_net],
                                 action_command=_make_action_command(
@@ -1192,11 +1224,11 @@ def _audit_single_module(
                             code="EVA_EXTREME_DRIFT",
                             module_id=module.module_id,
                             module_name=module.name,
-                            title=f"Extreme EVA Corner Drift on {out_net} ({eva_target.name})",
-                            measured_detail=f"Max worst-case drift = {eva_max_drift_pct:.1f}% across PVT/EVA corners",
+                            title=f"EVA 极限边界漂移超标（节点 {out_net} · {eva_target.name}）",
+                            measured_detail=f"PVT/EVA 最坏组合最大漂移 = {eva_max_drift_pct:.1f}%",
                             root_cause=(
-                                f"Tolerance & temperature corners shift {eva_target.name} on {out_net} "
-                                f"by {eva_max_drift_pct:.1f}% (dominant contributor: {top_des or 'passives'})."
+                                f"在极限温度与器件容差叠加下，节点 {out_net} 的 {eva_target.name} 偏移达 "
+                                f"{eva_max_drift_pct:.1f}%（主导敏感器件：{top_des or '无源阻容器件'}）。"
                             ),
                             affected_designators=[top_des] if top_des else tunable_resistors[:2],
                             affected_nets=[out_net],
@@ -1218,9 +1250,9 @@ def _audit_single_module(
                             code="EVA_SENSITIVITY_DRIFT",
                             module_id=module.module_id,
                             module_name=module.name,
-                            title=f"Elevated EVA Corner Drift on {out_net} ({eva_target.name})",
-                            measured_detail=f"Max worst-case drift = {eva_max_drift_pct:.1f}% across PVT/EVA corners",
-                            root_cause="Passive tolerance / temperature sensitivity exceeds 8% margin.",
+                            title=f"EVA 极限边界漂移偏高（节点 {out_net} · {eva_target.name}）",
+                            measured_detail=f"PVT/EVA 最坏组合最大漂移 = {eva_max_drift_pct:.1f}%",
+                            root_cause="无源器件容差与温度灵敏度叠加漂移超过 8% 裕量，建议提升关键阻容精度或重新匹配参数。",
                             affected_designators=[top_des] if top_des else tunable_resistors[:2],
                             affected_nets=[out_net],
                             action_command=_make_action_command(
@@ -1293,7 +1325,7 @@ def _load_project_and_pcb(project_path: Path) -> tuple[SchematicModel, PcbParasi
 
 
 def render_board_audit_html(report: BoardAuditReport) -> str:
-    """Render a sleek, self-contained offline HTML Full-Board Audit Report."""
+    """Render a sleek, self-contained offline Chinese HTML Full-Board Audit Report."""
     esc = html.escape
     sev_colors = {
         "CRITICAL": ("#dc2626", "#fee2e2"),
@@ -1303,12 +1335,31 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
         "INFO": ("#2563eb", "#dbeafe"),
         "PASS": ("#16a34a", "#dcfce7"),
     }
+    sev_labels = {
+        "CRITICAL": "致命 CRITICAL",
+        "HIGH": "高危 HIGH",
+        "MEDIUM": "中危 MEDIUM",
+        "WARN": "告警 WARN",
+        "INFO": "提示 INFO",
+        "PASS": "通过 PASS",
+    }
+    cat_labels = {
+        "opamp_stage": "运放放大/滤波级",
+        "power_rail": "电源稳压轨",
+        "voltage_divider": "分压/采样网络",
+        "rc_filter": "RC 滤波/吸收级",
+    }
+    ac_labels = {
+        "cutoff_hz": ("截止频率 fc", "Hz"),
+        "peaking_db": ("增益尖峰", "dB"),
+    }
 
     def _badge(sev: str) -> str:
         fg, bg = sev_colors.get(sev, ("#475569", "#f1f5f9"))
+        lbl = sev_labels.get(sev, sev)
         return (
             f'<span style="display:inline-block;padding:2px 8px;border-radius:999px;'
-            f'font-size:12px;font-weight:700;color:{fg};background:{bg};">{esc(sev)}</span>'
+            f'font-size:12px;font-weight:700;white-space:nowrap;color:{fg};background:{bg};">{esc(lbl)}</span>'
         )
 
     crit_n = report.risk_counts.get("CRITICAL", 0)
@@ -1320,7 +1371,7 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
     risk_rows: list[str] = []
     if report.risks:
         for r in report.risks:
-            cmd_html = f'<code class="cmd">{esc(r.action_command)}</code>' if r.action_command else "-"
+            cmd_html = f'<code class="cmd">{esc(r.action_command)}</code>' if r.action_command else "—"
             risk_rows.append(
                 f"<tr>"
                 f"<td>{_badge(r.severity)}</td>"
@@ -1332,7 +1383,7 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
             )
     else:
         risk_rows.append(
-            f"<tr><td>{_badge('PASS')}</td><td colspan='4'>No electrical risks or ERC hazards detected across simulated modules.</td></tr>"
+            f"<tr><td>{_badge('PASS')}</td><td colspan='4'>已仿真子模块与整板静态检查均未发现电气风险或 ERC 缺陷。</td></tr>"
         )
 
     # Module cards
@@ -1340,24 +1391,31 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
     for m_res in report.modules:
         mod = m_res.module
         status_badge = _badge("PASS" if m_res.status == "PASS" else ("INFO" if m_res.status == "SIM_SKIPPED" else "HIGH"))
+        cat_zh = cat_labels.get(mod.category, mod.category)
         dc_items = "".join(
             f"<li><code>V({esc(k)})</code> = <strong>{v:.4g} V</strong></li>"
             for k, v in list(m_res.dc_voltages.items())[:10]
         )
         ac_items = "".join(
-            f"<li><code>{esc(k)}</code> = <strong>{v:.4g}</strong></li>"
+            f"<li>{esc(ac_labels[k][0])} (<code>{esc(k)}</code>) = <strong>{v:.4g} {ac_labels[k][1]}</strong></li>"
+            if k in ac_labels
+            else f"<li><code>{esc(k)}</code> = <strong>{v:.4g}</strong></li>"
             for k, v in m_res.ac_metrics.items()
         )
         soa_fail = sum(1 for s in m_res.soa_checks if s.status == "FAIL")
         soa_warn = sum(1 for s in m_res.soa_checks if s.status == "WARN")
-        eva_str = f"{m_res.eva_max_drift_pct:.2f}% max drift ({len(m_res.eva_corners)} corners)" if m_res.eva_max_drift_pct is not None else "N/A"
+        eva_str = (
+            f"最大漂移 {m_res.eva_max_drift_pct:.2f}%（共 {len(m_res.eva_corners)} 组极限 Corner）"
+            if m_res.eva_max_drift_pct is not None
+            else "暂无"
+        )
         svg_block = (
             f'<div class="svg-box">{m_res.svg_topology}</div>'
             if m_res.svg_topology
             else ""
         )
         skip_block = (
-            f'<p class="warn-note">SIM_SKIPPED: {esc(m_res.sim_skip_reason)}</p>'
+            f'<p class="warn-note">跳过仿真 (SIM_SKIPPED)：{esc(m_res.sim_skip_reason)}</p>'
             if m_res.status == "SIM_SKIPPED"
             else ""
         )
@@ -1367,7 +1425,7 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
               <div class="card-head">
                 <div>
                   <h3>{esc(mod.name)}</h3>
-                  <div class="sub">{esc(mod.module_id)} · {esc(mod.category)} · {mod.component_count} components · {mod.net_count} nets</div>
+                  <div class="sub">{esc(mod.module_id)} · {esc(cat_zh)} · {mod.component_count} 个器件 · {mod.net_count} 条网络</div>
                 </div>
                 <div>{status_badge}</div>
               </div>
@@ -1375,15 +1433,15 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
               {skip_block}
               <div class="grid-2">
                 <div>
-                  <h4>Real ngspice DC Operating Point</h4>
-                  <ul class="kv">{dc_items or '<li>No DC nodes recorded</li>'}</ul>
+                  <h4>真实 ngspice 直流工作点 (.op)</h4>
+                  <ul class="kv">{dc_items or '<li>未记录到直流节点电压</li>'}</ul>
                 </div>
                 <div>
-                  <h4>AC / SOA / EVA Summary</h4>
+                  <h4>AC / SOA / EVA 综合校核</h4>
                   <ul class="kv">
                     {ac_items}
-                    <li>SOA Checks: <strong>{len(m_res.soa_checks)}</strong> (FAIL={soa_fail}, WARN={soa_warn})</li>
-                    <li>EVA Worst-Case Drift: <strong>{esc(eva_str)}</strong></li>
+                    <li>SOA 降额校核：<strong>{len(m_res.soa_checks)} 项</strong>（不达标={soa_fail}，告警={soa_warn}）</li>
+                    <li>EVA 最坏边界漂移：<strong>{esc(eva_str)}</strong></li>
                   </ul>
                 </div>
               </div>
@@ -1394,33 +1452,33 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
 
     pcb_kpi = (
         f'<div class="kpi"><div class="kpi-val">{report.pcb_summary.track_count} / {report.pcb_summary.via_count}</div>'
-        f'<div class="kpi-lbl">PCB Tracks / Vias</div></div>'
+        f'<div class="kpi-lbl">PCB 走线 / 过孔</div></div>'
         if report.pcb_summary
         else ""
     )
 
     mode_badge = (
-        '<span class="mode-ro">READ-ONLY AUDIT (No Schematic Modified)</span>'
+        '<span class="mode-ro">只读安全体检（未修改原工程）</span>'
         if report.read_only
-        else '<span class="mode-rw">AUTO-FIX ENABLED</span>'
+        else '<span class="mode-rw">已开启自动修复模式</span>'
     )
 
     return f"""<!DOCTYPE html>
-<html lang="en">
+<html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>QingPingDiao Full-Board Audit — {esc(report.project_name)}</title>
+<title>清平调 · 全板主动体检报告 — {esc(report.project_name)}</title>
 <style>
   :root {{ --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; }}
   * {{ box-sizing:border-box; }}
-  body {{ margin:0; padding:28px; font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); line-height:1.5; }}
+  body {{ margin:0; padding:28px; font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans SC","Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }}
   .wrap {{ max-width:1280px; margin:0 auto; }}
   header {{ display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:16px; border-bottom:1px solid var(--border); padding-bottom:18px; margin-bottom:24px; }}
   h1 {{ margin:0 0 6px 0; font-size:26px; color:#f8fafc; }}
   h2 {{ margin:28px 0 12px 0; font-size:19px; color:#f8fafc; border-left:4px solid var(--accent); padding-left:10px; }}
   h3 {{ margin:0; font-size:16px; color:#f8fafc; }}
-  h4 {{ margin:10px 0 6px 0; font-size:13px; text-transform:uppercase; letter-spacing:0.05em; color:var(--accent); }}
+  h4 {{ margin:10px 0 6px 0; font-size:13px; letter-spacing:0.03em; color:var(--accent); }}
   .sub {{ font-size:12px; color:var(--muted); }}
   .mode-ro {{ background:#064e3b; color:#6ee7b7; padding:6px 12px; border-radius:8px; font-size:12px; font-weight:700; }}
   .mode-rw {{ background:#7c2d12; color:#fdba74; padding:6px 12px; border-radius:8px; font-size:12px; font-weight:700; }}
@@ -1430,7 +1488,7 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
   .kpi-lbl {{ font-size:12px; color:var(--muted); margin-top:4px; }}
   table {{ width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--border); border-radius:12px; overflow:hidden; }}
   th, td {{ padding:12px 14px; text-align:left; border-bottom:1px solid var(--border); vertical-align:top; font-size:13px; }}
-  th {{ background:#0b1220; color:#cbd5e1; font-size:12px; text-transform:uppercase; letter-spacing:0.04em; }}
+  th {{ background:#0b1220; color:#cbd5e1; font-size:12px; letter-spacing:0.03em; }}
   code {{ font-family:ui-monospace,SFMono-Regular,Consolas,monospace; background:#0b1220; padding:2px 6px; border-radius:4px; color:#7dd3fc; font-size:12px; }}
   code.cmd {{ display:inline-block; word-break:break-all; color:#a7f3d0; }}
   .card {{ background:var(--card); border:1px solid var(--border); border-radius:12px; padding:18px; margin-bottom:16px; }}
@@ -1446,31 +1504,31 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
 <div class="wrap">
   <header>
     <div>
-      <h1>QingPingDiao Full-Board Proactive Audit</h1>
-      <div class="sub">Project: <strong>{esc(report.project_name)}</strong> · Path: <code>{esc(report.project_path)}</code></div>
+      <h1>清平调 · 全板主动体检报告</h1>
+      <div class="sub">工程名称：<strong>{esc(report.project_name)}</strong> · 工程路径：<code>{esc(report.project_path)}</code></div>
     </div>
     <div>{mode_badge}</div>
   </header>
 
   <section class="kpis">
-    <div class="kpi"><div class="kpi-val">{report.total_components}</div><div class="kpi-lbl">Total Components</div></div>
-    <div class="kpi"><div class="kpi-val">{report.total_nets}</div><div class="kpi-lbl">Electrical Nets</div></div>
-    <div class="kpi"><div class="kpi-val">{len(report.modules)} ({sim_ok} sim OK)</div><div class="kpi-lbl">Discovered Modules</div></div>
-    <div class="kpi"><div class="kpi-val" style="color:#f87171;">{crit_n}</div><div class="kpi-lbl">CRITICAL Risks</div></div>
-    <div class="kpi"><div class="kpi-val" style="color:#fb923c;">{high_n}</div><div class="kpi-lbl">HIGH Risks</div></div>
-    <div class="kpi"><div class="kpi-val" style="color:#facc15;">{med_n}</div><div class="kpi-lbl">MEDIUM / WARN</div></div>
+    <div class="kpi"><div class="kpi-val">{report.total_components}</div><div class="kpi-lbl">器件总数</div></div>
+    <div class="kpi"><div class="kpi-val">{report.total_nets}</div><div class="kpi-lbl">电气网络</div></div>
+    <div class="kpi"><div class="kpi-val">{len(report.modules)}（{sim_ok} 个仿真成功）</div><div class="kpi-lbl">自动识别功能模块</div></div>
+    <div class="kpi"><div class="kpi-val" style="color:#f87171;">{crit_n}</div><div class="kpi-lbl">致命风险 (CRITICAL)</div></div>
+    <div class="kpi"><div class="kpi-val" style="color:#fb923c;">{high_n}</div><div class="kpi-lbl">高危风险 (HIGH)</div></div>
+    <div class="kpi"><div class="kpi-val" style="color:#facc15;">{med_n}</div><div class="kpi-lbl">中危 / 告警</div></div>
     {pcb_kpi}
   </section>
 
-  <h2>Risk Leaderboard</h2>
+  <h2>1. 风险排行榜（按严重程度排序）</h2>
   <table>
     <thead>
       <tr>
-        <th style="width:100px;">Severity</th>
-        <th style="width:240px;">Finding / Module</th>
-        <th style="width:220px;">Real Measurement</th>
-        <th>Root Cause</th>
-        <th style="width:260px;">Actionable CLI Command</th>
+        <th style="width:120px;">风险等级</th>
+        <th style="width:240px;">风险项 / 所属模块</th>
+        <th style="width:220px;">实测数据（ngspice）</th>
+        <th>根因诊断</th>
+        <th style="width:260px;">一键修复命令</th>
       </tr>
     </thead>
     <tbody>
@@ -1478,11 +1536,11 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
     </tbody>
   </table>
 
-  <h2>Discovered Functional Modules ({len(report.modules)})</h2>
-  {''.join(module_cards) or '<div class="card"><p>No analog/power subcircuits discovered automatically on this board.</p></div>'}
+  <h2>2. 自动识别的功能子模块（共 {len(report.modules)} 个）</h2>
+  {''.join(module_cards) or '<div class="card"><p>当前工程未自动识别出独立的模拟/电源子电路模块。</p></div>'}
 
   <footer>
-    Generated offline by QingPingDiao (清平调) · 100% real JLCEDA parsing + real ngspice simulation (zero mocked/preset results).
+    由 清平调 (QingPingDiao) 离线生成 · 100% 真实嘉立创EDA工程解析 + ngspice-47 物理仿真（零预设/模拟结果）。
   </footer>
 </div>
 </body>
@@ -1548,12 +1606,11 @@ def audit_board_project(
         has_critical = risk_counts.get("CRITICAL", 0) > 0
         if has_critical:
             notes.append(
-                "Auto-fix refused: CRITICAL static ERC or SOA hazard detected. "
-                "Inspect and resolve fatal wiring/overstress defects manually."
+                "已拒绝自动修复（refused）：检测到致命（CRITICAL）静态 ERC 或 SOA 过载隐患，请先人工核查并排除严重连线/耐压故障。"
             )
         else:
             notes.append(
-                "Auto-fix requested: use the generated `qpd tune --apply` commands for targeted ECO write-back."
+                "已请求自动修复：请使用报告中生成的 `qpd tune --apply` 命令执行定向 ECO 参数写回。"
             )
 
     report = BoardAuditReport(

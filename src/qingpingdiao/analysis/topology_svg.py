@@ -1076,14 +1076,14 @@ def render_subcircuit_topology_svg(
     for (kind, payload, col_w), x0 in zip(col_specs, col_x):
         cx = x0 + col_w / 2.0
         if kind == "net_left":
-            label = "INPUT / POWER"
+            label = "输入 / 电源轨"
         elif kind == "net_right":
-            label = "TARGET / OUTPUT"
+            label = "目标 / 输出网络"
         elif kind == "net_mid":
-            label = "SIGNAL NETS"
+            label = "中间信号网络"
         else:
             idx = payload[0]
-            label = f"STAGE {idx + 1}"
+            label = f"第 {idx + 1} 级"
         headers_svg.append(
             f'<text x="{cx:.1f}" y="22" text-anchor="middle" fill="#64748b" '
             f'font-size="10" font-weight="700" letter-spacing="0.06em">{_esc(label)}</text>'
@@ -1294,9 +1294,9 @@ def render_subcircuit_topology_svg(
         f"<style>{_TOPO_STYLE}</style>"
         '<div class="qpd-topo-toolbar">'
         '<div class="qpd-topo-legend">'
-        '<span class="qpd-topo-key"><span class="qpd-topo-dot" style="background:#ef4444"></span>根因器件 (Root Cause)</span>'
-        '<span class="qpd-topo-key"><span class="qpd-topo-dot" style="background:#f97316"></span>目标/违规网络 (Target Net)</span>'
-        '<span class="qpd-topo-key"><span class="qpd-topo-dot" style="background:#22c55e"></span>ECO 改参 (old → new)</span>'
+        '<span class="qpd-topo-key"><span class="qpd-topo-dot" style="background:#ef4444"></span>根因器件</span>'
+        '<span class="qpd-topo-key"><span class="qpd-topo-dot" style="background:#f97316"></span>目标/违规网络</span>'
+        '<span class="qpd-topo-key"><span class="qpd-topo-dot" style="background:#22c55e"></span>ECO 改参 (原值 → 新值)</span>'
         '<span class="qpd-topo-key"><span class="qpd-topo-dot" style="background:#f59e0b"></span>SOA 降额告警</span>'
         f"{trunc_note}"
         "</div>"
@@ -1304,7 +1304,7 @@ def render_subcircuit_topology_svg(
         "</div>"
         '<div class="qpd-topo-stage">'
         f'<svg class="qpd-topo-svg" viewBox="0 0 {total_w:.0f} {total_h:.0f}" '
-        'role="img" aria-label="Root-Cause Subcircuit Topology Map">'
+        'role="img" aria-label="根因高亮子电路拓扑图">'
         f'<g class="qpd-topo-headers">{"".join(headers_svg)}</g>'
         f'<g class="qpd-topo-wires">{"".join(wires_svg)}</g>'
         f'<g class="qpd-topo-nets">{"".join(nets_svg)}</g>'

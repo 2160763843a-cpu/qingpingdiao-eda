@@ -90,9 +90,9 @@ def test_audit_board_real_ngspice_opamp_filter_with_eva(tmp_path: Path) -> None:
 
     assert html_file.is_file()
     html_text = html_file.read_text(encoding="utf-8")
-    assert "QingPingDiao Full-Board Proactive Audit" in html_text
+    assert "清平调 · 全板主动体检报告" in html_text
     assert "AC_PEAKING_INSTABILITY" in html_text
-    assert "READ-ONLY AUDIT" in html_text
+    assert "只读安全体检" in html_text
     assert "<svg" in html_text
 
     assert json_file.is_file()
@@ -118,7 +118,7 @@ def test_audit_board_multi_module_and_pcb_summary(tmp_path: Path) -> None:
     sim_ok = [m for m in report.modules if m.status != "SIM_SKIPPED"]
     assert len(sim_ok) >= 3
     assert html_file.is_file()
-    assert "PCB Tracks / Vias" in html_file.read_text(encoding="utf-8")
+    assert "PCB 走线 / 过孔" in html_file.read_text(encoding="utf-8")
 
 
 def test_audit_board_fatal_erc_and_readonly_safety(tmp_path: Path) -> None:
