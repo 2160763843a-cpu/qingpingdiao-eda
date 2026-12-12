@@ -64,6 +64,7 @@ class BenchmarkCase(BaseModel):
     sim_type: str = "ac"
     stimuli: list[dict[str, Any]] = Field(default_factory=list)
     is_fault_case: bool = False
+    is_audit_case: bool = False
 
 
 class BenchmarkMatrixRow(BaseModel):

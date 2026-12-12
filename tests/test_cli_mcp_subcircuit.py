@@ -240,9 +240,107 @@ def test_mcp_diagnose_root_cause_subcircuit(
     assert [c.designator for c in captured[0].components] == ["R1", "C1", "R2"]
 
 
+def test_mcp_optimize_circuit_subcircuit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    dummy_proj = tmp_path / "board.eprj3"
+    dummy_proj.write_text("{}", encoding="utf-8")
+    full_model = _build_mixed_signal_schematic()
+    monkeypatch.setattr(mcp_server, "parse_eprj3_project", lambda _p: full_model)
+
+    captured: list[SchematicModel] = []
+
+    def fake_optimize_parameters(*, schematic, **kwargs):  # type: ignore[no-untyped-def]
+        captured.append(schematic)
+        res = MagicMock()
+        res.tuned_values = {"R1": "1.6k"}
+        res.soa_checks = []
+        res.model_dump.return_value = {"ok": True, "tuned_values": {"R1": "1.6k"}}
+        return res
+
+    monkeypatch.setattr(mcp_server, "optimize_parameters", fake_optimize_parameters)
+
+    res = mcp_server.optimize_circuit(
+        str(dummy_proj),
+        targets=[{"name": "cutoff_hz", "node": "VOUT", "target_value": 1000.0}],
+        tunable_designators=["R1"],
+        seed_designators=["R1"],
+        max_hops=1,
+    )
+    assert res["ok"] is True
+    assert len(captured) == 1
+    assert [c.designator for c in captured[0].components] == ["R1", "C1", "R2"]
+
+    captured.clear()
+    res_net = mcp_server.optimize_circuit(
+        str(dummy_proj),
+        targets=[{"name": "cutoff_hz", "node": "VOUT", "target_value": 1000.0}],
+        tunable_designators=["R1"],
+        seed_nets=["VIN"],
+        max_hops=0,
+    )
+    assert res_net["ok"] is True
+    assert len(captured) == 1
+    assert [c.designator for c in captured[0].components] == ["R1"]
+
+
+def test_mcp_apply_eco_and_verify_subcircuit(
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
+) -> None:
+    dummy_proj = tmp_path / "board.eprj3"
+    dummy_proj.write_text("{}", encoding="utf-8")
+    full_model = _build_mixed_signal_schematic()
+    monkeypatch.setattr(mcp_server, "parse_eprj3_project", lambda _p: full_model)
+
+    fake_eco = MagicMock()
+    fake_eco.success = True
+    fake_eco.files_modified = []
+    fake_eco.changes = []
+    fake_eco.model_dump.return_value = {"success": True, "files_modified": [], "changes": []}
+    monkeypatch.setattr(mcp_server, "apply_parameter_updates", lambda *_a, **_kw: fake_eco)
+    monkeypatch.setattr(mcp_server, "detect_eda_cli", lambda: None)
+
+    captured: list[SchematicModel] = []
+
+    def fake_run_schematic(self, model, resolved, req, **kwargs):  # type: ignore[no-untyped-def]
+        captured.append(model)
+        return SimulationResult(ok=True, sim_type=req.sim_type, netlist="* eco subckt")
+
+    monkeypatch.setattr(mcp_server.NgspiceRunner, "run_schematic", fake_run_schematic)
+
+    res = mcp_server.apply_eco_and_verify(
+        str(dummy_proj),
+        updates={"R1": "1.6k"},
+        seed_designators=["R1"],
+        max_hops=1,
+    )
+    assert res["verified"] is True
+    assert len(captured) == 1
+    assert [c.designator for c in captured[0].components] == ["R1", "C1", "R2"]
+
+    captured.clear()
+    res_net = mcp_server.apply_eco_and_verify(
+        str(dummy_proj),
+        updates={"R1": "1.6k"},
+        seed_nets=["VIN"],
+        max_hops=0,
+    )
+    assert res_net["verified"] is True
+    assert len(captured) == 1
+    assert [c.designator for c in captured[0].components] == ["R1"]
+
+
 def test_tool_registry_exposes_subcircuit_parameters() -> None:
     specs_by_name = {spec.name: spec for spec in TOOL_SPECS}
-    for tool_name in ("inspect_eprj3", "run_circuit_simulation", "diagnose_root_cause"):
+    for tool_name in (
+        "inspect_eprj3",
+        "run_circuit_simulation",
+        "diagnose_root_cause",
+        "optimize_circuit",
+        "apply_eco_and_verify",
+    ):
         props = specs_by_name[tool_name].parameters["properties"]
         assert "seed_designators" in props
         assert props["seed_designators"]["type"] == "array"

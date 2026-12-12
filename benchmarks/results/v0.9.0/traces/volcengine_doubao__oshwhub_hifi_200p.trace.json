@@ -1,0 +1,209 @@
+{
+  "run_id": "bench-20261212T014027Z",
+  "provider": "doubao_direct",
+  "model": "doubao-seed-2-1-lite-260915",
+  "protocol": "openai",
+  "base_url": "https://ark.cn-beijing.volces.com/api/v3",
+  "api_key_env": "ARK_API_KEY",
+  "case_id": "oshwhub_hifi_200p",
+  "goal": "This is a real 200-component OSHWHub desktop HiFi amplifier (.epro2). Always pass seed_designators=[\"U6\"] and max_hops=2 to isolate the NE5532DR preamp subcircuit. 1) Inspect the U6 subcircuit with inspect_eprj3(seed_designators=[\"U6\"], max_hops=2). 2) Diagnose root cause on node 1N52160 with sim_type=\"ac\", target gain_db=6.0 dB (±10%), using stimuli\n   V12 (P12V_OPA=12V), V6 (P6V_A=6V), VIN (1N52365 dc=6.0 ac mag=1.0).\n3) Optimize R37 (E24 series) via optimize_circuit(seed_designators=[\"U6\"], max_hops=2) to hit gain_db=6.0 dB (±10%) on 1N52160. 4) Apply the ECO update to the .epro2 archive and re-verify via apply_eco_and_verify(seed_designators=[\"U6\"], max_hops=2). 5) Generate the offline HTML report.",
+  "dry_run": false,
+  "sandbox_project_path": "runs/oshwhub_pro/bench_v09/results/doubao_direct_doubao-seed-2-1-lite-260915/oshwhub_hifi_200p/project/ProPrj_星火计划-桌面HiFi功放_2026-12-07.epro2",
+  "passed": true,
+  "ok": true,
+  "turns": 6,
+  "duration_s": 128.719,
+  "error": null,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "runs/oshwhub_pro/bench_v09/results/doubao_direct_doubao-seed-2-1-lite-260915/oshwhub_hifi_200p/project/ProPrj_星火计划-桌面HiFi功放_2026-12-07.epro2",
+        "seed_designators": [
+          "U6"
+        ],
+        "max_hops": 2
+      },
+      "result_summary": "components=68, nets=66",
+      "ok": true,
+      "duration_ms": 302.7
+    },
+    {
+      "step": 2,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "runs/oshwhub_pro/bench_v09/results/doubao_direct_doubao-seed-2-1-lite-260915/oshwhub_hifi_200p/project/ProPrj_星火计划-桌面HiFi功放_2026-12-07.epro2",
+        "sim_type": "ac",
+        "targets": [
+          {
+            "name": "gain_db",
+            "node": "1N52160",
+            "target_value": 6.0,
+            "unit": "dB",
+            "tolerance_pct": 10.0
+          }
+        ],
+        "stimuli": [
+          {
+            "name": "V12",
+            "node_pos": "P12V_OPA",
+            "kind": "dc",
+            "params": {
+              "dc": 12.0
+            }
+          },
+          {
+            "name": "V6",
+            "node_pos": "P6V_A",
+            "kind": "dc",
+            "params": {
+              "dc": 6.0
+            }
+          },
+          {
+            "name": "VIN",
+            "node_pos": "1N52365",
+            "kind": "ac",
+            "params": {
+              "dc": 6.0,
+              "mag": 1.0
+            }
+          }
+        ],
+        "seed_designators": [
+          "U6"
+        ],
+        "max_hops": 2
+      },
+      "result_summary": "ok=True, metrics=1, topology_findings=1",
+      "ok": true,
+      "duration_ms": 42323.08
+    },
+    {
+      "step": 3,
+      "tool_name": "optimize_circuit",
+      "arguments": {
+        "path": "runs/oshwhub_pro/bench_v09/results/doubao_direct_doubao-seed-2-1-lite-260915/oshwhub_hifi_200p/project/ProPrj_星火计划-桌面HiFi功放_2026-12-07.epro2",
+        "sim_type": "ac",
+        "targets": [
+          {
+            "name": "gain_db",
+            "node": "1N52160",
+            "target_value": 6.0,
+            "unit": "dB",
+            "tolerance_pct": 10.0
+          }
+        ],
+        "tunable_designators": [
+          "R37"
+        ],
+        "series": "E24",
+        "stimuli": [
+          {
+            "name": "V12",
+            "node_pos": "P12V_OPA",
+            "kind": "dc",
+            "params": {
+              "dc": 12.0
+            }
+          },
+          {
+            "name": "V6",
+            "node_pos": "P6V_A",
+            "kind": "dc",
+            "params": {
+              "dc": 6.0
+            }
+          },
+          {
+            "name": "VIN",
+            "node_pos": "1N52365",
+            "kind": "ac",
+            "params": {
+              "dc": 6.0,
+              "mag": 1.0
+            }
+          }
+        ],
+        "seed_designators": [
+          "U6"
+        ],
+        "max_hops": 2
+      },
+      "result_summary": "ok=True, tuned={'R37': '20k'}",
+      "ok": true,
+      "duration_ms": 11408.34
+    },
+    {
+      "step": 4,
+      "tool_name": "apply_eco_and_verify",
+      "arguments": {
+        "path": "runs/oshwhub_pro/bench_v09/results/doubao_direct_doubao-seed-2-1-lite-260915/oshwhub_hifi_200p/project/ProPrj_星火计划-桌面HiFi功放_2026-12-07.epro2",
+        "updates": {
+          "R37": "20k"
+        },
+        "sim_type": "ac",
+        "targets": [
+          {
+            "name": "gain_db",
+            "node": "1N52160",
+            "target_value": 6.0,
+            "unit": "dB",
+            "tolerance_pct": 10.0
+          }
+        ],
+        "stimuli": [
+          {
+            "name": "V12",
+            "node_pos": "P12V_OPA",
+            "kind": "dc",
+            "params": {
+              "dc": 12.0
+            }
+          },
+          {
+            "name": "V6",
+            "node_pos": "P6V_A",
+            "kind": "dc",
+            "params": {
+              "dc": 6.0
+            }
+          },
+          {
+            "name": "VIN",
+            "node_pos": "1N52365",
+            "kind": "ac",
+            "params": {
+              "dc": 6.0,
+              "mag": 1.0
+            }
+          }
+        ],
+        "seed_designators": [
+          "U6"
+        ],
+        "max_hops": 2
+      },
+      "result_summary": "verified=True, metrics=1/1 passed",
+      "ok": true,
+      "duration_ms": 6252.37
+    },
+    {
+      "step": 5,
+      "tool_name": "generate_diagnostic_report",
+      "arguments": {
+        "report_data": {
+          "project_name": "星火计划-桌面HiFi功放 (NE5532DR 前级 U6)",
+          "goal_summary": "隔离 U6 NE5532DR 前级子电路 (seed_designators=[U6], max_hops=2)，在节点 1N52160 上实现 AC 增益 6.0 dB (±10%)。基线增益约 0 dB (R37 反馈电阻标称值缺失/Res_0603)，通过 E24 系列优化 R37 至 20k，增益达 6.02 dB (+0.34%)，ECO 已写回 .epro2 并复仿验证通过。",
+          "passed": true
+        },
+        "output_path": "runs/oshwhub_pro/bench_v09/results/doubao_direct_doubao-seed-2-1-lite-260915/oshwhub_hifi_200p/report.html"
+      },
+      "result_summary": "ok=True, output_path=runs/oshwhub_pro/bench_v09/results/doubao_direct_doubao-seed-2-1-lite-260915/oshwhub_hifi_200p/report.html, bytes=106064",
+      "ok": true,
+      "duration_ms": 6.98
+    }
+  ],
+  "version": "0.9.0"
+}

@@ -1,0 +1,209 @@
+{
+  "run_id": "bench-20261212T025422Z",
+  "provider": "hunyuan_gw",
+  "model": "workbuddy/hy4std",
+  "protocol": "openai",
+  "base_url": "http://<gateway-host>/v1",
+  "api_key_env": "GATEWAY_API_KEY",
+  "case_id": "oshwhub_hifi_200p",
+  "goal": "This is a real 200-component OSHWHub desktop HiFi amplifier (.epro2). Always pass seed_designators=[\"U6\"] and max_hops=2 to isolate the NE5532DR preamp subcircuit. 1) Inspect the U6 subcircuit with inspect_eprj3(seed_designators=[\"U6\"], max_hops=2). 2) Diagnose root cause on node 1N52160 with sim_type=\"ac\", target gain_db=6.0 dB (±10%), using stimuli\n   V12 (P12V_OPA=12V), V6 (P6V_A=6V), VIN (1N52365 dc=6.0 ac mag=1.0).\n3) Optimize R37 (E24 series) via optimize_circuit(seed_designators=[\"U6\"], max_hops=2) to hit gain_db=6.0 dB (±10%) on 1N52160. 4) Apply the ECO update to the .epro2 archive and re-verify via apply_eco_and_verify(seed_designators=[\"U6\"], max_hops=2). 5) Generate the offline HTML report.",
+  "dry_run": false,
+  "sandbox_project_path": "runs/oshwhub_pro/bench_v09/rerun_b/results/hunyuan_gw_workbuddy_hy4std/oshwhub_hifi_200p/project/ProPrj_星火计划-桌面HiFi功放_2026-12-07.epro2",
+  "passed": true,
+  "ok": true,
+  "turns": 6,
+  "duration_s": 100.493,
+  "error": null,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "runs/oshwhub_pro/bench_v09/rerun_b/results/hunyuan_gw_workbuddy_hy4std/oshwhub_hifi_200p/project/ProPrj_星火计划-桌面HiFi功放_2026-12-07.epro2",
+        "seed_designators": [
+          "U6"
+        ],
+        "max_hops": 2
+      },
+      "result_summary": "components=68, nets=66",
+      "ok": true,
+      "duration_ms": 278.36
+    },
+    {
+      "step": 2,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "runs/oshwhub_pro/bench_v09/rerun_b/results/hunyuan_gw_workbuddy_hy4std/oshwhub_hifi_200p/project/ProPrj_星火计划-桌面HiFi功放_2026-12-07.epro2",
+        "targets": [
+          {
+            "name": "gain_db",
+            "node": "1N52160",
+            "target_value": 6,
+            "unit": "dB",
+            "tolerance_pct": 10
+          }
+        ],
+        "sim_type": "ac",
+        "stimuli": [
+          {
+            "name": "V12",
+            "node_pos": "P12V_OPA",
+            "kind": "dc",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "name": "V6",
+            "node_pos": "P6V_A",
+            "kind": "dc",
+            "params": {
+              "dc": 6
+            }
+          },
+          {
+            "name": "VIN",
+            "node_pos": "1N52365",
+            "kind": "ac",
+            "params": {
+              "dc": 6,
+              "mag": 1
+            }
+          }
+        ],
+        "seed_designators": [
+          "U6"
+        ],
+        "max_hops": 2
+      },
+      "result_summary": "ok=True, metrics=1, topology_findings=1",
+      "ok": true,
+      "duration_ms": 31692.42
+    },
+    {
+      "step": 3,
+      "tool_name": "optimize_circuit",
+      "arguments": {
+        "path": "runs/oshwhub_pro/bench_v09/rerun_b/results/hunyuan_gw_workbuddy_hy4std/oshwhub_hifi_200p/project/ProPrj_星火计划-桌面HiFi功放_2026-12-07.epro2",
+        "targets": [
+          {
+            "name": "gain_db",
+            "node": "1N52160",
+            "target_value": 6,
+            "unit": "dB",
+            "tolerance_pct": 10
+          }
+        ],
+        "tunable_designators": [
+          "R37"
+        ],
+        "sim_type": "ac",
+        "stimuli": [
+          {
+            "name": "V12",
+            "node_pos": "P12V_OPA",
+            "kind": "dc",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "name": "V6",
+            "node_pos": "P6V_A",
+            "kind": "dc",
+            "params": {
+              "dc": 6
+            }
+          },
+          {
+            "name": "VIN",
+            "node_pos": "1N52365",
+            "kind": "ac",
+            "params": {
+              "dc": 6,
+              "mag": 1
+            }
+          }
+        ],
+        "series": "E24",
+        "seed_designators": [
+          "U6"
+        ],
+        "max_hops": 2
+      },
+      "result_summary": "ok=True, tuned={'R37': '20k'}",
+      "ok": true,
+      "duration_ms": 12337.02
+    },
+    {
+      "step": 4,
+      "tool_name": "apply_eco_and_verify",
+      "arguments": {
+        "path": "runs/oshwhub_pro/bench_v09/rerun_b/results/hunyuan_gw_workbuddy_hy4std/oshwhub_hifi_200p/project/ProPrj_星火计划-桌面HiFi功放_2026-12-07.epro2",
+        "updates": {
+          "R37": "20k"
+        },
+        "targets": [
+          {
+            "name": "gain_db",
+            "node": "1N52160",
+            "target_value": 6,
+            "unit": "dB",
+            "tolerance_pct": 10
+          }
+        ],
+        "sim_type": "ac",
+        "stimuli": [
+          {
+            "name": "V12",
+            "node_pos": "P12V_OPA",
+            "kind": "dc",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "name": "V6",
+            "node_pos": "P6V_A",
+            "kind": "dc",
+            "params": {
+              "dc": 6
+            }
+          },
+          {
+            "name": "VIN",
+            "node_pos": "1N52365",
+            "kind": "ac",
+            "params": {
+              "dc": 6,
+              "mag": 1
+            }
+          }
+        ],
+        "seed_designators": [
+          "U6"
+        ],
+        "max_hops": 2
+      },
+      "result_summary": "verified=True, metrics=1/1 passed",
+      "ok": true,
+      "duration_ms": 4245.87
+    },
+    {
+      "step": 5,
+      "tool_name": "generate_diagnostic_report",
+      "arguments": {
+        "report_data": {
+          "project_name": "星火计划-桌面HiFi功放 (U6 NE5532DR Preamp Subcircuit)",
+          "goal_summary": "AC gain on node 1N52160 = 6.0 dB (±10%); U6 subcircuit isolated with seed_designators=['U6'], max_hops=2. Baseline -0.000177 dB FAIL; E24 optimization of R37 to 20k yields 6.0203 dB (+0.34%) PASS; ECO applied to .epro2 and re-verified with V12=12V, V6=6V, VIN ac mag=1 dc=6.",
+          "passed": true
+        },
+        "output_path": "runs/oshwhub_pro/bench_v09/rerun_b/results/hunyuan_gw_workbuddy_hy4std/oshwhub_hifi_200p/report.html"
+      },
+      "result_summary": "ok=True, output_path=runs/oshwhub_pro/bench_v09/rerun_b/results/hunyuan_gw_workbuddy_hy4std/oshwhub_hifi_200p/report.html, bytes=106076",
+      "ok": true,
+      "duration_ms": 12.08
+    }
+  ],
+  "version": "0.9.0"
+}

@@ -519,9 +519,17 @@ def optimize_circuit(
     series: str = "E24",
     include_embedded: bool = False,
     param_bounds: dict[str, list[float]] | None = None,
+    seed_designators: list[str] | None = None,
+    seed_nets: list[str] | None = None,
+    max_hops: int = 3,
 ) -> dict[str, Any]:
     """Optimize tunable passive values in log-space, snap to E12/E24/E96, and verify with ngspice."""
-    model = _load_schematic(path)
+    model = _load_schematic(
+        path,
+        seed_designators=seed_designators,
+        seed_nets=seed_nets,
+        max_hops=max_hops,
+    )
     resolved = resolve_models(model)
     parsed_targets = _normalize_metric_targets(targets)
     probe_nodes = sorted({t.node for t in parsed_targets if t.node})
@@ -584,11 +592,19 @@ def apply_eco_and_verify(
     sim_type: str = "ac",
     stimuli: list[dict[str, Any]] | None = None,
     backup: bool = True,
+    seed_designators: list[str] | None = None,
+    seed_nets: list[str] | None = None,
+    max_hops: int = 3,
 ) -> dict[str, Any]:
-    """Apply ECO parameter updates to .eprj3/.esch2, re-parse from disk, and re-simulate to verify."""
+    """Apply ECO parameter updates to .eprj3/.esch2/.epro2, re-parse from disk, and re-simulate to verify."""
     target_path = Path(path)
     eco_report = apply_parameter_updates(target_path, updates, backup=backup)
-    reloaded = _load_schematic(target_path)
+    reloaded = _load_schematic(
+        target_path,
+        seed_designators=seed_designators,
+        seed_nets=seed_nets,
+        max_hops=max_hops,
+    )
     resolved = resolve_models(reloaded)
 
     parsed_targets = _normalize_metric_targets(targets)

@@ -3,7 +3,7 @@
 [![CI](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml/badge.svg)](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml)
 ![Version](https://img.shields.io/badge/version-v0.9.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)
-![Tests](https://img.shields.io/badge/pytest-369%20tests-22c55e)
+![Tests](https://img.shields.io/badge/pytest-381%20tests-22c55e)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 **参赛赛道：AI Agent 赛道** | `#嘉立创EDA AI生态热身赛` `#嘉立创EDA CLI API AI硬件开发工具生态热身赛`
@@ -233,7 +233,7 @@ uv run pytest -v
 uv run ruff check src tests examples
 ```
 
-> **测试说明**：全量 369 条测试中含 1–2 条需本机 JLCEDA Pro Bridge 实时连接的集成测试，在无 GUI / CI 环境中会自动 skip，其余 100% PASS。
+> **测试说明**：全量 381 条测试中含 1–2 条需本机 JLCEDA Pro Bridge 实时连接的集成测试，在无 GUI / CI 环境中会自动 skip，其余 100% PASS。
 
 ---
 
@@ -283,11 +283,37 @@ uv run qpd bench \
   --out benchmarks/results
 ```
 
-执行完成后，将在指定输出目录下自动生成 `SUMMARY.md`（包含 Pass Rate、平均轮次、平均耗时与可复现命令；仓库已归档版本见最新 [`benchmarks/results/v0.4.2/SUMMARY.md`](benchmarks/results/v0.4.2/SUMMARY.md)、旗舰 Pro 集 [`benchmarks/results/v0.4.0/SUMMARY.md`](benchmarks/results/v0.4.0/SUMMARY.md) 与历史基线 [`benchmarks/results/v0.2.0/SUMMARY.md`](benchmarks/results/v0.2.0/SUMMARY.md)）。
+执行完成后，将在指定输出目录下自动生成 `SUMMARY.md`（包含 Pass Rate、平均轮次、平均耗时与可复现命令；仓库已归档版本见最新 200–385 器件真实大板 [`benchmarks/results/v0.9.0/SUMMARY.md`](benchmarks/results/v0.9.0/SUMMARY.md)、基础 4 案例 [`benchmarks/results/v0.4.2/SUMMARY.md`](benchmarks/results/v0.4.2/SUMMARY.md)、旗舰 Pro 集 [`benchmarks/results/v0.4.0/SUMMARY.md`](benchmarks/results/v0.4.0/SUMMARY.md) 与历史基线 [`benchmarks/results/v0.2.0/SUMMARY.md`](benchmarks/results/v0.2.0/SUMMARY.md)）。
 
 ![清平调多厂商实测通过率总览](docs/assets/multi_vendor_matrix.svg)
 
-### 已归档的多厂商实测兼容矩阵（`v0.4.2` 最新批次 · Case 1–4 工业级案例）
+### 已归档的 11 厂商 × 200–385 器件真实开源大板实测矩阵（`v0.9.0` 最新压测批次 · `.epro2` 真实工程）
+
+完整实测报告与 33 份全脱敏调用轨迹已归档至 [`benchmarks/results/v0.9.0/SUMMARY.md`](benchmarks/results/v0.9.0/SUMMARY.md) 与 [`benchmarks/results/v0.9.0/matrix.json`](benchmarks/results/v0.9.0/matrix.json)（**零预设/零 Mock**，全部 33 次均为真实 `.epro2` 大板 + 真实 `ngspice-47` 端到端闭环实跑）：
+- **已实测唯一厂商数**：**11 家**（含 **2 家官方直连**：DeepSeek、字节豆包；以及 OpenAI、Google Gemini、通义千问 Qwen、月之暗面 Kimi、智谱 GLM、MiniMax、阶跃星辰 StepFun、腾讯混元、小米 MiMo）
+- **全量 3/3 通过厂商数（同一厂商仅计一次）**：**10 / 11（90.9%）**
+- **全量案例总通过率**：**32 / 33（97.0%）**（小米 `workbuddy/mimo-v2.6-pro` 在 385 器件 `XM_POWER_KIT` 上已成功完成 `audit_board` 与 `analyze_multidomain`，仅在后续长上下文汇总推理阶段触发单次 `ReadTimeout`，如实记录为 FAIL）
+
+| 厂商 | 模型标识 | 接入通道 | HiFi 功放 (200 器件) | STM32G4 FOC (334 器件) | XM_POWER_KIT (385 器件) | 通过率 | 平均轮次 | 平均耗时 |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **DeepSeek** | `deepseek-chat` | 官方直连 (DeepSeek) | **PASS** (8t) | **PASS** (7t) | **PASS** (7t) | **3/3 (100%)** | 7.3 | 87.8s |
+| **Volcengine (字节豆包)** | `doubao-seed-2-1-lite-260915` | 官方直连 (火山方舟) | **PASS** (6t) | **PASS** (6t) | **PASS** (5t) | **3/3 (100%)** | 5.7 | 101.3s |
+| **OpenAI** | `dd/gpt-6.1-sol` | OpenAI 兼容网关 (本地统一路由) | **PASS** (6t) | **PASS** (14t) | **PASS** (9t) | **3/3 (100%)** | 9.7 | 346.2s |
+| **Google (Gemini)** | `ai-studio/gemini-4-hydrogen` | OpenAI 兼容网关 (本地统一路由) | **PASS** (6t) | **PASS** (11t) | **PASS** (6t) | **3/3 (100%)** | 7.7 | 82.3s |
+| **Alibaba (通义千问)** | `qwen-cn/qwen4-max` | OpenAI 兼容网关 (本地统一路由) | **PASS** (6t) | **PASS** (6t) | **PASS** (9t) | **3/3 (100%)** | 7.0 | 119.3s |
+| **Moonshot (Kimi)** | `workbuddy/kimi-k3.1-pro` | OpenAI 兼容网关 (本地统一路由) | **PASS** (6t) | **PASS** (7t) | **PASS** (9t) | **3/3 (100%)** | 7.3 | 151.7s |
+| **Zhipu (智谱 GLM)** | `workbuddy/glm-5.4` | OpenAI 兼容网关 (本地统一路由) | **PASS** (6t) | **PASS** (7t) | **PASS** (7t) | **3/3 (100%)** | 6.7 | 100.8s |
+| **MiniMax** | `workbuddy/minimax-m4` | OpenAI 兼容网关 (本地统一路由) | **PASS** (9t) | **PASS** (9t) | **PASS** (7t) | **3/3 (100%)** | 8.3 | 94.5s |
+| **StepFun (阶跃星辰)** | `workbuddy/step-5` | OpenAI 兼容网关 (本地统一路由) | **PASS** (6t) | **PASS** (8t) | **PASS** (14t) | **3/3 (100%)** | 9.3 | 99.3s |
+| **Tencent (混元)** | `workbuddy/hy4std` | OpenAI 兼容网关 (本地统一路由) | **PASS** (6t) | **PASS** (6t) | **PASS** (9t) | **3/3 (100%)** | 7.0 | 126.6s |
+| Xiaomi (MiMo) | `workbuddy/mimo-v2.6-pro` | OpenAI 兼容网关 (本地统一路由) | **PASS** (7t) | **PASS** (7t) | FAIL (0t, 超时) | 2/3 (66.7%) | 4.7 | 145.5s |
+
+> **开源硬件测试板致谢与许可合规声明（仓库不随仓分发第三方 `.epro2` 源文件）**：
+> - `星火计划-桌面HiFi功放`（200 器件，**CC BY 3.0**，立创开源硬件平台 OSHWHub）
+> - `基于STM32G4的FOC电机驱动学习板 (AxDrive-L)`（334 器件，原作者 `disnox`，[`https://github.com/disnox/AxDr_L`](https://github.com/disnox/AxDr_L)，**GPL 3.0，商用禁止**）
+> - `XM_POWER_KIT 数控电源+示波器+万用表+信号源四合一`（385 器件，6 层 PCB，**CC BY-NC-SA 4.0**，立创开源硬件平台 OSHWHub）
+
+### 已归档的多厂商基础基准兼容矩阵（`v0.4.2` 批次 · Case 1–4 工业级案例）
 
 完整实测报告与 44 份全脱敏调用轨迹已归档至 [`benchmarks/results/v0.4.2/SUMMARY.md`](benchmarks/results/v0.4.2/SUMMARY.md) 与 [`benchmarks/results/v0.4.2/matrix.json`](benchmarks/results/v0.4.2/matrix.json)（下表明确区分**官方直连**与**本地 OpenAI 兼容网关统一路由**通道，与 [`benchmarks/models.example.yaml`](benchmarks/models.example.yaml) 严格对应）：
 - **最新版 `v0.4.2` 已实测唯一厂商数**：**11 家**（含 **2 家官方直连**：DeepSeek、字节豆包；以及 OpenAI、Google Gemini、月之暗面 Kimi、智谱 GLM、MiniMax、小米 MiMo、阶跃星辰 StepFun、腾讯混元、通义千问 Qwen）
@@ -347,7 +373,7 @@ uv run qpd bench \
 | **3. 根因定位、极限边界搜寻与参数/拓扑自动调优** | `src/qingpingdiao/analysis/root_cause.py`（Tornado 灵敏度 + 灵敏度引导反向极值分析 `EVA_Worst_Low` / `EVA_Worst_High` + 温度/容差/轻重载极限 Corner）、`src/qingpingdiao/analysis/optimizer.py`（LHS + Powell + E12/E24/E96 联合寻优 + `check_soa_derating` 0402/0603/0805 SOA 降额）、`src/qingpingdiao/analysis/topology.py`（`fatal` 安全拒改） | `uv run pytest tests/test_diagnosis_opt.py tests/test_topology_embedded.py tests/test_benchmarks_e2e.py -v` | Case 1 `VOUT: 1.319V → ~1.96V`（误差 `<2%`）；Case 2 耦合调优 `R1+R2` 同时命中 `fc=1000Hz±5%` & `peaking≤0.5dB` 并回写 `100nF` 去耦电容；Case 3 写入 `47Ω+10nF` RC 吸收网络使 `VDS` 过冲骤降 `>35%`；Case 4 检出 `tier3_missing` + `POWER_GND_SHORT`/`FLOATING_PIN` 并严格拒改；支持 `EVA_Worst_Low` / `EVA_Worst_High` 最坏容差极值评估 |
 | **4. 嵌入式软硬件协同、多物理域/稳定性/改版对比与可复现交付物** | `src/qingpingdiao/analysis/project_diff.py`（`qpd diff` 改版前后器件/拓扑/PCB/仿真全维度对比 + 高亮 SVG 中文报告）、`src/qingpingdiao/analysis/stability.py`（经典 `1GH/1TF` AC 断环环路稳定性开环波特图 + PM/GM + 中文补偿建议）、`src/qingpingdiao/analysis/multidomain.py`（热-电结温 $T_j$ + 多轨 PDN 阻抗 $Z(f)$ 叠加 + 自动开关节点 EMI FFT 三合一中文报告）、`src/qingpingdiao/analysis/firmware_cal.py`（硬件改参自动生成 `board_cal_patch.h` 校准头文件）、`src/qingpingdiao/analysis/board_audit.py`、`src/qingpingdiao/analysis/topology_svg.py`、`src/qingpingdiao/analysis/embedded.py`、`src/qingpingdiao/analysis/report.py` | `uv run qpd stability benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3 --html stability_case2.html`<br>`uv run qpd multidomain benchmarks/case1_power_regulator/case1_power_regulator.eprj3 --ambient-c 85 --html multidomain_case1.html`<br>`uv run pytest tests/test_report.py tests/test_v03_post_layout_yield_cosim.py -v` | 零配置全板审计、多物理域热/多轨 PDN/EMI、`1GH/1TF` AC 断环稳定性与 `qpd diff` 改版对比 100% 基于真实 `ngspice`（零预设/零 Mock）；自动生成可编译 `board_cal_patch.h` 与 `QPD_ADC_FILTER_H`；实测 12-bit ADC + C99 IIR 联合仿真将 252.7 mV 纹波抑制至 130.1 mV（**抑制 48.5%**）；单文件离线中文 HTML+SVG 零 CDN 交付 |
 | **5. PCB 后仿真、蒙特卡洛良率与立创基础库闭环（v0.9.0）** | `src/qingpingdiao/eda/epcb2_parser.py`（`.epcb2` 铜线/过孔/层叠 RLC 提取）、`src/qingpingdiao/analysis/post_layout.py`（PCB 寄生反标与改版建议）、`src/qingpingdiao/analysis/root_cause.py`（`run_monte_carlo_yield` 良率/Cpk）、`src/qingpingdiao/eda/lcsc_catalog.py`（立创 SMT 基础库 Basic Parts 优先选型 + `export_lcsc_bom_eco_csv` 嘉立创 BOM ECO CSV 导出）、`benchmarks/case5_power_amp_adc/`（20 器件多级子系统 + 已布线 `.epcb2`） | `uv run qpd post-layout benchmarks/case5_power_amp_adc/case5_power_amp_adc.eprj3 --mc-runs 25`<br>`uv run pytest tests/test_v03_post_layout_yield_cosim.py -v` | 20 器件多级子系统实跑：提取 10 段铜线 + 11 过孔并反标 5 条关键网络；输出蒙特卡洛良率直方图与 Cpk；优先匹配立创 SMT 基础库（免换料费）并支持 `utf-8-sig` BOM ECO CSV 导出；MCP 扩展至 **17 个闭环工具** |
-| **6. “一核多端”架构、JLCEDA `.eext` 插件与多模型高兼容批测** | `src/qingpingdiao/mcp_server.py`（`FastMCP` **17 个闭环工具** + 按工程路径隔离的会话缓存）、`skills/qingpingdiao/SKILL.md`（标准 Agent Skill）、`extensions/jlceda-qingpingdiao/` + `src/qingpingdiao/eda/ext_server.py`（JLCEDA Pro `.eext` 菜单栏插件 + `127.0.0.1:49630` 本地安全桥接守护 `qpd serve-ext`）、`src/qingpingdiao/cli.py`（`qpd`）、`src/qingpingdiao/agent/orchestrator.py`、`src/qingpingdiao/agent/benchmark.py` | `uv run qpd bench --models benchmarks/models.yaml --cases benchmarks/cases.yaml --out runs/bench_repro`<br>`uv run pytest tests/test_agent_orchestrator.py tests/test_benchmark.py tests/test_smoke.py -v` | 实测最新 `v0.4.2` **11 家主流唯一厂商**（含 DeepSeek + 字节豆包 2 家官方直连 + 9 家本地 OpenAI 兼容网关路由）：**10/11 家 4/4 全绿（90.9%）**，全量案例通过率 **43/44（97.7%）**；JLCEDA Pro `.eext` 扩展一键打包与本地桥接验证通过；脱敏证据归档于 `benchmarks/results/v0.4.2/`（另保留 `v0.2.0` 历史基线） |
+| **6. “一核多端”架构、JLCEDA `.eext` 插件与多模型高兼容批测** | `src/qingpingdiao/mcp_server.py`（`FastMCP` **17 个闭环工具** + 按工程路径隔离的会话缓存）、`skills/qingpingdiao/SKILL.md`（标准 Agent Skill）、`extensions/jlceda-qingpingdiao/` + `src/qingpingdiao/eda/ext_server.py`（JLCEDA Pro `.eext` 菜单栏插件 + `127.0.0.1:49630` 本地安全桥接守护 `qpd serve-ext`）、`src/qingpingdiao/cli.py`（`qpd`）、`src/qingpingdiao/agent/orchestrator.py`、`src/qingpingdiao/agent/benchmark.py` | `uv run qpd bench --models benchmarks/models.yaml --cases benchmarks/cases.yaml --out runs/bench_repro`<br>`uv run pytest tests/test_agent_orchestrator.py tests/test_benchmark.py tests/test_smoke.py -v` | 实测 `v0.9.0` **11 家唯一厂商 × 200–385 器件真实大板**：**10/11 全绿（90.9%）**，总通过率 **32/33（97.0%）**（归档于 `benchmarks/results/v0.9.0/`）；同步保留 `v0.4.2` 基础 4 案例 **10/11 全绿、43/44（97.7%）**（归档于 `benchmarks/results/v0.4.2/`）；JLCEDA Pro `.eext` 扩展一键打包与本地桥接验证通过 |
 | **7. 工程质量、旗舰复杂压测与一键复现保障** | 全量自动化测试（`tests/` 含 `tests/test_v04_pro_benchmarks.py`）+ 旗舰压测清单（`benchmarks/cases_pro.yaml`）+ 旗舰实测归档（`benchmarks/results/v0.4.0/SUMMARY.md`）+ 便携式闭环脚本（`examples/rc_filter_closed_loop.py`）+ 静态代码检查（`ruff`） | `uv run pytest -v`<br>`uv run ruff check src tests examples`<br>`uv run python examples/rc_filter_closed_loop.py` | 全量单测与 9 套案例 E2E 回归 **100% PASS**；DeepSeek 官方直连旗舰集 Case 6～9 **4/4 (100% PASS)**；`ruff check src tests examples` 零告警 |
 
 ---

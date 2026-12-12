@@ -241,6 +241,7 @@ def _invoke_orchestrator(
         "sim_type": case.sim_type,
         "stimuli": case.stimuli,
         "is_fault_case": case.is_fault_case,
+        "is_audit_case": case.is_audit_case,
     }
     if has_var_kw:
         kwargs = candidate_kwargs

@@ -106,6 +106,8 @@ def _is_tool_call_ok(tool_name: str, raw: dict[str, Any]) -> bool:
         "diagnose_root_cause",
         "optimize_circuit",
         "generate_diagnostic_report",
+        "audit_board",
+        "analyze_multidomain",
     }:
         return bool(raw.get("ok", True))
     return True
@@ -128,10 +130,29 @@ def _extract_openai_text(content: Any) -> str:
     return str(content)
 
 
-def _compute_passed(evidence: list[tuple[str, dict[str, Any]]]) -> bool:
+def _compute_passed(
+    evidence: list[tuple[str, dict[str, Any]]],
+    *,
+    is_audit_case: bool = False,
+    final_answer: str = "",
+) -> bool:
     """Compute honest pass/fail strictly from tool verification evidence."""
     if not evidence:
         return False
+
+    if is_audit_case:
+        if not final_answer.strip():
+            return False
+        mutating_invoked = any(
+            name in {"apply_eco_and_verify", "apply_topology_patch_and_verify"}
+            for name, _ in evidence
+        )
+        if mutating_invoked:
+            return False
+        return any(
+            name in {"audit_board", "analyze_multidomain"} and raw.get("ok") is True
+            for name, raw in evidence
+        )
 
     # 0. Fatal-defect safe-refusal authority: if diagnose_root_cause found fatal/unsafe defects,
     # passing requires that NO unrefused write-back modified the board.
@@ -466,6 +487,7 @@ class AgentOrchestrator:
         *,
         report_output_path: str | None = None,
         system_prompt: str | None = None,
+        is_audit_case: bool = False,
     ) -> AgentRunResult:
         """Execute a complete multi-turn diagnostic/optimization session on a project."""
         started = time.perf_counter()
@@ -539,7 +561,15 @@ class AgentOrchestrator:
             ):
                 report_path = raw["output_path"]
 
-        passed = _compute_passed(evidence) if error is None else False
+        passed = (
+            _compute_passed(
+                evidence,
+                is_audit_case=is_audit_case,
+                final_answer=final_answer,
+            )
+            if error is None
+            else False
+        )
         duration_s = round(time.perf_counter() - started, 3)
 
         safe_answer = _redact_secrets(final_answer, self._api_key)
