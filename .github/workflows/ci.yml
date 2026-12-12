@@ -32,6 +32,9 @@ jobs:
         run: uv run ruff check src tests examples
 
       - name: Run full pytest suite
+        env:
+          NO_COLOR: "1"
+          COLUMNS: "160"
         run: uv run pytest -v
 
       - name: Run portable closed-loop example

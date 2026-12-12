@@ -1,6 +1,7 @@
 """Unit tests for v0.5.0 subcircuit extraction wiring across CLI, MCP server, and tool_registry."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -145,14 +146,22 @@ def test_cli_sim_passes_extracted_subcircuit(
     assert [c.designator for c in captured[0].components] == ["R1"]
 
 
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
 def test_cli_tune_and_post_layout_accept_seed_options() -> None:
     runner = CliRunner()
     for cmd in ("tune", "post-layout"):
-        res = runner.invoke(cli.app, [cmd, "--help"])
+        res = runner.invoke(
+            cli.app,
+            [cmd, "--help"],
+            env={"NO_COLOR": "1", "TERM": "dumb", "COLUMNS": "160"},
+        )
         assert res.exit_code == 0
-        assert "--seed" in res.output
-        assert "--seed-net" in res.output
-        assert "--max-hops" in res.output
+        plain = _ANSI_RE.sub("", res.output)
+        assert "--seed" in plain
+        assert "--seed-net" in plain
+        assert "--max-hops" in plain
 
 
 def test_mcp_inspect_eprj3_subcircuit(
