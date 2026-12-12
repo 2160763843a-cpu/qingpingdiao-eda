@@ -20,7 +20,17 @@
 
 ## 演示视频入口
 
-- **完整功能与端到端闭环演示视频**：> _[待上传演示视频链接 — 将展示 `qpd doctor` 实机自检、JLCEDA Pro 4.1.126 原生仿真接口实测、9 套工业级案例（5 套基础基准 + 4 套 Pro 旗舰压测集）自动调优与离线 HTML 诊断报告]_
+- **完整功能与端到端闭环演示视频**：> _[待上传 B 站 & GitHub Release 演示视频链接 — 分镜脚本与一键演练命令见 [`docs/submission/demo_video_script.md`](docs/submission/demo_video_script.md)]_
+
+## 真实中文报告与可视化效果一览（100% 离线零外链实跑截图）
+
+| 334 器件 FOC `.epro2` 全板主动体检 + 交互式 SVG 拓扑图 | 334 器件 FOC 85°C 结温 + 6 轨 PDN 电源阻抗对比曲线 |
+| :---: | :---: |
+| ![334 器件 FOC 全板主动体检与 SVG 拓扑图](docs/assets/audit_svg_topology.png) | ![85°C 结温与 6 轨 PDN 电源阻抗对比曲线](docs/assets/multirail_pdn_emi.png) |
+| **经典 `1GH/1TF` AC 断环波特图与相位裕度 (`PM = 90.1°`)** | **工程改版全维度对比报告 (`qpd diff` · 尖峰 `-94.3%`)** |
+| ![AC 断环波特图与相位裕度报告](docs/assets/bode_phase_margin.png) | ![工程改版全维度对比与回归报告](docs/assets/epro2_eco_diff.png) |
+
+> 注：以上 4 张截图均为清平调离线 HTML 报告实跑原图（`<html lang="zh-CN">`，零 CDN 外链，0 NaN）；嘉立创EDA专业版 `.eext` 侧边栏「清平调」菜单真机截图将在录屏阶段一并补齐。
 
 ---
 
