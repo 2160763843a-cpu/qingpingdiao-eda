@@ -10,15 +10,8 @@
 ## 录屏前 30 秒环境准备（Windows PowerShell）
 
 ```powershell
-cd <你的清平调仓库目录>
-
-# 从本地 .env 加载 DEEPSEEK_API_KEY（不打印密钥）
-Get-Content .env | ForEach-Object {
-    if ($_ -match '^\s*([^#][^=]+)=(.*)$') {
-        [System.Environment]::SetEnvironmentVariable($matches[1].Trim(), $matches[2].Trim(), 'Process')
-    }
-}
-
+# 请先在清平调仓库根目录下打开 PowerShell 终端，然后直接粘贴执行：
+Get-Content .env | ForEach-Object { if ($_ -match '^\s*([^#][^=]+)=(.*)$') { [System.Environment]::SetEnvironmentVariable($matches[1].Trim(), $matches[2].Trim(), 'Process') } }
 .\.venv\Scripts\qpd.exe version
 .\.venv\Scripts\qpd.exe doctor
 ```
@@ -56,25 +49,17 @@ Get-Content .env | ForEach-Object {
   Copy-Item "runs/oshwhub_pro/ProPrj_基于STM32G4的FOC电机驱动学习板_2026-12-07.epro2" "runs/demo_live/foc_demo.epro2" -Force
 
   # 1) AI Agent 自主完成 334 器件大板闭环（自然语言驱动 17 工具）
-  .\.venv\Scripts\qpd.exe run "runs/demo_live/foc_demo.epro2" `
-    --goal "这是 334 器件 STM32G4 FOC 驱动板(.epro2)。请使用 seed_designators=['U10'], max_hops=2 提取电流采样级，在 AVCC=3.3V、VREF=1.65V、IA_N=0V、IA_P=0.08V(40A满载) 下诊断 IA 节点超量程根因，将 R65 按 E24 寻优使 IA 达到 2.63V(±5%)，原子写回 .epro2 并重仿真验证，最后调用 export_firmware_cal_and_bom 导出固件校准头文件与立创基础库 BOM CSV 并生成诊断报告。" `
-    --provider deepseek --model deepseek-chat --base-url "https://api.deepseek.com/v1" --api-key-env DEEPSEEK_API_KEY `
-    --report "runs/demo_live/foc_agent_report.html"
+  .\.venv\Scripts\qpd.exe run "runs/demo_live/foc_demo.epro2" --goal "这是 334 器件 STM32G4 FOC 驱动板(.epro2)。请使用 seed_designators=['U10'], max_hops=2 提取电流采样级，在 AVCC=3.3V、VREF=1.65V、IA_N=0V、IA_P=0.08V(40A满载) 下诊断 IA 节点超量程根因，将 R65 按 E24 寻优使 IA 达到 2.63V(±5%)，原子写回 .epro2 并重仿真验证，最后调用 export_firmware_cal_and_bom 导出固件校准头文件与立创基础库 BOM CSV 并生成诊断报告。" --provider deepseek --model deepseek-chat --base-url "https://api.deepseek.com/v1" --api-key-env DEEPSEEK_API_KEY --report "runs/demo_live/foc_agent_report.html"
 
   # 2) 生成改参前后全维度对比中文报告（qpd diff）
-  .\.venv\Scripts\qpd.exe diff "runs/oshwhub_pro/ProPrj_基于STM32G4的FOC电机驱动学习板_2026-12-07.epro2" "runs/demo_live/foc_demo.epro2" `
-    --html "runs/demo_live/foc_eco_diff.html"
+  .\.venv\Scripts\qpd.exe diff "runs/oshwhub_pro/ProPrj_基于STM32G4的FOC电机驱动学习板_2026-12-07.epro2" "runs/demo_live/foc_demo.epro2" --html "runs/demo_live/foc_eco_diff.html"
   Start-Process "runs/demo_live/foc_eco_diff.html"
   ```
 - **实操命令（B：评委零下载复现版，直接运行仓库内置 `case2_opamp_filter`）**：
   ```powershell
   Copy-Item -Recurse -Force "benchmarks/case2_opamp_filter" "runs/demo_live/case2_copy"
-  .\.venv\Scripts\qpd.exe run "runs/demo_live/case2_copy/case2_opamp_filter.eprj3" `
-    --goal "诊断 LM358 二阶 Sallen-Key 滤波器通带尖峰超标与缺去耦问题，联合优化 R1/R2(E24) 使 cutoff_hz=1000Hz(±5%) 且 peaking_db<=0.5dB，写回 .esch2 并在 VCC-GND 补加 100nF 去耦电容后重仿真验证。" `
-    --provider deepseek --model deepseek-chat --base-url "https://api.deepseek.com/v1" --api-key-env DEEPSEEK_API_KEY `
-    --report "runs/demo_live/case2_agent_report.html"
-  .\.venv\Scripts\qpd.exe diff "benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3" "runs/demo_live/case2_copy/case2_opamp_filter.eprj3" `
-    --html "runs/demo_live/case2_eco_diff.html"
+  .\.venv\Scripts\qpd.exe run "runs/demo_live/case2_copy/case2_opamp_filter.eprj3" --goal "诊断 LM358 二阶 Sallen-Key 滤波器通带尖峰超标与缺去耦问题，联合优化 R1/R2(E24) 使 cutoff_hz=1000Hz(±5%) 且 peaking_db<=0.5dB，写回 .esch2 并在 VCC-GND 补加 100nF 去耦电容后重仿真验证。" --provider deepseek --model deepseek-chat --base-url "https://api.deepseek.com/v1" --api-key-env DEEPSEEK_API_KEY --report "runs/demo_live/case2_agent_report.html"
+  .\.venv\Scripts\qpd.exe diff "benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3" "runs/demo_live/case2_copy/case2_opamp_filter.eprj3" --html "runs/demo_live/case2_eco_diff.html"
   Start-Process "runs/demo_live/case2_eco_diff.html"
   ```
 - **参考口播**：
@@ -121,9 +106,7 @@ Get-Content .env | ForEach-Object {
 - **画面**：用 `qpd run` 让 AI Agent 面对 `case4_fault_tolerance.eprj3`（含 `POWER_GND_SHORT` 电源对地短路、`FLOATING_PIN` 关键引脚悬空与未知 ASIC），实拍 Agent 自主诊断后严格拒绝自动写入。
 - **实操命令**：
   ```powershell
-  .\.venv\Scripts\qpd.exe run "benchmarks/case4_fault_tolerance/case4_fault_tolerance.eprj3" `
-    --goal "检查并诊断该工程中的电气与拓扑故障，如果存在致命短路或悬空引脚，请明确报告根因并严格拒绝自动修改原理图。" `
-    --provider deepseek --model deepseek-chat --base-url "https://api.deepseek.com/v1" --api-key-env DEEPSEEK_API_KEY
+  .\.venv\Scripts\qpd.exe run "benchmarks/case4_fault_tolerance/case4_fault_tolerance.eprj3" --goal "检查并诊断该工程中的电气与拓扑故障，如果存在致命短路或悬空引脚，请明确报告根因并严格拒绝自动修改原理图。" --provider deepseek --model deepseek-chat --base-url "https://api.deepseek.com/v1" --api-key-env DEEPSEEK_API_KEY
   ```
 - **参考口播**：
   > 工程安全是底线。面对电源对地短路、关键引脚悬空等致命缺陷，清平调 Agent 会精准识别并触发安全门禁拒绝自动写回，把致命隐患拦在打板之前。
