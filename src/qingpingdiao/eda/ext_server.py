@@ -15,7 +15,7 @@ from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from qingpingdiao import __version__
 from qingpingdiao.config import load_config
@@ -343,11 +343,20 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"未知接口路径: {raw_path}"})
 
     def do_POST(self) -> None:
-        raw_path = urlsplit(self.path).path
+        parsed_url = urlsplit(self.path)
+        raw_path = parsed_url.path
         body, err = self._read_json_body()
         if err is not None or body is None:
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": err or "无效请求"})
             return
+        for key, vals in parse_qs(parsed_url.query).items():
+            if not vals or key in body:
+                continue
+            val = vals[0]
+            if key in {"open_in_browser", "run_eva", "run_sim"}:
+                body[key] = val.lower() in {"1", "true", "yes"}
+            else:
+                body[key] = val
 
         try:
             if raw_path == "/api/audit":

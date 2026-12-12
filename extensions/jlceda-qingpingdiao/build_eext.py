@@ -63,7 +63,16 @@ async function promptInput(title, promptText, defaultValue = '') {
 }
 
 async function requestBridge(endpoint, method = 'GET', payload) {
-  const url = `${BRIDGE_BASE_URL}${endpoint}`;
+  let url = `${BRIDGE_BASE_URL}${endpoint}`;
+  if (payload && typeof payload === 'object') {
+    const qs = Object.entries(payload)
+      .filter(([, v]) => v !== null && v !== undefined && typeof v !== 'object')
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+      .join('&');
+    if (qs) {
+      url += (url.includes('?') ? '&' : '?') + qs;
+    }
+  }
   const bodyStr = payload ? JSON.stringify(payload) : undefined;
 
   if (typeof fetch === 'function') {
