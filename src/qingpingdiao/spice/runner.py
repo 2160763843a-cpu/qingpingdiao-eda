@@ -1067,6 +1067,8 @@ class NgspiceRunner:
                         cwd=tmp_dir,
                         capture_output=True,
                         text=True,
+                        encoding="utf-8",
+                        errors="replace",
                         timeout=request.timeout_s,
                         check=False,
                     )
@@ -1084,10 +1086,12 @@ class NgspiceRunner:
                     last_error = err_msg
                     return None, False, False
 
-                last_stdout = proc.stdout
-                combined_out = f"{proc.stdout}\n{proc.stderr}"
+                stdout_text = proc.stdout or ""
+                stderr_text = proc.stderr or ""
+                last_stdout = stdout_text
+                combined_out = f"{stdout_text}\n{stderr_text}"
                 singular_hit = bool(_SINGULAR_MATRIX_RE.search(combined_out))
-                conv_err = detect_convergence_failure(proc.stdout, proc.stderr, proc.returncode)
+                conv_err = detect_convergence_failure(stdout_text, stderr_text, proc.returncode)
 
                 if conv_err is not None:
                     attempts.append(
@@ -1111,7 +1115,7 @@ class NgspiceRunner:
 
                 is_op_run = base_type == "op" or (base_type == "dc" and wr_file is None)
                 if is_op_run:
-                    op_voltages, op_branch_currents = _parse_op_output(proc.stdout)
+                    op_voltages, op_branch_currents = _parse_op_output(stdout_text)
                 if wr_file is not None:
                     x_name, x_values, waveforms = _parse_wrdata_file(tmp_path / wr_file, is_ac=is_ac)
 

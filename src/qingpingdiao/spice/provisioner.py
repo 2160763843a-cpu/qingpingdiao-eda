@@ -38,6 +38,8 @@ def _probe_ngspice_version(executable: Path, timeout_s: float = 10.0) -> tuple[b
             [str(executable), "--version"],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout_s,
             check=False,
         )
@@ -202,6 +204,8 @@ def provision_ngspice(
                 dl_cmd,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout_s,
                 check=False,
             )
@@ -221,6 +225,8 @@ def provision_ngspice(
                 extract_cmd,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout_s,
                 check=False,
             )

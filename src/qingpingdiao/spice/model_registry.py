@@ -357,6 +357,8 @@ def _smoke_test_subckt(
             cwd=tmp_dir,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=15,
             check=False,
         )
