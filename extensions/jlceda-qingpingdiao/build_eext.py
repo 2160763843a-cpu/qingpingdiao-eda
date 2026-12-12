@@ -66,37 +66,37 @@ async function requestBridge(endpoint, method = 'GET', payload) {
   const url = `${BRIDGE_BASE_URL}${endpoint}`;
   const bodyStr = payload ? JSON.stringify(payload) : undefined;
 
-  if (typeof eda !== 'undefined' && eda && eda.sys_ClientUrl && eda.sys_ClientUrl.request) {
+  if (typeof fetch === 'function') {
     try {
-      const resp = await eda.sys_ClientUrl.request(
-        url,
+      const resp = await fetch(url, {
         method,
-        method === 'POST' ? bodyStr : undefined,
-        { headers: { 'Content-Type': 'application/json' } }
-      );
-      if (resp && typeof resp.json === 'function') {
-        return await resp.json();
+        headers: { 'Content-Type': 'application/json' },
+        body: method === 'POST' ? bodyStr : undefined,
+      });
+      const data = await resp.json();
+      if (!resp.ok && data.ok !== false) {
+        data.ok = false;
+        data.error = data.error || `本地桥接服务返回 HTTP ${resp.status}`;
       }
-      if (resp && typeof resp.text === 'function') {
-        return JSON.parse(await resp.text());
-      }
+      return data;
     } catch {
-      // 回退到浏览器 fetch
+      // 回退到嘉立创EDA官方请求接口
     }
   }
 
-  if (typeof fetch === 'function') {
-    const resp = await fetch(url, {
+  if (typeof eda !== 'undefined' && eda && eda.sys_ClientUrl && eda.sys_ClientUrl.request) {
+    const resp = await eda.sys_ClientUrl.request(
+      url,
       method,
-      headers: { 'Content-Type': 'application/json' },
-      body: method === 'POST' ? bodyStr : undefined,
-    });
-    const data = await resp.json();
-    if (!resp.ok && data.ok !== false) {
-      data.ok = false;
-      data.error = data.error || `本地桥接服务返回 HTTP ${resp.status}`;
+      method === 'POST' ? bodyStr : undefined,
+      { headers: { 'Content-Type': 'application/json' } }
+    );
+    if (resp && typeof resp.json === 'function') {
+      return await resp.json();
     }
-    return data;
+    if (resp && typeof resp.text === 'function') {
+      return JSON.parse(await resp.text());
+    }
   }
 
   throw new Error('当前环境不支持 HTTP 请求接口');
