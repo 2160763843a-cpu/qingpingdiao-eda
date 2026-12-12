@@ -10,7 +10,7 @@ description: >-
   Codex, OpenCode, or Antigravity.
 ---
 
-# 清平调 · QingPingDiao Agent Skill (`v0.8.0`)
+# 清平调 · QingPingDiao Agent Skill (`v0.9.0`)
 
 Use this skill when working with **JLCEDA Pro / EasyEDA Pro** hardware projects (`.epro2`, `.epru`, `.eprj3`, `.esch2`, `.epcb2`). All measurements, risk rankings, and waveforms MUST come from real parsed schematics and real `ngspice` simulations — never fabricate or mock electrical metrics.
 
@@ -81,7 +81,23 @@ uv run qpd model-import --file vendor.lib --part OPA197 --project .
 uv run qpd model-synth --kind opamp --part OPA197 --gbw 10Meg --sr 20 --aol-db 120 --project .
 ```
 
-### F. Hardware-Firmware Calibration Patch & JLCPCB Basic-Parts BOM ECO CSV
+### F. Full-Dimensional Project Revision Diff (`qpd diff`)
+
+Compare Before vs. After `.epro2`/`.eprj3`/`.esch2` revisions across component parameters, net/topology wiring, PCB deltas, and real `ngspice` simulation/risk/PDN/phase-margin deltas in one offline Chinese HTML+SVG report:
+
+```bash
+uv run qpd diff <before.epro2|.eprj3> <after.epro2|.eprj3> --html diff_report.html
+```
+
+### G. JLCEDA Pro `.eext` Extension & Local Bridge (`qpd serve-ext`)
+
+Start the loopback-only (`127.0.0.1:49630`) HTTP bridge for the JLCEDA Pro `.eext` extension (`extensions/jlceda-qingpingdiao/`, menu **「清平调」** with one-click full-board audit, multi-domain analysis, Bode stability, project diff, and latest Chinese HTML report viewer):
+
+```bash
+uv run qpd serve-ext --host 127.0.0.1 --port 49630
+```
+
+### H. Hardware-Firmware Calibration Patch & JLCPCB Basic-Parts BOM ECO CSV
 
 After tuning/ECO parameter changes (e.g., `R65=16k`), automatically generate a ready-to-compile C/C++ calibration header (`board_cal_patch.h` with before/after ADC & gain macros + `static_assert`) and a JLCPCB SMT Basic-Parts BOM ECO CSV (`utf-8-sig`):
 
@@ -89,7 +105,7 @@ After tuning/ECO parameter changes (e.g., `R65=16k`), automatically generate a r
 uv run qpd fw-cal <project.epro2|.eprj3> --eco R65=16k --adc-bits 12 --vref 3.3 --out board_cal_patch.h --bom-csv bom_eco.csv
 ```
 
-### G. Post-Layout PCB Parasitic & Monte Carlo Yield Analysis
+### I. Post-Layout PCB Parasitic & Monte Carlo Yield Analysis
 
 Extract lumped RLC parasitics from routed `.epcb2` traces/vias, compare Pre/Post-Layout waveforms, run Monte Carlo yield/Cpk, and match LCSC basic-library BOM parts:
 
@@ -97,7 +113,7 @@ Extract lumped RLC parasitics from routed `.epcb2` traces/vias, compare Pre/Post
 uv run qpd post-layout <project.eprj3> --mc-runs 25 --out post_layout_report.html
 ```
 
-### H. Closed-Loop MCP Server Integration (`qpd-mcp`)
+### J. Closed-Loop MCP Server Integration (`qpd-mcp`)
 
 Register `qpd-mcp` in Claude Code, Cursor, Codex, OpenCode, or Antigravity:
 
@@ -112,7 +128,7 @@ Register `qpd-mcp` in Claude Code, Cursor, Codex, OpenCode, or Antigravity:
 }
 ```
 
-**16 Standard MCP Tools**:
+**17 Standard MCP Tools**:
 1. `check_environment` — Verify `ngspice` and optional `lceda-pro` CLI readiness.
 2. `audit_board` — Zero-config full-board proactive audit (real `ngspice` + SOA + EVA + HTML/SVG report, read-only by default).
 3. `inspect_eprj3` — Parse `.epro2`/`.eprj3` netlist, components, footprints, and static ERC (supports `seed_designators`, `seed_nets`, `max_hops`).
@@ -129,6 +145,7 @@ Register `qpd-mcp` in Claude Code, Cursor, Codex, OpenCode, or Antigravity:
 14. `analyze_loop_stability_tool` — Classic `1GH`/`1TF` AC loop-breaking Bode plot, Phase Margin (PM), Gain Margin (GM), and Chinese compensation advice HTML+SVG report.
 15. `import_spice_model` — Import vendor `.lib`/`.sub` SPICE models into persistent Tier-0 `.qpd_models/` registry.
 16. `synthesize_spice_model` — Deterministically synthesize ngspice-verified `.subckt` models (`opamp`/`ldo`/`mosfet`/`diode`) from datasheet parameters into Tier-0 `.qpd_models/`.
+17. `diff_projects_tool` — Full-dimensional Before vs. After project diff (component, net/topology, PCB, and real `ngspice` audit/PDN/PM deltas) with Chinese HTML+SVG report.
 
 ## 3. Explicit Engineering Boundaries & Safety Rules
 

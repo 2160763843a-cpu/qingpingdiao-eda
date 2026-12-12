@@ -95,6 +95,17 @@ _PRIORITY_KEYS = frozenset(
         "summary_zh",
         "entry",
         "registry_dir",
+        "added_components",
+        "removed_components",
+        "modified_components",
+        "added_nets",
+        "removed_nets",
+        "changed_nets",
+        "pcb_diff",
+        "sim_deltas",
+        "risk_delta",
+        "before_total_risks",
+        "after_total_risks",
     }
 )
 
@@ -786,13 +797,49 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         },
         func=mcp_server.synthesize_spice_model,
     ),
+    ToolSpec(
+        name="diff_projects_tool",
+        description=(
+            "Compare two JLCEDA Pro project revisions (before vs after ECO) to compute exact "
+            "component/net/PCB diffs and real ngspice Before->After regression deltas (risks, "
+            "PDN impedance, loop phase margin, key DC/AC metrics), optionally writing offline "
+            "Chinese HTML+SVG and JSON reports."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "before_path": {
+                    "type": "string",
+                    "description": "Path to the baseline (before) .eprj3/.epro2/.esch2 project or directory.",
+                },
+                "after_path": {
+                    "type": "string",
+                    "description": "Path to the revised (after) .eprj3/.epro2/.esch2 project or directory.",
+                },
+                "run_sim": {
+                    "type": "boolean",
+                    "description": "Whether to run real ngspice audit/PDN/stability regression on both revisions (default true).",
+                },
+                "html_out": {
+                    "type": "string",
+                    "description": "Optional output path for the offline Chinese HTML+SVG project diff report.",
+                },
+                "json_out": {
+                    "type": "string",
+                    "description": "Optional output path for the structured JSON project diff report.",
+                },
+            },
+            "required": ["before_path", "after_path"],
+        },
+        func=mcp_server.diff_projects_tool,
+    ),
 )
 
 TOOL_DISPATCH: dict[str, ToolSpec] = {spec.name: spec for spec in TOOL_SPECS}
 
 
 def get_openai_tools() -> list[dict[str, Any]]:
-    """Return all 16 QingPingDiao tools formatted for OpenAI-compatible chat completions."""
+    """Return all 17 QingPingDiao tools formatted for OpenAI-compatible chat completions."""
     return [
         {
             "type": "function",
@@ -807,7 +854,7 @@ def get_openai_tools() -> list[dict[str, Any]]:
 
 
 def get_anthropic_tools() -> list[dict[str, Any]]:
-    """Return all 16 QingPingDiao tools formatted for Anthropic Messages API."""
+    """Return all 17 QingPingDiao tools formatted for Anthropic Messages API."""
     return [
         {
             "name": spec.name,

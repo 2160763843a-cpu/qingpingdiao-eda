@@ -1379,6 +1379,29 @@ def synthesize_spice_model(
     }
 
 
+@mcp.tool()
+def diff_projects_tool(
+    before_path: str,
+    after_path: str,
+    run_sim: bool = True,
+    html_out: str | None = None,
+    json_out: str | None = None,
+) -> dict[str, Any]:
+    """Compare two JLCEDA Pro projects (before vs after ECO) with real component/net/PCB diff and ngspice regression."""
+    from qingpingdiao.analysis.project_diff import diff_projects
+
+    report = diff_projects(
+        Path(before_path),
+        Path(after_path),
+        run_sim=run_sim,
+        html_out=Path(html_out) if html_out else None,
+        json_out=Path(json_out) if json_out else None,
+    )
+    payload = report.model_dump(mode="json")
+    payload["ok"] = True
+    return payload
+
+
 def main() -> None:
     mcp.run()
 

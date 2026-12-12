@@ -1,0 +1,14 @@
+{
+  "name": "jlceda-qingpingdiao",
+  "version": "0.9.0",
+  "description": "清平调 (QingPingDiao) 嘉立创EDA专业版插件",
+  "main": "dist/index.js",
+  "license": "MIT",
+  "scripts": {
+    "build": "tsc",
+    "package": "python build_eext.py"
+  },
+  "devDependencies": {
+    "typescript": "^5.6.0"
+  }
+}

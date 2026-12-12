@@ -1,0 +1,102 @@
+{
+  "name": "jlceda-qingpingdiao",
+  "uuid": "a8f1c3e27b4d4a9e91f02b6c5d8e4a19",
+  "displayName": "清平调 AI 电路仿真与体检",
+  "description": "面向嘉立创EDA专业版的本地 AI 电路体检、多域热/PDN/EMI分析、环路稳定性波特图与工程改版对比插件（由 qpd serve-ext 驱动）",
+  "version": "0.9.0",
+  "publisher": "QingPingDiao",
+  "engines": {
+    "eda": "^2.2.0"
+  },
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/qingpingdiao/qingpingdiao"
+  },
+  "categories": "Schematic",
+  "keywords": [
+    "清平调",
+    "SPICE",
+    "ngspice",
+    "全板体检",
+    "PDN",
+    "波特图",
+    "改版对比"
+  ],
+  "images": {},
+  "homepage": "https://github.com/qingpingdiao/qingpingdiao",
+  "bugs": "https://github.com/qingpingdiao/qingpingdiao/issues",
+  "activationEvents": {},
+  "entry": "./dist/index",
+  "dependentExtensions": {},
+  "headerMenus": {
+    "sch": [
+      {
+        "id": "qingpingdiao_sch",
+        "title": "清平调",
+        "registerFn": "",
+        "menuItems": [
+          {
+            "id": "qpd_sch_audit",
+            "title": "一键全板体检",
+            "registerFn": "runBoardAudit"
+          },
+          {
+            "id": "qpd_sch_multidomain",
+            "title": "多域热/PDN/EMI分析",
+            "registerFn": "runMultidomainAnalysis"
+          },
+          {
+            "id": "qpd_sch_stability",
+            "title": "环路稳定性波特图",
+            "registerFn": "runStabilityAnalysis"
+          },
+          {
+            "id": "qpd_sch_diff",
+            "title": "工程改版对比",
+            "registerFn": "runProjectDiff"
+          },
+          {
+            "id": "qpd_sch_latest_report",
+            "title": "打开最新中文报告",
+            "registerFn": "openLatestReport"
+          }
+        ]
+      }
+    ],
+    "pcb": [
+      {
+        "id": "qingpingdiao_pcb",
+        "title": "清平调",
+        "registerFn": "",
+        "menuItems": [
+          {
+            "id": "qpd_pcb_audit",
+            "title": "一键全板体检",
+            "registerFn": "runBoardAudit"
+          },
+          {
+            "id": "qpd_pcb_multidomain",
+            "title": "多域热/PDN/EMI分析",
+            "registerFn": "runMultidomainAnalysis"
+          },
+          {
+            "id": "qpd_pcb_stability",
+            "title": "环路稳定性波特图",
+            "registerFn": "runStabilityAnalysis"
+          },
+          {
+            "id": "qpd_pcb_diff",
+            "title": "工程改版对比",
+            "registerFn": "runProjectDiff"
+          },
+          {
+            "id": "qpd_pcb_latest_report",
+            "title": "打开最新中文报告",
+            "registerFn": "openLatestReport"
+          }
+        ]
+      }
+    ]
+  }
+}

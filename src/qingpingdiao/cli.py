@@ -1761,6 +1761,214 @@ def model_synth_cmd(
     console.print(tbl)
 
 
+@app.command(name="diff")
+def diff_cmd(
+    before_path: Annotated[Path, typer.Argument(help="变更前（旧版）工程目录、.eprj3、.epro2 或 .esch2 路径")],
+    after_path: Annotated[Path, typer.Argument(help="变更后（新版）工程目录、.eprj3、.epro2 或 .esch2 路径")],
+    no_sim: Annotated[
+        bool,
+        typer.Option("--no-sim", help="跳过 ngspice 仿真回归，仅执行器件/网络/PCB 结构对比"),
+    ] = False,
+    html: Annotated[
+        Path | None,
+        typer.Option("--html", help="导出离线单文件中文 HTML+SVG 工程改版对比报告路径"),
+    ] = None,
+    json_out: Annotated[
+        Path | None,
+        typer.Option("--json", help="导出结构化 JSON 工程改版对比结果路径"),
+    ] = None,
+) -> None:
+    """对比两版嘉立创EDA工程的器件参数、网络拓扑、PCB 及真实 ngspice 仿真指标变化。"""
+    from qingpingdiao.analysis.project_diff import diff_projects
+
+    if not before_path.exists():
+        console.print(f"[red]变更前工程路径不存在:[/red] {before_path.as_posix()}")
+        raise typer.Exit(code=1)
+    if not after_path.exists():
+        console.print(f"[red]变更后工程路径不存在:[/red] {after_path.as_posix()}")
+        raise typer.Exit(code=1)
+
+    try:
+        report = diff_projects(
+            before_path,
+            after_path,
+            run_sim=not no_sim,
+            html_out=html,
+            json_out=json_out,
+        )
+    except (OSError, RuntimeError, ValueError) as exc:
+        console.print(f"[red]工程对比执行失败:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+    overview = Table(
+        title=f"工程改版全维度对比总览 — {report.before_project_name} → {report.after_project_name}"
+    )
+    overview.add_column("维度", style="cyan", no_wrap=True)
+    overview.add_column("对比摘要")
+    overview.add_row(
+        "器件变更",
+        f"总数 {report.before_component_count} → {report.after_component_count} "
+        f"(新增 {len(report.added_components)} / 删除 {len(report.removed_components)} / "
+        f"修改 {len(report.modified_components)})",
+    )
+    overview.add_row(
+        "网络拓扑变更",
+        f"总数 {report.before_net_count} → {report.after_net_count} "
+        f"(新增 {len(report.added_nets)} / 删除 {len(report.removed_nets)} / "
+        f"连接变更 {len(report.changed_nets)})",
+    )
+    pcb_text = (
+        report.pcb_diff.summary_zh
+        if report.pcb_diff is not None and report.pcb_diff.summary_zh
+        else "未检测到可比对的伴随 PCB 文件"
+    )
+    overview.add_row("PCB 伴随变更", pcb_text)
+    if report.sim_enabled:
+        risk_color = (
+            "green"
+            if report.risk_delta < 0
+            else ("red" if report.risk_delta > 0 else "white")
+        )
+        overview.add_row(
+            "仿真回归风险",
+            f"[{risk_color}]{report.before_total_risks} → {report.after_total_risks} "
+            f"(Δ {report.risk_delta:+d})[/{risk_color}]，共采集 {len(report.sim_deltas)} 项指标",
+        )
+    else:
+        overview.add_row("仿真回归", "[yellow]已跳过 (--no-sim)[/yellow]")
+    if report.html_path:
+        overview.add_row("中文 HTML 报告", f"[green]{report.html_path}[/green]")
+    if report.json_path:
+        overview.add_row("JSON 报告", f"[green]{report.json_path}[/green]")
+    console.print(overview)
+
+    all_comp_diffs = [
+        *report.added_components,
+        *report.removed_components,
+        *report.modified_components,
+    ]
+    if all_comp_diffs:
+        comp_tbl = Table(title=f"器件参数与引脚变更明细 ({len(all_comp_diffs)})")
+        comp_tbl.add_column("位号", style="cyan", no_wrap=True)
+        comp_tbl.add_column("类型", no_wrap=True)
+        comp_tbl.add_column("变更前")
+        comp_tbl.add_column("变更后", style="bold")
+        comp_tbl.add_column("变更说明")
+        type_labels = {
+            "added": "[green]新增[/green]",
+            "removed": "[red]删除[/red]",
+            "modified": "[yellow]修改[/yellow]",
+        }
+        for item in all_comp_diffs[:25]:
+            before_v = item.before_display_value or item.before_value or "-"
+            after_v = item.after_display_value or item.after_value or "-"
+            comp_tbl.add_row(
+                item.designator,
+                type_labels.get(item.change_type, item.change_type),
+                before_v,
+                after_v,
+                item.summary_zh or ", ".join(item.changed_fields) or "-",
+            )
+        console.print(comp_tbl)
+
+    all_net_diffs = [*report.added_nets, *report.removed_nets, *report.changed_nets]
+    if all_net_diffs:
+        net_tbl = Table(title=f"网络与拓扑连线变更 ({len(all_net_diffs)})")
+        net_tbl.add_column("网络名", style="cyan", no_wrap=True)
+        net_tbl.add_column("类型", no_wrap=True)
+        net_tbl.add_column("变更说明")
+        net_labels = {
+            "added": "[green]新增[/green]",
+            "removed": "[red]删除[/red]",
+            "modified": "[yellow]变更[/yellow]",
+        }
+        for net_item in all_net_diffs[:20]:
+            net_tbl.add_row(
+                net_item.net_name,
+                net_labels.get(net_item.change_type, net_item.change_type),
+                net_item.summary_zh or "-",
+            )
+        console.print(net_tbl)
+
+    if report.sim_deltas:
+        sim_tbl = Table(title=f"Before → After 真实仿真指标对比 ({len(report.sim_deltas)})")
+        sim_tbl.add_column("类别", style="cyan", no_wrap=True)
+        sim_tbl.add_column("指标")
+        sim_tbl.add_column("变更前", justify="right")
+        sim_tbl.add_column("变更后", justify="right", style="bold")
+        sim_tbl.add_column("变化量", justify="right")
+        sim_tbl.add_column("评估", no_wrap=True)
+        status_map = {
+            "improved": "[green]改善[/green]",
+            "regressed": "[red]退化[/red]",
+            "changed": "[yellow]变化[/yellow]",
+            "unchanged": "[dim]持平[/dim]",
+        }
+        for delta in report.sim_deltas:
+            sim_tbl.add_row(
+                delta.category,
+                delta.label_zh,
+                delta.before_text,
+                delta.after_text,
+                delta.delta_text,
+                status_map.get(delta.status, delta.status),
+            )
+        console.print(sim_tbl)
+
+    if report.summary_zh:
+        console.print(
+            Panel(
+                report.summary_zh,
+                title="[bold cyan]工程改版中文总结[/bold cyan]",
+                border_style="cyan",
+            )
+        )
+
+
+@app.command(name="serve-ext")
+def serve_ext_cmd(
+    host: Annotated[
+        str,
+        typer.Option("--host", help="监听回环地址（出于安全限制仅支持 127.0.0.1 / localhost）"),
+    ] = "127.0.0.1",
+    port: Annotated[
+        int,
+        typer.Option("--port", min=1, max=65535, help="监听端口号（默认 49630）"),
+    ] = 49630,
+    report_dir: Annotated[
+        Path | None,
+        typer.Option("--report-dir", help="中文 HTML 报告缓存与访问目录（默认 ~/.qingpingdiao/ext_reports）"),
+    ] = None,
+) -> None:
+    """启动嘉立创EDA专业版 `.eext` 插件本地 HTTP 桥接守护服务。"""
+    from qingpingdiao.eda.ext_server import serve_extension_bridge
+
+    effective_dir = (
+        report_dir.as_posix()
+        if report_dir is not None
+        else (Path.home() / ".qingpingdiao" / "ext_reports").as_posix()
+    )
+    banner_lines = [
+        f"[bold cyan]清平调 · 嘉立创EDA专业版扩展桥接服务[/bold cyan] v{__version__}",
+        f"监听地址: [green]http://{host}:{port}[/green] (仅限本机回环安全访问)",
+        f"报告目录: [cyan]{effective_dir}[/cyan]",
+        "已开放接口: GET /health | POST /api/audit | POST /api/multidomain | POST /api/stability | POST /api/diff | GET /reports/<file>",
+        "[dim]按 Ctrl+C 优雅停止服务。[/dim]",
+    ]
+    console.print(
+        Panel(
+            "\n".join(banner_lines),
+            title="[bold green]JLCEDA Pro .eext 本地桥接已启动[/bold green]",
+            border_style="green",
+        )
+    )
+    try:
+        serve_extension_bridge(host=host, port=port, report_dir=report_dir)
+    except (OSError, ValueError) as exc:
+        console.print(f"[red]扩展桥接服务启动失败:[/red] {exc}")
+        raise typer.Exit(code=1) from exc
+
+
 def main() -> None:
     app()
 
