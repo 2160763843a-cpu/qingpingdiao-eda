@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import re
 import threading
+import webbrowser
 from datetime import datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -372,6 +373,16 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
                 {"ok": False, "error": f"分析执行失败: {exc}"},
             )
 
+    def _maybe_open_report_in_browser(self, body: dict[str, Any], filename: str) -> None:
+        if not bool(body.get("open_in_browser", False)):
+            return
+        host, port = self.server.server_address[:2]
+        url = f"http://{host}:{port}/reports/{filename}"
+        try:
+            webbrowser.open(url)
+        except (OSError, webbrowser.Error):
+            return
+
     def _require_project_path(self, body: dict[str, Any], key: str = "project_path") -> Path:
         raw = str(body.get(key) or "").strip()
         if not raw:
@@ -399,6 +410,7 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
             html_out=html_path,
         )
         self.server.record_latest_report(html_path)
+        self._maybe_open_report_in_browser(body, filename)
 
         payload = report.model_dump(mode="json")
         payload.update(
@@ -482,6 +494,7 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
         )
         html_path.write_text(html_text, encoding="utf-8")
         self.server.record_latest_report(html_path)
+        self._maybe_open_report_in_browser(body, filename)
 
         self._send_json(
             HTTPStatus.OK,
@@ -526,6 +539,7 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
         html_text = render_stability_html(project_title, result)
         html_path.write_text(html_text, encoding="utf-8")
         self.server.record_latest_report(html_path)
+        self._maybe_open_report_in_browser(body, filename)
 
         payload = result.model_dump(mode="json")
         payload.update(
@@ -554,6 +568,7 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
             html_out=html_path,
         )
         self.server.record_latest_report(html_path)
+        self._maybe_open_report_in_browser(body, filename)
 
         payload = report.model_dump(mode="json")
         payload.update(

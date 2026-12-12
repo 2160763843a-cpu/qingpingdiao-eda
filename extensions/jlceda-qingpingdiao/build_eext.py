@@ -20,8 +20,8 @@ _REQUIRED_MANIFEST_FIELDS = (
     "headerMenus",
 )
 
-_BUNDLED_INDEX_JS = r"""'use strict';
-Object.defineProperty(exports, '__esModule', { value: true });
+_BUNDLED_INDEX_JS = r"""var edaEsbuildExportName = (() => {
+'use strict';
 
 const BRIDGE_BASE_URL = 'http://127.0.0.1:49630';
 
@@ -66,6 +66,25 @@ async function requestBridge(endpoint, method = 'GET', payload) {
   const url = `${BRIDGE_BASE_URL}${endpoint}`;
   const bodyStr = payload ? JSON.stringify(payload) : undefined;
 
+  if (typeof eda !== 'undefined' && eda && eda.sys_ClientUrl && eda.sys_ClientUrl.request) {
+    try {
+      const resp = await eda.sys_ClientUrl.request(
+        url,
+        method,
+        method === 'POST' ? bodyStr : undefined,
+        { headers: { 'Content-Type': 'application/json' } }
+      );
+      if (resp && typeof resp.json === 'function') {
+        return await resp.json();
+      }
+      if (resp && typeof resp.text === 'function') {
+        return JSON.parse(await resp.text());
+      }
+    } catch {
+      // 回退到浏览器 fetch
+    }
+  }
+
   if (typeof fetch === 'function') {
     const resp = await fetch(url, {
       method,
@@ -78,18 +97,6 @@ async function requestBridge(endpoint, method = 'GET', payload) {
       data.error = data.error || `本地桥接服务返回 HTTP ${resp.status}`;
     }
     return data;
-  }
-
-  if (typeof eda !== 'undefined' && eda && eda.sys_ClientUrl && eda.sys_ClientUrl.request) {
-    const resp = await eda.sys_ClientUrl.request(url, method, payload, {
-      headers: { 'Content-Type': 'application/json' },
-    });
-    if (resp && typeof resp.json === 'function') {
-      return await resp.json();
-    }
-    if (resp && typeof resp.text === 'function') {
-      return JSON.parse(await resp.text());
-    }
   }
 
   throw new Error('当前环境不支持 HTTP 请求接口');
@@ -138,23 +145,14 @@ async function resolveCurrentProjectPath(promptTitle) {
 
 async function openReportView(reportUrl, title) {
   const fullUrl = reportUrl.startsWith('http') ? reportUrl : `${BRIDGE_BASE_URL}${reportUrl}`;
-  try {
-    if (typeof eda !== 'undefined' && eda && eda.sys_IFrame && eda.sys_IFrame.openIFrame) {
-      await eda.sys_IFrame.openIFrame(fullUrl, 1180, 760, 'qpd-report-frame', {
-        maximizeButton: true,
-        minimizeButton: true,
-        grayscaleMask: false,
-      });
-      showToast(`${title}已在内置窗口打开：${fullUrl}`, 'success', 4);
-      return;
-    }
-  } catch {
-    // 回退至浏览器打开
-  }
   if (typeof window !== 'undefined' && typeof window.open === 'function') {
-    window.open(fullUrl, '_blank');
+    try {
+      window.open(fullUrl, '_blank');
+    } catch {
+      // 忽略弹窗拦截，桥接端已自动调用系统浏览器打开
+    }
   }
-  showToast(`${title}已生成，报告地址：${fullUrl}`, 'success', 5);
+  showToast(`${title}已生成并在浏览器打开：${fullUrl}`, 'success', 5);
 }
 
 function activate() {
@@ -174,6 +172,7 @@ async function runBoardAudit() {
       project_path: projectPath,
       max_modules: 6,
       run_eva: true,
+      open_in_browser: true,
     });
     if (!res.ok || !res.report_url) {
       showToast(`全板体检失败：${res.error || '未知错误'}`, 'error', 6);
@@ -198,6 +197,7 @@ async function runMultidomainAnalysis() {
       project_path: projectPath,
       ambient_temp_c: 85.0,
       target_z_ohm: 0.5,
+      open_in_browser: true,
     });
     if (!res.ok || !res.report_url) {
       showToast(`多域分析失败：${res.error || '未知错误'}`, 'error', 6);
@@ -221,6 +221,7 @@ async function runStabilityAnalysis() {
     const res = await requestBridge('/api/stability', 'POST', {
       project_path: projectPath,
       target_ic: null,
+      open_in_browser: true,
     });
     if (!res.report_url) {
       showToast(`环路稳定性分析失败：${res.error || '未检测到闭环运放/LDO'}`, 'error', 6);
@@ -254,6 +255,7 @@ async function runProjectDiff() {
       before_path: beforePath,
       after_path: afterPath,
       run_sim: true,
+      open_in_browser: true,
     });
     if (!res.ok || !res.report_url) {
       showToast(`工程改版对比失败：${res.error || '未知错误'}`, 'error', 6);
@@ -279,12 +281,19 @@ async function openLatestReport() {
   }
 }
 
-exports.activate = activate;
-exports.runBoardAudit = runBoardAudit;
-exports.runMultidomainAnalysis = runMultidomainAnalysis;
-exports.runStabilityAnalysis = runStabilityAnalysis;
-exports.runProjectDiff = runProjectDiff;
-exports.openLatestReport = openLatestReport;
+const _qpdExports = {
+  activate,
+  runBoardAudit,
+  runMultidomainAnalysis,
+  runStabilityAnalysis,
+  runProjectDiff,
+  openLatestReport,
+};
+if (typeof exports === 'object' && exports !== null) {
+  Object.assign(exports, _qpdExports);
+}
+return _qpdExports;
+})();
 """
 
 

@@ -211,6 +211,7 @@ def test_build_eext_creates_valid_package(tmp_path: Path) -> None:
         ]
 
         js_code = zf.read("dist/index.js").decode("utf-8")
+        assert "var edaEsbuildExportName" in js_code
         for item in items:
             fn_name = item["registerFn"]
-            assert f"exports.{fn_name}" in js_code
+            assert fn_name in js_code
