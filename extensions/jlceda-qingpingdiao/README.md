@@ -7,7 +7,7 @@
 | 菜单项 | 说明 | 对应本地桥接接口 |
 | --- | --- | --- |
 | **一键全板体检** | 自动扫描原理图模拟/电源子模块，执行真实 DC/AC/SOA/EVA 仿真并生成中文体检报告 | `POST /api/audit` |
-| **多域热/PDN/EMI分析** | 计算器件结温 $T_j$、全电源轨 PDN 阻抗 $Z(f)$ 与开关节点 EMI 频谱 | `POST /api/multidomain` |
+| **多域热/PDN/EMI分析** | 计算器件结温 Tj、全电源轨 PDN 阻抗 Z(f) 与开关节点 EMI 频谱 | `POST /api/multidomain` |
 | **环路稳定性波特图** | 自动识别运放/LDO 反馈环路并计算开环波特图、相位裕度（PM）与增益裕度（GM） | `POST /api/stability` |
 | **工程改版对比** | 对比改版前后两份 `.eprj3`/`.epro2`/`.esch2` 的器件、网络、PCB 及仿真指标变化 | `POST /api/diff` |
 | **打开最新中文报告** | 快速重新打开最近一次生成的离线中文 HTML 报告 | `GET /api/latest-report` |

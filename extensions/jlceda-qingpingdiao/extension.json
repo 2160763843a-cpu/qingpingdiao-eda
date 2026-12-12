@@ -11,7 +11,7 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/qingpingdiao/qingpingdiao"
+    "url": "https://github.com/2160763843a-cpu/qingpingdiao-eda"
   },
   "categories": "Schematic",
   "keywords": [
@@ -24,12 +24,46 @@
     "改版对比"
   ],
   "images": {},
-  "homepage": "https://github.com/qingpingdiao/qingpingdiao",
-  "bugs": "https://github.com/qingpingdiao/qingpingdiao/issues",
+  "homepage": "https://github.com/2160763843a-cpu/qingpingdiao-eda",
+  "bugs": "https://github.com/2160763843a-cpu/qingpingdiao-eda/issues",
   "activationEvents": {},
   "entry": "./dist/index",
   "dependentExtensions": {},
   "headerMenus": {
+    "home": [
+      {
+        "id": "qingpingdiao_home",
+        "title": "清平调",
+        "registerFn": "",
+        "menuItems": [
+          {
+            "id": "qpd_home_audit",
+            "title": "一键全板体检",
+            "registerFn": "runBoardAudit"
+          },
+          {
+            "id": "qpd_home_multidomain",
+            "title": "多域热/PDN/EMI分析",
+            "registerFn": "runMultidomainAnalysis"
+          },
+          {
+            "id": "qpd_home_stability",
+            "title": "环路稳定性波特图",
+            "registerFn": "runStabilityAnalysis"
+          },
+          {
+            "id": "qpd_home_diff",
+            "title": "工程改版对比",
+            "registerFn": "runProjectDiff"
+          },
+          {
+            "id": "qpd_home_latest_report",
+            "title": "打开最新中文报告",
+            "registerFn": "openLatestReport"
+          }
+        ]
+      }
+    ],
     "sch": [
       {
         "id": "qingpingdiao_sch",
