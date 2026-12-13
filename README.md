@@ -1,7 +1,7 @@
 # 清平调 · QingPingDiao
 
 [![CI](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml/badge.svg)](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-v0.9.0-blue)
+![Version](https://img.shields.io/badge/version-v1.0.0-blue)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)
 ![Tests](https://img.shields.io/badge/pytest-381%20tests-22c55e)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -14,13 +14,16 @@
 
 ### 核心定位：清平调 = 嘉立创EDA 缺失的原生仿真引擎
 
-面向 **嘉立创EDA专业版（JLCEDA Pro 4.1.118+，已实测 4.1.126.e878aa07）** 的 AI 驱动原生电路仿真、零配置全板主动审计、多物理域（热-电结温/多轨 PDN/EMI）与 AC 断环环路稳定性分析、工程改版对比及 JLCEDA Pro `.eext` 插件 Agent（当前版本：`v0.9.0`）。清平调将嘉立创EDA专业版官方仿真接口（`eda.sch_SimulationEngine.pushData` 结果回推与 GUI 画布下 `eda.sch_ManufactureData.getSimulationNetlistFile('Ngspice')` 网表导出）、JLCEDA Pro `.eext` 菜单栏插件与内置 `ngspice-47` 仿真内核、Tier-0 持久化模型库、无 GUI 离线 `.epro2`/`.epru` 与 `.eprj3`/`.esch2`/`.epcb2` 解析及原子 ECO 回写深度打通，形成“全板审计/子电路提取 → 真实 SPICE 仿真 → 多物理域热/多轨 PDN/EMI + 环路稳定性波特图 → 交互式 SVG 根因定位 → E 系列/SOA 调优 → 原子 ECO + 改版对比报告 + 固件校准补丁 + 立创基础库 BOM 导出”的完整闭环。**真实仿真红线与格式边界透明说明**：所有诊断、风险排序与波形均来自真实解析的嘉立创工程与真实 `ngspice` 仿真（**零预设/零 Mock 结论**）；`.epro2` / `.epru` 原生支持跨页解析、大板子电路提取、真实仿真、**原子参数 ECO 回写**（支持 `.epro2.bak` / `--out` 与往返校验）及 HTML+SVG 报告交付，新增器件/导线的拓扑修补回写面向 `.eprj3` / `.esch2` 工程。
+面向 **嘉立创EDA专业版（JLCEDA Pro 4.1.118+，已实测 4.1.126.e878aa07）** 的 AI 驱动原生电路仿真、零配置全板主动审计、多物理域（热-电结温/多轨 PDN/EMI）与 AC 断环环路稳定性分析、工程改版对比及 JLCEDA Pro `.eext` 插件 Agent（当前版本：`v1.0.0`）。清平调将嘉立创EDA专业版官方仿真接口（`eda.sch_SimulationEngine.pushData` 结果回推与 GUI 画布下 `eda.sch_ManufactureData.getSimulationNetlistFile('Ngspice')` 网表导出）、JLCEDA Pro `.eext` 菜单栏插件与内置 `ngspice-47` 仿真内核、Tier-0 持久化模型库、无 GUI 离线 `.epro2`/`.epru` 与 `.eprj3`/`.esch2`/`.epcb2` 解析及原子 ECO 回写深度打通，形成“全板审计/子电路提取 → 真实 SPICE 仿真 → 多物理域热/多轨 PDN/EMI + 环路稳定性波特图 → 交互式 SVG 根因定位 → E 系列/SOA 调优 → 原子 ECO + 改版对比报告 + 固件校准补丁 + 立创基础库 BOM 导出”的完整闭环。**真实仿真红线与格式边界透明说明**：所有诊断、风险排序与波形均来自真实解析的嘉立创工程与真实 `ngspice` 仿真（**零预设/零 Mock 结论**）；`.epro2` / `.epru` 原生支持跨页解析、大板子电路提取、真实仿真、**原子参数 ECO 回写**（支持 `.epro2.bak` / `--out` 与往返校验）及 HTML+SVG 报告交付，新增器件/导线的拓扑修补回写面向 `.eprj3` / `.esch2` 工程。
 
 ---
 
 ## 演示视频入口
 
-- **完整功能与端到端闭环演示视频**：> _[待上传 B 站 & GitHub Release 演示视频链接 — 分镜脚本与一键演练命令见 [`docs/submission/demo_video_script.md`](docs/submission/demo_video_script.md)]_
+- **完整功能与端到端闭环实操演示视频（4 分 18 秒 · 中文配音 + 字幕）**：
+  - **Bilibili（哔哩哔哩）**：https://bili2233.cn/c3elrwy
+  - **抖音（Douyin）**：https://v.douyin.com/qCpf5ML0fcs/
+  - 分镜脚本与评委一键复现命令见 [`docs/submission/demo_video_script.md`](docs/submission/demo_video_script.md)
 
 ## 真实中文报告与可视化效果一览（100% 离线零外链实跑截图）
 
@@ -30,7 +33,11 @@
 | **经典 `1GH/1TF` AC 断环波特图与相位裕度 (`PM = 90.1°`)** | **工程改版全维度对比报告 (`qpd diff` · 尖峰 `-94.3%`)** |
 | ![AC 断环波特图与相位裕度报告](docs/assets/bode_phase_margin.png) | ![工程改版全维度对比与回归报告](docs/assets/epro2_eco_diff.png) |
 
-> 注：以上 4 张截图均为清平调离线 HTML 报告实跑原图（`<html lang="zh-CN">`，零 CDN 外链，0 NaN）；嘉立创EDA专业版 `.eext` 侧边栏「清平调」菜单真机截图将在录屏阶段一并补齐。
+**嘉立创EDA专业版（V4.1.126）原生 `.eext` 插件顶部「清平调」菜单真机实拍**：
+
+![嘉立创EDA专业版顶部清平调菜单真机截图](docs/assets/jlceda_eext_menu.png)
+
+> 注：以上截图均为清平调离线 HTML 报告与嘉立创EDA专业版真机实跑原图（`<html lang="zh-CN">`，零 CDN 外链，0 NaN）。
 
 ---
 
@@ -376,7 +383,7 @@ uv run qpd bench \
 
 ## 目标验收表（竞赛评审标准 1-to-1 映射）
 
-| 评审维度 | 核心模块与实现路径 | 可复现验证命令 | 实测验收指标（v0.9.0） |
+| 评审维度 | 核心模块与实现路径 | 可复现验证命令 | 实测验收指标（v1.0.0） |
 | :--- | :--- | :--- | :--- |
 | **1. 嘉立创 EDA 双通道深度接入与双向 ECO 闭环** | 离线通道：`src/qingpingdiao/eda/epro2_parser.py`（`.epro2`/`.epru` `DEVICE` & `FOOTPRINT` 解析 + `PCB PAD_NET` 跨页连通性重建）、`src/qingpingdiao/eda/epro2_writer.py`（`.epro2` 原生原子参数回写 + `.epro2.bak` + 往返校验）、`src/qingpingdiao/eda/eprj3_parser.py`、`src/qingpingdiao/eda/eprj3_writer.py`、`src/qingpingdiao/eda/eprj3_topology_writer.py`、`src/qingpingdiao/eda/netlist_diff.py`（注：`.epro2` 支持原生解析/子电路/仿真/原子参数回写/HTML+SVG 报告，拓扑新增回写面向 `.eprj3`/`.esch2`）<br>在线通道：`src/qingpingdiao/eda/cli_client.py` + `src/qingpingdiao/eda/detector.py`（`lceda-pro` Headless CLI：`format validate`、`SCH_Drc`、官方 `sch_SimulationEngine.pushData` 与 `sch_ManufactureData.getSimulationNetlistFile('Ngspice')`、清平调 `EdaCliClient.add_schematic_component_and_wires` 封装官方 `SCH_Source*`/`sch_*` API），离线优雅降级 | `uv run qpd inspect benchmarks/case1_power_regulator/case1_power_regulator.eprj3`<br>`uv run pytest tests/test_eprj3.py tests/test_topo_writeback.py tests/test_eda_cli.py tests/test_b1_native_sim.py tests/test_b3_snubber_bounds.py -v` | 9 套工业级案例（5 套基础基准 + 4 套 Pro 旗舰压测集）`.eprj3` 工程与 `.epro2`/`.epru` V3 归档 100% 解析；`.epro2` 与 `.eprj3` 原子参数 ECO 与拓扑回写落盘后二次重载复验 **PASS**；`lceda-pro` 4.1.126 原生 `pushData` 4 类事件实机通过，网表比对 100% 一致，离线降级全覆盖 |
 | **2. 内置 SPICE 仿真内核、大板收敛攻克与 Tier-0 持久化模型库** | `src/qingpingdiao/spice/provisioner.py`、`src/qingpingdiao/spice/runner.py`（自适应收敛重试 + `1G` 节点泄放）、`src/qingpingdiao/spice/subcircuit.py`（`extract_analog_subcircuit` BFS 385 器件大板隔离含 `INA226`/`ADS1115` 等数字芯片）、`src/qingpingdiao/spice/model_registry.py`（Tier-0 `.qpd_models/` 厂商 `.lib` 导入 + Datasheet `.subckt` 合成）、`src/qingpingdiao/spice/parasitics.py`、`src/qingpingdiao/spice/models.py`、`src/qingpingdiao/spice/convergence.py` | `uv run qpd setup-ngspice`<br>`uv run pytest tests/test_spice_runner.py tests/test_spice_models.py tests/test_v02_parasitics_opt.py -v` | 内置 `ngspice-47`；支持 `.op` / `.dc` / `.ac` / `.tran` / 三温（`-40/25/85°C`）/ 蒙特卡洛；385 器件复杂大板收敛攻克（SOT-23-5 `OPAMP_5PIN` + `INA226` 数字隔离 + 自适应收敛）；Tier-0 持久化 `.lib` 导入与 Datasheet 合成优先命中；国巨 `RT0603...` 与厚声 `0805W8F...` MPN 解码 + Tier-1 国产 `NCE*` MOSFET 模型补全 |

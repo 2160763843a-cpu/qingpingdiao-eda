@@ -65,7 +65,8 @@ uv run qpd serve-ext
 
 ## 五、演示视频与开源地址
 
-- **实操演示视频（B 站）**：`[待填入 B 站链接]`
+- **实操演示视频（B 站）**：https://bili2233.cn/c3elrwy
+- **实操演示视频（抖音）**：https://v.douyin.com/qCpf5ML0fcs/
 - **GitHub 开源仓库**：https://github.com/2160763843a-cpu/qingpingdiao-eda
 - **开源测试工程致谢**：感谢立创开源社区优秀作者的开源贡献——`星火计划-桌面HiFi功放`（CC BY 3.0）、`disnox/AxDr_L`（GPL 3.0，商用禁止）、`XM_POWER_KIT`（CC BY-NC-SA 4.0）。本仓库仅归档脱敏仿真轨迹，不包含任何第三方原工程文件。
 

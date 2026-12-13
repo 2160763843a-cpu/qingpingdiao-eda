@@ -22,13 +22,13 @@
 python extensions/jlceda-qingpingdiao/build_eext.py
 ```
 
-默认输出路径：`extensions/jlceda-qingpingdiao/dist/jlceda-qingpingdiao-0.9.0.eext`。
+默认输出路径：`extensions/jlceda-qingpingdiao/dist/jlceda-qingpingdiao-1.0.0.eext`。
 
 ### 2. 在嘉立创EDA专业版中导入插件
 
 1. 打开 **嘉立创EDA专业版**（v2.2.0 及以上）。
 2. 进入顶部菜单 **设置 → 扩展管理器 → 导入扩展**。
-3. 选择刚刚生成的 `jlceda-qingpingdiao-0.9.0.eext` 并启用插件。
+3. 选择刚刚生成的 `jlceda-qingpingdiao-1.0.0.eext` 并启用插件。
 4. 在原理图或 PCB 编辑器顶部菜单栏即可看到 **「清平调」** 菜单。
 
 ### 3. 启动清平调本地安全桥接服务
