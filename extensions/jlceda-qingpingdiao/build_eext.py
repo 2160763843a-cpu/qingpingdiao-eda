@@ -355,6 +355,9 @@ def build_eext(
         "package.json",
         "tsconfig.json",
         "README.md",
+        "CHANGELOG.md",
+        "LICENSE",
+        "images/logo.png",
         "src/index.ts",
     )
 

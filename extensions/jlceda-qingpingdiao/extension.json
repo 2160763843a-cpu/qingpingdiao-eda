@@ -23,7 +23,9 @@
     "波特图",
     "改版对比"
   ],
-  "images": {},
+  "images": {
+    "logo": "./images/logo.png"
+  },
   "homepage": "https://github.com/2160763843a-cpu/qingpingdiao-eda",
   "bugs": "https://github.com/2160763843a-cpu/qingpingdiao-eda/issues",
   "activationEvents": {},
