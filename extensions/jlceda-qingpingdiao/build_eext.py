@@ -357,7 +357,6 @@ def build_eext(
         "README.md",
         "CHANGELOG.md",
         "LICENSE",
-        "images/logo.png",
         "src/index.ts",
     )
 
@@ -366,6 +365,11 @@ def build_eext(
             src_file = root / rel
             if src_file.is_file():
                 zf.write(src_file, arcname=rel)
+        images_dir = root / "images"
+        if images_dir.is_dir():
+            for img_file in sorted(images_dir.iterdir()):
+                if img_file.is_file() and img_file.suffix.lower() in {".png", ".jpg", ".jpeg", ".gif", ".webp"}:
+                    zf.write(img_file, arcname=f"images/{img_file.name}")
         zf.writestr(entry_rel, entry_js_text.encode("utf-8"))
 
     return out_file
