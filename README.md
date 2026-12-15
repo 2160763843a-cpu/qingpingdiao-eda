@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml/badge.svg)](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml)
 ![Version](https://img.shields.io/badge/version-v1.0.0-blue)
+[![JLCEDA Marketplace](https://img.shields.io/badge/嘉立创EDA扩展广场-已正式上架-0ea5e9)](https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)
 ![Tests](https://img.shields.io/badge/pytest-381%20tests-22c55e)
 ![License](https://img.shields.io/badge/license-MIT-green)
@@ -18,11 +19,14 @@
 
 ---
 
-## 演示视频入口
+## 演示视频与官方扩展广场入口
 
+- **嘉立创EDA 官方扩展广场（已过审正式上架，客户端内搜索「清平调」一键安装）**：
+  - 官方扩展详情页：https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao
 - **完整功能与端到端闭环实操演示视频（4 分 18 秒 · 中文配音 + 字幕）**：
   - **Bilibili（哔哩哔哩）**：https://bili2233.cn/c3elrwy
   - **抖音（Douyin）**：https://v.douyin.com/qCpf5ML0fcs/
+  - **立创开源平台技术文章**：https://oshwhub.com/article/article_wyfqtcmk
   - 分镜脚本与评委一键复现命令见 [`docs/submission/demo_video_script.md`](docs/submission/demo_video_script.md)
 
 ## 真实中文报告与可视化效果一览（100% 离线零外链实跑截图）
@@ -33,9 +37,9 @@
 | **经典 `1GH/1TF` AC 断环波特图与相位裕度 (`PM = 90.1°`)** | **工程改版全维度对比报告 (`qpd diff` · 尖峰 `-94.3%`)** |
 | ![AC 断环波特图与相位裕度报告](docs/assets/bode_phase_margin.png) | ![工程改版全维度对比与回归报告](docs/assets/epro2_eco_diff.png) |
 
-**嘉立创EDA专业版（V4.1.126）原生 `.eext` 插件顶部「清平调」菜单真机实拍**：
-
-![嘉立创EDA专业版顶部清平调菜单真机截图](docs/assets/jlceda_eext_menu.png)
+| **嘉立创EDA官方扩展广场已上架详情页** | **嘉立创EDA专业版（V4.1.126）顶部「清平调」菜单真机实拍** |
+| :---: | :---: |
+| ![嘉立创EDA官方扩展广场清平调已上架](docs/assets/jlc_ext_marketplace.png) | ![嘉立创EDA专业版顶部清平调菜单真机截图](docs/assets/jlceda_eext_menu.png) |
 
 > 注：以上截图均为清平调离线 HTML 报告与嘉立创EDA专业版真机实跑原图（`<html lang="zh-CN">`，零 CDN 外链，0 NaN）。
 

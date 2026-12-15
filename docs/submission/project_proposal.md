@@ -4,6 +4,7 @@
 - **申报赛道**：**AI Agent 赛道**（单赛道申报）
 - **赛事话题**：`#嘉立创EDA AI生态热身赛` `#嘉立创EDA CLI API AI硬件开发工具生态热身赛`
 - **开源仓库**：`https://github.com/2160763843a-cpu/qingpingdiao-eda`
+- **嘉立创EDA官方扩展广场**：`https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao`（已正式过审上架）
 - **演示视频（B 站）**：`https://bili2233.cn/c3elrwy`
 - **演示视频（抖音）**：`https://v.douyin.com/qCpf5ML0fcs/`
 - **发布版本**：`v1.0.0`（正式参赛发布版）

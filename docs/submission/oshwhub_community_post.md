@@ -65,6 +65,7 @@ uv run qpd serve-ext
 
 ## 五、演示视频与开源地址
 
+- **嘉立创EDA 官方扩展广场（一键安装）**：https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao
 - **实操演示视频（B 站）**：https://bili2233.cn/c3elrwy
 - **实操演示视频（抖音）**：https://v.douyin.com/qCpf5ML0fcs/
 - **GitHub 开源仓库**：https://github.com/2160763843a-cpu/qingpingdiao-eda
