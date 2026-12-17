@@ -16,6 +16,7 @@ class PinConnection(BaseModel):
     spice_node: str
     position: tuple[int, int]
     connected: bool = True
+    no_connect: bool = False
 
 
 class SchematicComponent(BaseModel):

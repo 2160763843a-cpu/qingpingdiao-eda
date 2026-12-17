@@ -48,8 +48,35 @@ _RCL_DESIGNATOR_RE = re.compile(r"^([RCL])\d+", re.IGNORECASE)
 
 # Placeholders that indicate an unset component value
 _PLACEHOLDER_VALUES: frozenset[str] = frozenset(
-    {"", "?", "RES", "CAP", "IND", "R?", "C?", "L?", "TBD", "N/A", "NONE", "DNP"}
+    {"", "?", "RES", "CAP", "IND", "R?", "C?", "L?", "TBD", "N/A", "NONE"}
 )
+
+# Explicit Do-Not-Populate / No-Connect passive values (intentionally unpopulated, not missing)
+_DNP_COMPONENT_VALUES: frozenset[str] = frozenset(
+    {"NC", "DNP", "DNI", "NF", "NM", "OPEN", "NOT POPULATED", "空贴", "不焊"}
+)
+
+# Pin names/types that explicitly denote a No-Connect (NC/DNC) pin
+_NC_PIN_NAME_RE = re.compile(r"^(?:NC\d*|N\.?C\.?\d*|DNC\d*|NO[_\s-]?CONN(?:ECT)?)$", re.IGNORECASE)
+_NC_PIN_TYPES: frozenset[str] = frozenset({"NC", "NO_CONNECT", "NOCONNECT", "NOT_CONNECTED", "UNCONNECTED"})
+
+
+def _is_truthy_flag(value: Any) -> bool:
+    """Return True for EasyEDA Pro boolean flag values such as 'yes', 'true', '1', or True."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)):
+        return value != 0
+    if isinstance(value, str):
+        return value.strip().lower() in {"yes", "true", "1", "on"}
+    return False
+
+
+def _is_nc_pin_metadata(pin_name: str, pin_type: str) -> bool:
+    """Return True when a symbol pin's own name or electrical type marks it as NC/DNC."""
+    if pin_type and pin_type.strip().upper() in _NC_PIN_TYPES:
+        return True
+    return bool(pin_name and _NC_PIN_NAME_RE.fullmatch(pin_name.strip()))
 
 _SI_MULTIPLIERS: dict[str, float] = {
     "f": 1e-15,
@@ -417,6 +444,8 @@ def _parse_single_sheet(
     attrs_by_parent: dict[str, dict[str, tuple[int, dict[str, Any]]]] = {}
     components_raw: list[tuple[str, dict[str, Any]]] = []
     wires: dict[str, list[tuple[tuple[int, int], tuple[int, int]]]] = {}
+    no_connect_parent_ids: set[str] = set()
+    no_connect_points: set[tuple[int, int]] = set()
 
     for rec in sch_page.records:
         rtype = rec.head.get("type")
@@ -429,6 +458,21 @@ def _parse_single_sheet(
             key = body.get("key")
             if isinstance(key, str) and key:
                 attrs_by_parent.setdefault(parent_id, {})[key] = (rec.line_index, body)
+                if key.strip().upper() == "NO_CONNECT" and _is_truthy_flag(body.get("value")):
+                    no_connect_parent_ids.add(parent_id)
+                    if body.get("x") is not None and body.get("y") is not None:
+                        try:
+                            no_connect_points.add(
+                                (round(float(body["x"])), round(float(body["y"])))
+                            )
+                        except (TypeError, ValueError):
+                            pass
+        elif rtype in {"NO_CONNECT", "NOCONNECT", "NOT_CONNECTED"} and isinstance(body, dict):
+            if body.get("x") is not None and body.get("y") is not None:
+                try:
+                    no_connect_points.add((round(float(body["x"])), round(float(body["y"]))))
+                except (TypeError, ValueError):
+                    pass
         elif rtype == "COMPONENT" and isinstance(body, dict):
             components_raw.append((str(rec.head.get("id") or ""), body))
         elif rtype == "LINE" and isinstance(body, dict) and body.get("lineGroup"):
@@ -689,6 +733,12 @@ def _parse_single_sheet(
             is_conn = (wpt in connected_points) or (pin_coords_count.get(wpt, 0) > 1)
             spice_node = sanitize_spice_node(net_name)
 
+            pin_parent_id = f"{part['id']}-{sym_pin.pin_id}" if sym_pin.pin_id else ""
+            is_no_connect = (
+                (bool(pin_parent_id) and pin_parent_id in no_connect_parent_ids)
+                or (wpt in no_connect_points)
+                or _is_nc_pin_metadata(sym_pin.name, sym_pin.pin_type)
+            )
             pin_conns.append(
                 PinConnection(
                     pin_number=sym_pin.number,
@@ -698,6 +748,7 @@ def _parse_single_sheet(
                     spice_node=spice_node,
                     position=wpt,
                     connected=is_conn,
+                    no_connect=is_no_connect,
                 )
             )
 
@@ -746,8 +797,12 @@ def _parse_single_sheet(
         components.append(comp)
 
         # Static check: missing or unparseable value on passive R/C/L components
-        if _RCL_DESIGNATOR_RE.match(comp.designator) and (
-            comp.value.strip().upper() in _PLACEHOLDER_VALUES or comp.numeric_value is None
+        # (explicit NC/DNP/DNI unpopulated markers are intentional and skipped)
+        val_upper = comp.value.strip().upper()
+        if (
+            _RCL_DESIGNATOR_RE.match(comp.designator)
+            and val_upper not in _DNP_COMPONENT_VALUES
+            and (val_upper in _PLACEHOLDER_VALUES or comp.numeric_value is None)
         ):
                 issues.append(
                     StaticIssue(
@@ -766,8 +821,11 @@ def _parse_single_sheet(
         net.members.sort()
 
     # Static check: floating pins (unconnected, or dangling unnamed stub wire with 1 pin)
+    # Pins explicitly marked with EDA NO_CONNECT ('X') or named NC/DNC are exempt.
     for comp in components:
         for pin in comp.pins:
+            if pin.no_connect:
+                continue
             net_obj = nets.get(pin.net_name)
             is_unnamed_dangling = (
                 pin.net_name not in explicit_net_names

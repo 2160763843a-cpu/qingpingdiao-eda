@@ -138,11 +138,21 @@ def _check_fatal_wiring(schematic: SchematicModel) -> list[TopologyFinding]:
             pin_label = (issue.pin or "").strip()
             comp_obj = schematic.get_component(issue.component) if issue.component else None
             pin_name = ""
+            is_nc_pin = False
             if comp_obj and pin_label:
                 for p in comp_obj.pins:
                     if p.pin_number == pin_label or p.pin_name == pin_label:
                         pin_name = p.pin_name
+                        is_nc_pin = bool(p.no_connect) or bool(
+                            re.fullmatch(
+                                r"(?:NC\d*|N\.?C\.?\d*|DNC\d*|NO[_\s-]?CONN(?:ECT)?)",
+                                (p.pin_name or "").strip(),
+                                re.IGNORECASE,
+                            )
+                        )
                         break
+            if is_nc_pin:
+                continue
             is_severe = (
                 issue.severity == "error"
                 or bool(_CRITICAL_PIN_RE.match(pin_name))
