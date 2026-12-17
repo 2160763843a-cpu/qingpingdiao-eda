@@ -133,7 +133,7 @@ async function ensureBridgeReady() {
     }
     if (health.version && isVersionOlder(health.version, MIN_BACKEND_VERSION)) {
       showToast(
-        `检测到本地后端版本 v${health.version} 低于推荐版本 v${MIN_BACKEND_VERSION}，请在仓库目录运行 git pull && uv sync 并重启 qpd serve-ext。`,
+        `检测到本地后端版本 v${health.version} 低于推荐版本 v${MIN_BACKEND_VERSION}，请运行 pip install -U qingpingdiao（或 git pull && uv sync）并重启 qpd serve-ext。`,
         'warn',
         7
       );
@@ -144,7 +144,7 @@ async function ensureBridgeReady() {
     return true;
   } catch {
     showToast(
-      `未连接到清平调本地桥接服务（127.0.0.1:49630）。请先按指南安装并运行 qpd serve-ext：${REPO_GUIDE_URL}`,
+      `未连接到清平调本地桥接服务（127.0.0.1:49630）。请先在终端运行：pip install qingpingdiao && qpd serve-ext（详见 ${REPO_GUIDE_URL}）`,
       'error',
       8
     );

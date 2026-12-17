@@ -1,10 +1,10 @@
 # 清平调 · QingPingDiao
 
 [![CI](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml/badge.svg)](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-v1.1.0-blue)
+[![PyPI](https://img.shields.io/pypi/v/qingpingdiao?color=blue&label=PyPI)](https://pypi.org/project/qingpingdiao/)
 [![JLCEDA Marketplace](https://img.shields.io/badge/嘉立创EDA扩展广场-已正式上架-0ea5e9)](https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)
-![Tests](https://img.shields.io/badge/pytest-381%20tests-22c55e)
+![Tests](https://img.shields.io/badge/pytest-430%2B%20tests-22c55e)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 **参赛赛道：AI Agent 赛道** | `#嘉立创EDA AI生态热身赛` `#嘉立创EDA CLI API AI硬件开发工具生态热身赛`
@@ -21,6 +21,7 @@
 
 ## 演示视频与官方扩展广场入口
 
+- **PyPI 一键安装（无需 `git clone`）**：`pip install qingpingdiao` 或 `uvx --from qingpingdiao qpd serve-ext`（https://pypi.org/project/qingpingdiao/ ）
 - **嘉立创EDA 官方扩展广场（已过审正式上架，客户端内搜索「清平调」一键安装）**：
   - 官方扩展详情页：https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao
 - **完整功能与端到端闭环实操演示视频（4 分 18 秒 · 中文配音 + 字幕）**：
@@ -180,6 +181,17 @@ flowchart TB
 ---
 
 ## 快速开始
+
+### 方式一：PyPI 一键安装（推荐，无需克隆仓库）
+
+```bash
+pip install qingpingdiao
+qpd serve-ext
+# 或免安装直接运行（需 uv）：
+uvx --from qingpingdiao qpd serve-ext
+```
+
+### 方式二：源码安装（适合二次开发）
 
 ### 1. 安装依赖与环境初始化
 

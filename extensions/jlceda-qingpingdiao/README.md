@@ -64,8 +64,17 @@
 2. 在插件配置中确保勾选 **「允许外部交互」** 与 **「显示在顶部菜单」**。
 
 ### 2. 安装并启动清平调本地安全桥接服务
-开源仓库地址：https://github.com/2160763843a-cpu/qingpingdiao-eda
 
+**方式一：PyPI 一键安装（推荐，无需克隆仓库）**
+```bash
+pip install qingpingdiao
+qpd serve-ext
+# 或免安装直接运行（需 uv）：
+uvx --from qingpingdiao qpd serve-ext
+```
+PyPI 主页：https://pypi.org/project/qingpingdiao/
+
+**方式二：从 GitHub 源码运行**
 ```bash
 git clone https://github.com/2160763843a-cpu/qingpingdiao-eda.git
 cd qingpingdiao-eda
@@ -75,8 +84,8 @@ uv run qpd serve-ext
 
 服务默认仅监听本机回环地址 `http://127.0.0.1:49630`（不对外网暴露），所有仿真与报告均在本地离线执行。启动后即可在嘉立创EDA专业版顶部点击 **「清平调」** 菜单一键运行分析并查看中文交互报告。
 
-> **已安装用户升级后端（v1.0.1 NC 标识识别等最新修复）**：
+> **已安装用户升级后端至 v1.1.0**：
 > ```bash
-> git pull && uv sync
-> uv run qpd serve-ext
+> pip install -U qingpingdiao
+> qpd serve-ext
 > ```
