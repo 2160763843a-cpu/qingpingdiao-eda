@@ -24,6 +24,19 @@ _BUNDLED_INDEX_JS = r"""var edaEsbuildExportName = (() => {
 'use strict';
 
 const BRIDGE_BASE_URL = 'http://127.0.0.1:49630';
+const MIN_BACKEND_VERSION = '1.1.0';
+const REPO_GUIDE_URL = 'https://github.com/2160763843a-cpu/qingpingdiao-eda';
+
+function isVersionOlder(current, minimum) {
+  const parse = (v) => String(v || '0.0.0').replace(/^v/i, '').split('.').map((n) => parseInt(n, 10) || 0);
+  const a = parse(current);
+  const b = parse(minimum);
+  for (let i = 0; i < 3; i += 1) {
+    if ((a[i] || 0) < (b[i] || 0)) return true;
+    if ((a[i] || 0) > (b[i] || 0)) return false;
+  }
+  return false;
+}
 
 function showToast(message, level = 'info', durationSec = 4) {
   if (typeof eda !== 'undefined' && eda && eda.sys_Message && eda.sys_Message.showToastMessage) {
@@ -118,15 +131,22 @@ async function ensureBridgeReady() {
       showToast('清平调本地桥接状态异常，请检查 qpd serve-ext 终端日志。', 'error', 5);
       return false;
     }
+    if (health.version && isVersionOlder(health.version, MIN_BACKEND_VERSION)) {
+      showToast(
+        `检测到本地后端版本 v${health.version} 低于推荐版本 v${MIN_BACKEND_VERSION}，请在仓库目录运行 git pull && uv sync 并重启 qpd serve-ext。`,
+        'warn',
+        7
+      );
+    }
     if (health.ngspice_ready === false) {
       showToast('已连接清平调服务，但未检测到 ngspice，请先运行 qpd doctor。', 'warn', 5);
     }
     return true;
   } catch {
     showToast(
-      '未连接到清平调本地桥接服务（127.0.0.1:49630），请先在终端运行：qpd serve-ext',
+      `未连接到清平调本地桥接服务（127.0.0.1:49630）。请先按指南安装并运行 qpd serve-ext：${REPO_GUIDE_URL}`,
       'error',
-      6
+      8
     );
     return false;
   }

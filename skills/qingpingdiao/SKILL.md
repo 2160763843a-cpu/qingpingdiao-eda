@@ -10,7 +10,7 @@ description: >-
   Codex, OpenCode, or Antigravity.
 ---
 
-# 清平调 · QingPingDiao Agent Skill (`v1.0.0`)
+# 清平调 · QingPingDiao Agent Skill (`v1.1.0`)
 
 Use this skill when working with **JLCEDA Pro / EasyEDA Pro** hardware projects (`.epro2`, `.epru`, `.eprj3`, `.esch2`, `.epcb2`). All measurements, risk rankings, and waveforms MUST come from real parsed schematics and real `ngspice` simulations — never fabricate or mock electrical metrics.
 

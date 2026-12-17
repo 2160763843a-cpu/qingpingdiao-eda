@@ -100,5 +100,6 @@ class SimulationResult(BaseModel):
     branch_stresses: list[BranchStress] = Field(default_factory=list)
     convergence_attempts: list[ConvergenceAttempt] = Field(default_factory=list)
     corners: dict[str, dict[str, list[float]]] = Field(default_factory=dict)
+    skipped_unparsed: list[str] = Field(default_factory=list)
     raw_stdout: str = ""
     error: str | None = None

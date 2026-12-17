@@ -8,12 +8,17 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Install ngspice simulator
+      - name: Install ngspice simulator (Linux)
+        if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y ngspice
@@ -28,12 +33,21 @@ jobs:
           uv python install 3.11
           uv sync --extra dev
 
+      - name: Provision ngspice simulator (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install ngspice -y --no-progress
+          $ng = Get-ChildItem -Path "C:\tools","C:\Program Files","C:\ProgramData\chocolatey" -Filter "ngspice_con.exe" -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
+          if ($ng) { $ng.DirectoryName | Out-File -FilePath $env:GITHUB_PATH -Encoding utf8 -Append }
+
       - name: Run ruff lint check
-        run: uv run ruff check src tests examples
+        run: uv run ruff check src tests examples extensions
 
       - name: Run full pytest suite
         env:
           NO_COLOR: "1"
+          TERM: "dumb"
           COLUMNS: "160"
         run: uv run pytest -v
 
@@ -41,4 +55,4 @@ jobs:
         run: uv run python examples/rc_filter_closed_loop.py
 
       - name: Verify benchmark pipeline (dry-run)
-        run: uv run qpd bench --models benchmarks/models.example.yaml --cases benchmarks/cases.yaml --out /tmp/qpd_dry --dry-run
+        run: uv run qpd bench --models benchmarks/models.example.yaml --cases benchmarks/cases.yaml --out "${{ runner.temp }}/qpd_dry" --dry-run

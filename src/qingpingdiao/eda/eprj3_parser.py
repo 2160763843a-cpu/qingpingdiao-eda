@@ -51,10 +51,7 @@ _PLACEHOLDER_VALUES: frozenset[str] = frozenset(
     {"", "?", "RES", "CAP", "IND", "R?", "C?", "L?", "TBD", "N/A", "NONE"}
 )
 
-# Explicit Do-Not-Populate / No-Connect passive values (intentionally unpopulated, not missing)
-_DNP_COMPONENT_VALUES: frozenset[str] = frozenset(
-    {"NC", "DNP", "DNI", "NF", "NM", "OPEN", "NOT POPULATED", "空贴", "不焊"}
-)
+from qingpingdiao.eda.constants import DNP_COMPONENT_VALUES as _DNP_COMPONENT_VALUES
 
 # Pin names/types that explicitly denote a No-Connect (NC/DNC) pin
 _NC_PIN_NAME_RE = re.compile(r"^(?:NC\d*|N\.?C\.?\d*|DNC\d*|NO[_\s-]?CONN(?:ECT)?)$", re.IGNORECASE)
@@ -79,15 +76,63 @@ _SMD_RES_YAGEO_SHORT_RE = re.compile(
 _SMD_CAP_MPN_RES = (
     # Samsung CL series: CL05A105KA5NQNC, CL10B104KB8NNNC, CL21A106KAYNNNE
     re.compile(r"^CL\d{2}[A-Z](\d{3}|\dR\d)[A-Z]", re.IGNORECASE),
-    # Fenghua FCC / FH / 0603B104K500NT / CGA0805X5R106K500MT
-    re.compile(r"^(?:FCC|FH|CGA)?(?:0201|0402|0603|0805|1206|1210)[A-Z0-9]{1,4}?(\d{3}|\dR\d)[A-Z]", re.IGNORECASE),
+    # Fenghua FCC / FH / 0603B104K500NT / CGA0805X5R106K500MT / CAI0603C0G120J500JT
+    re.compile(r"^(?:FCC|FH|CGA|CAI|TCC|HGC)?(?:0201|0402|0603|0805|1206|1210)[A-Z0-9]{1,4}?(\d{3}|\dR\d)[A-Z]", re.IGNORECASE),
+    # Walsin / FH FN series: FN18X103K500PSG
+    re.compile(r"^FN\d{2}[A-Z](\d{3}|\dR\d)[A-Z]", re.IGNORECASE),
     # Yageo CC series: CC0603KRX7R9BB104, CC0805KRX7R9BB104
     re.compile(r"^CC(?:0201|0402|0603|0805|1206|1210)[A-Z0-9]{4,9}?(\d{3}|\dR\d)(?:$|[A-Z])", re.IGNORECASE),
     # Murata GRM series: GRM155R71C104KA88D
     re.compile(r"^GRM\d{2,3}[A-Z0-9]{3,5}(\d{3}|\dR\d)[A-Z]", re.IGNORECASE),
     # TDK C-series: C1608X7R1H104K080AA
     re.compile(r"^C(?:0603|1005|1608|2012|3216)[A-Z0-9]{4,6}(\d{3}|\dR\d)[A-Z]", re.IGNORECASE),
+    # SMD aluminum electrolytic (EIA pF code): HV1H476M0607PZ (47uF), RV1E107M
+    re.compile(r"^(?:HV|RV|EM|VT|MV|EV)\d[A-Z](\d{3})[A-Z]", re.IGNORECASE),
 )
+# Radial aluminum electrolytic with direct uF value: MA50V100M8X12 (100uF 50V)
+_ALUM_CAP_DIRECT_UF_RE = re.compile(
+    r"^[A-Z]{2,4}\d{1,3}V(\d+(?:\.\d+)?)M\d+X\d+", re.IGNORECASE
+)
+# Official plaintext parameter extractor for DEVICE Value / LCSC Part Name
+_PLAINTEXT_RES_RE = re.compile(
+    r"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*(Meg|MEG|M|k|K|m)?\s*(?:Ω|ohms?|Ohm)\b",
+    re.IGNORECASE,
+)
+_PLAINTEXT_CAP_RE = re.compile(
+    r"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*(p|n|u|µ|μ|m)?\s*F\b",
+    re.IGNORECASE,
+)
+_PLAINTEXT_IND_RE = re.compile(
+    r"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*(p|n|u|µ|μ|m)?\s*H\b",
+    re.IGNORECASE,
+)
+
+
+def extract_plaintext_passive_value(text: str, designator: str = "") -> float | None:
+    """Extract official plaintext R/C/L value from DEVICE Value or LCSC Part Name."""
+    raw = (text or "").strip()
+    if not raw:
+        return None
+    m_des = _RCL_DESIGNATOR_RE.match((designator or "").strip())
+    if not m_des:
+        return None
+    kind = m_des.group(1).upper()
+    pat = _PLAINTEXT_RES_RE if kind == "R" else (_PLAINTEXT_CAP_RE if kind == "C" else _PLAINTEXT_IND_RE)
+    m = pat.search(raw)
+    if not m:
+        return None
+    num_s, unit_s = m.group(1), (m.group(2) or "")
+    try:
+        val = parse_engineering_value(f"{num_s}{unit_s}")
+    except ValueError:
+        return None
+    if kind == "R" and 0.0 < val <= 1e9:
+        return val
+    if kind == "C" and 1e-13 <= val <= 1.0:
+        return val
+    if kind == "L" and 1e-12 <= val <= 10.0:
+        return val
+    return None
 _SMD_IND_MPN_RE = re.compile(
     r"(?:[-_S])(\d+R\d+|\d{3})(?:[-_]?[A-Z]{1,3})?$",
     re.IGNORECASE,
@@ -177,6 +222,14 @@ def decode_smd_mpn_value(mpn: str, designator: str = "") -> float | None:
                 val = _decode_eia_code(m_c.group(1), 1e-12)  # EIA cap code is in pF
                 if val is not None and 1e-13 <= val <= 1e-1:
                     return val
+        m_al = _ALUM_CAP_DIRECT_UF_RE.match(token)
+        if m_al:
+            try:
+                val = float(m_al.group(1)) * 1e-6
+                if 1e-7 <= val <= 1.0:
+                    return val
+            except ValueError:
+                pass
         return None
 
     if kind == "L":
@@ -739,7 +792,8 @@ def _parse_single_sheet(
             if v is not None and str(v) != "":
                 attr_map[k] = str(v)
 
-        dev_title = str(devices.get(device_uuid, {}).get("title") or "") if device_uuid else ""
+        dev_info = devices.get(device_uuid, {}) if device_uuid else {}
+        dev_title = str(dev_info.get("title") or "")
         extra_refs = {
             "Manufacturer Part": mfr_part,
             "Supplier Part": sup_part,
@@ -775,6 +829,31 @@ def _parse_single_sheet(
                 spice_val = format_spice_value(numeric_val)
             except ValueError:
                 pass
+        # 1) Prefer official plaintext parameters from DEVICE Value / LCSC Part Name / component attrs
+        if numeric_val is None:
+            for pt_cand in (
+                attr_map.get("Value", ""),
+                attr_map.get("LCSC Part Name", ""),
+                str(dev_info.get("Value") or ""),
+                str(dev_info.get("LCSC Part Name") or ""),
+                str(dev_info.get("Resistance") or ""),
+                str(dev_info.get("Capacitance") or ""),
+                str(dev_info.get("Inductance") or ""),
+                str(dev_info.get("Description") or ""),
+                value_str,
+            ):
+                if not pt_cand:
+                    continue
+                try:
+                    numeric_val = parse_engineering_value(pt_cand)
+                except ValueError:
+                    numeric_val = extract_plaintext_passive_value(pt_cand, designator)
+                if numeric_val is not None:
+                    spice_val = format_spice_value(numeric_val)
+                    if not value_str:
+                        value_str = spice_val
+                    break
+        # 2) Fallback to SMD MPN decoder
         if numeric_val is None:
             for candidate in (value_str, mfr_part, dev_title, sym_info.title if sym_info else ""):
                 decoded = decode_smd_mpn_value(candidate, designator)

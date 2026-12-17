@@ -1146,10 +1146,14 @@ def multidomain_cmd(
         render_multidomain_html,
         run_multidomain_op_with_fallback,
     )
-    from qingpingdiao.mcp_server import (
-        _build_multidomain_op_request,
-        _load_optional_pcb,
-        _pick_primary_pdn_rail,
+    from qingpingdiao.pipelines import (
+        build_multidomain_op_request as _build_multidomain_op_request,
+    )
+    from qingpingdiao.pipelines import (
+        load_optional_pcb as _load_optional_pcb,
+    )
+    from qingpingdiao.pipelines import (
+        pick_primary_pdn_rail as _pick_primary_pdn_rail,
     )
 
     if not project_path.exists():
@@ -1255,7 +1259,11 @@ def multidomain_cmd(
             f"{pcb_model.track_count} 铜线, {pcb_model.via_count} 过孔 ({pcb_model.pcb_name or Path(pcb_model.pcb_path).name})",
         )
     th_color = status_style.get(thermal.status, "white")
-    hottest = f"{thermal.hottest_designator} ({thermal.max_junction_temp_c:.1f} °C)" if thermal.hottest_designator else "-"
+    hottest = (
+        f"{thermal.hottest_designator} ({thermal.max_junction_temp_c:.1f} °C)"
+        if thermal.hottest_designator and thermal.max_junction_temp_c is not None
+        else "-"
+    )
     summary_tbl.add_row(
         f"热-电结温审计 (Ta={ambient_c:g}°C)",
         f"[{th_color}]{thermal.status}[/{th_color}] | 最高结温 {hottest} | 总功耗 {thermal.total_power_w * 1e3:.1f} mW",

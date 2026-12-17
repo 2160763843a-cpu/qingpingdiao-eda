@@ -29,7 +29,7 @@ from qingpingdiao.spice.schemas import (
 if TYPE_CHECKING:
     from qingpingdiao.spice.runner import NgspiceRunner
 
-DomainStatus = Literal["PASS", "WARN", "FAIL"]
+DomainStatus = Literal["PASS", "WARN", "FAIL", "N/A"]
 ThermalCategory = Literal["ldo", "mosfet", "diode", "resistor"]
 
 # ---------------------------------------------------------------------------
@@ -86,7 +86,7 @@ _ELECTROLYTIC_RE = re.compile(
     re.IGNORECASE,
 )
 
-_DNP_VALUES = frozenset({"NC", "DNP", "DNI", "NF", "NM", "OPEN", "NOT POPULATED", "空贴", "不焊"})
+from qingpingdiao.eda.constants import DNP_COMPONENT_VALUES as _DNP_VALUES
 
 _CORE_RAIL_RE = re.compile(
     r"(?:^|[_\-\s+])(?:"
@@ -170,10 +170,10 @@ class ThermalAuditResult(BaseModel):
     """全板/子电路热-电结温审计汇总结果。"""
 
     ambient_temp_c: float = 85.0
-    max_junction_temp_c: float = 0.0
+    max_junction_temp_c: float | None = None
     hottest_designator: str | None = None
     total_power_w: float = 0.0
-    status: DomainStatus = "PASS"
+    status: DomainStatus = "N/A"
     fail_count: int = 0
     warn_count: int = 0
     pass_count: int = 0
@@ -596,6 +596,22 @@ def analyze_junction_thermal(
     ambient_temp_c: float = 85.0,
 ) -> ThermalAuditResult:
     """基于真实 ngspice 工作点电压/支路电流与封装热阻 RθJA 计算器件结温 Tj。"""
+    if not sim_result.ok:
+        return ThermalAuditResult(
+            ambient_temp_c=ambient_temp_c,
+            max_junction_temp_c=None,
+            hottest_designator=None,
+            total_power_w=0.0,
+            status="N/A",
+            fail_count=0,
+            warn_count=0,
+            pass_count=0,
+            components=[],
+            summary=(
+                f"直流工作点仿真未收敛，无法计算有效器件功耗与结温（环温 {ambient_temp_c:g}°C）。"
+            ),
+            recommendations=[],
+        )
     op_v = sim_result.op_voltages or {}
     stress_map: dict[str, BranchStress] = {
         s.designator.strip().upper(): s for s in (sim_result.branch_stresses or [])
@@ -749,10 +765,10 @@ def analyze_junction_thermal(
     warn_n = sum(1 for x in items if x.status == "WARN")
     pass_n = sum(1 for x in items if x.status == "PASS")
     total_p = round(sum(x.power_w for x in items), 6)
-    max_tj = items[0].junction_temp_c if items else ambient_temp_c
+    max_tj: float | None = items[0].junction_temp_c if items else None
     hottest = items[0].designator if items else None
 
-    overall: DomainStatus = "PASS"
+    overall: DomainStatus = "N/A" if not items else "PASS"
     if fail_n > 0:
         overall = "FAIL"
     elif warn_n > 0:
@@ -2160,6 +2176,7 @@ def _status_badge_html(status: DomainStatus) -> str:
         "FAIL": ("#7f1d1d", "#fecaca", "不达标 (FAIL)"),
         "WARN": ("#78350f", "#fde68a", "告警 (WARN)"),
         "PASS": ("#064e3b", "#6ee7b7", "通过 (PASS)"),
+        "N/A": ("#334155", "#cbd5e1", "未收敛 / 无数据 (N/A)"),
     }
     bg, fg, label = styles[status]
     return (
@@ -2189,9 +2206,14 @@ def render_multidomain_html(
     # --- KPI cards ---
     kpis: list[str] = []
     if thermal is not None:
-        tj_color = "#f87171" if thermal.status == "FAIL" else ("#facc15" if thermal.status == "WARN" else "#34d399")
+        tj_color = (
+            "#f87171"
+            if thermal.status == "FAIL"
+            else ("#facc15" if thermal.status == "WARN" else ("#94a3b8" if thermal.status == "N/A" else "#34d399"))
+        )
+        tj_text = f"{thermal.max_junction_temp_c:.1f} °C" if thermal.max_junction_temp_c is not None else "—"
         kpis.append(
-            f'<div class="kpi"><div class="kpi-val" style="color:{tj_color};">{thermal.max_junction_temp_c:.1f} °C</div>'
+            f'<div class="kpi"><div class="kpi-val" style="color:{tj_color};">{tj_text}</div>'
             f'<div class="kpi-lbl">最高估算结温 Tj（环温 {thermal.ambient_temp_c:g}°C）</div></div>'
         )
         kpis.append(

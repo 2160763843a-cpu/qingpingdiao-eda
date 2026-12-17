@@ -1,7 +1,7 @@
 # 清平调 · QingPingDiao
 
 [![CI](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml/badge.svg)](https://github.com/2160763843a-cpu/qingpingdiao-eda/actions/workflows/ci.yml)
-![Version](https://img.shields.io/badge/version-v1.0.0-blue)
+![Version](https://img.shields.io/badge/version-v1.1.0-blue)
 [![JLCEDA Marketplace](https://img.shields.io/badge/嘉立创EDA扩展广场-已正式上架-0ea5e9)](https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)
 ![Tests](https://img.shields.io/badge/pytest-381%20tests-22c55e)
@@ -15,7 +15,7 @@
 
 ### 核心定位：清平调 = 嘉立创EDA 缺失的原生仿真引擎
 
-面向 **嘉立创EDA专业版（JLCEDA Pro 4.1.118+，已实测 4.1.126.e878aa07）** 的 AI 驱动原生电路仿真、零配置全板主动审计、多物理域（热-电结温/多轨 PDN/EMI）与 AC 断环环路稳定性分析、工程改版对比及 JLCEDA Pro `.eext` 插件 Agent（当前版本：`v1.0.0`）。清平调将嘉立创EDA专业版官方仿真接口（`eda.sch_SimulationEngine.pushData` 结果回推与 GUI 画布下 `eda.sch_ManufactureData.getSimulationNetlistFile('Ngspice')` 网表导出）、JLCEDA Pro `.eext` 菜单栏插件与内置 `ngspice-47` 仿真内核、Tier-0 持久化模型库、无 GUI 离线 `.epro2`/`.epru` 与 `.eprj3`/`.esch2`/`.epcb2` 解析及原子 ECO 回写深度打通，形成“全板审计/子电路提取 → 真实 SPICE 仿真 → 多物理域热/多轨 PDN/EMI + 环路稳定性波特图 → 交互式 SVG 根因定位 → E 系列/SOA 调优 → 原子 ECO + 改版对比报告 + 固件校准补丁 + 立创基础库 BOM 导出”的完整闭环。**真实仿真红线与格式边界透明说明**：所有诊断、风险排序与波形均来自真实解析的嘉立创工程与真实 `ngspice` 仿真（**零预设/零 Mock 结论**）；`.epro2` / `.epru` 原生支持跨页解析、大板子电路提取、真实仿真、**原子参数 ECO 回写**（支持 `.epro2.bak` / `--out` 与往返校验）及 HTML+SVG 报告交付，新增器件/导线的拓扑修补回写面向 `.eprj3` / `.esch2` 工程。
+面向 **嘉立创EDA专业版（JLCEDA Pro 4.1.118+，已实测 4.1.126.e878aa07）** 的 AI 驱动原生电路仿真、零配置全板主动审计、多物理域（热-电结温/多轨 PDN/EMI）与 AC 断环环路稳定性分析、工程改版对比及 JLCEDA Pro `.eext` 插件 Agent（当前版本：`v1.1.0`）。清平调将嘉立创EDA专业版官方仿真接口（`eda.sch_SimulationEngine.pushData` 结果回推与 GUI 画布下 `eda.sch_ManufactureData.getSimulationNetlistFile('Ngspice')` 网表导出）、JLCEDA Pro `.eext` 菜单栏插件与内置 `ngspice-47` 仿真内核、Tier-0 持久化模型库、无 GUI 离线 `.epro2`/`.epru` 与 `.eprj3`/`.esch2`/`.epcb2` 解析及原子 ECO 回写深度打通，形成“全板审计/子电路提取 → 真实 SPICE 仿真 → 多物理域热/多轨 PDN/EMI + 环路稳定性波特图 → 交互式 SVG 根因定位 → E 系列/SOA 调优 → 原子 ECO + 改版对比报告 + 固件校准补丁 + 立创基础库 BOM 导出”的完整闭环。**真实仿真红线与格式边界透明说明**：所有诊断、风险排序与波形均来自真实解析的嘉立创工程与真实 `ngspice` 仿真（**零预设/零 Mock 结论**）；`.epro2` / `.epru` 原生支持跨页解析、大板子电路提取、真实仿真、**原子参数 ECO 回写**（支持 `.epro2.bak` / `--out` 与往返校验）及 HTML+SVG 报告交付，新增器件/导线的拓扑修补回写面向 `.eprj3` / `.esch2` 工程。
 
 ---
 

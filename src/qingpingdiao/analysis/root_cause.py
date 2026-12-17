@@ -12,12 +12,14 @@ from qingpingdiao.analysis.schemas import (
     MonteCarloYieldReport,
     SensitivityItem,
 )
+from qingpingdiao.eda.constants import DNP_COMPONENT_VALUES
 from qingpingdiao.eda.eprj3_parser import format_spice_value, parse_engineering_value
 from qingpingdiao.eda.models import SchematicComponent, SchematicModel
 from qingpingdiao.spice.runner import NgspiceRunner
 from qingpingdiao.spice.schemas import (
     ModelResolutionReport,
     SimulationRequest,
+    SimulationResult,
 )
 
 _PASSIVE_PREFIXES = frozenset({"R", "C", "L"})
@@ -93,9 +95,9 @@ def _component_nominal_value(
                 continue
             if parsed is not None and parsed > 0:
                 return float(parsed)
-    # Match runner.py fallback for unlabelled footprints like 'Res_0603'
-    if passive_kind == "R" and comp.value and comp.value.strip().upper() not in {"NC", "DNP", "DNI"}:
-        return 10000.0
+    if comp.value and comp.value.strip().upper() in DNP_COMPONENT_VALUES:
+        return None
+    # Strictly avoid fabricating silent default values (e.g. 10k) for unparsed passives.
     return None
 
 
@@ -121,15 +123,17 @@ def rank_sensitivity(
     *,
     max_params: int | None = None,
     time_budget_s: float | None = None,
+    base_sim: SimulationResult | None = None,
 ) -> list[SensitivityItem]:
     """Perturb passive R/C/L by ±``perturb_pct``% and rank by ``abs(impact_delta)``.
 
     When ``max_params`` or ``time_budget_s`` is provided, candidates connected directly
     to ``metric_target.node`` are prioritized so large boards stay fast and responsive.
+    Pass ``base_sim`` to reuse a precomputed nominal simulation when available.
     """
     t_start = time.monotonic()
-    base_sim = runner.run_schematic(schematic, resolved, base_request)
-    base_evals = evaluate_targets(base_sim, [metric_target])
+    effective_base = base_sim if base_sim is not None else runner.run_schematic(schematic, resolved, base_request)
+    base_evals = evaluate_targets(effective_base, [metric_target])
     if not base_evals or math.isnan(base_evals[0].measured):
         return []
     base_val = base_evals[0].measured

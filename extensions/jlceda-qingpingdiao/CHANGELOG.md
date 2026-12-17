@@ -1,5 +1,14 @@
 # 更新日志（CHANGELOG）
 
+## 1.1.0 (2026-12-17)
+
+### 正确性红线与后端版本同步
+- **杜绝“未收敛却判 PASS”**：热分析在直流工作点未收敛或无有效发热器件时改为返回灰色 `N/A（未收敛 / 无数据）` 状态与 `max_junction_temp_c=None`，不再默认显示 `PASS` 与环境温度。
+- **零静默猜值仿真**：移除 `ngspice` 网表生成器与灵敏度分析中对未解析无源阻容感的 `10k / 100n / 10u` 静默兜底，改为显式跳过并记录至 `SimulationResult.skipped_unparsed`。
+- **优先读取官方明文参数 + 扩展 MPN 解码**：解析器优先从 `DEVICE` 的 `Value` / `LCSC Part Name` / `Resistance` / `Capacitance` / `Inductance` / `Description` 提取官方明文阻容值，再辅以贴片料号解码（新增华新/天二/风华 `FN`/`CAI`/`TCC`/`HGC` 与铝电解 `HV`/`MA` 等系列）。
+- **插件前端自动检测后端版本**：调用 `/health` 后自动比对后端版本，若低于 `v1.1.0` 将弹出升级提示；断连提示补充 GitHub 安装指引链接。
+- **Windows CI 与架构去重**：CI 新增 `windows-latest` 双平台矩阵与 `extensions` lint；抽取公共 `pipelines.py` 消除 CLI/MCP/桥接重复函数，并在 `rank_sensitivity` 中支持复用基准仿真 `base_sim`。
+
 ## 1.0.2 (2026-12-17)
 
 ### 真板兼容与性能大幅加固（需同步更新本地后端 `git pull && uv sync`）

@@ -26,6 +26,7 @@ from qingpingdiao.eda.epcb2_parser import PcbParasiticModel, parse_epcb2
 from qingpingdiao.eda.eprj3_parser import (
     _parse_single_sheet,
     decode_smd_mpn_value,
+    extract_plaintext_passive_value,
     format_spice_value,
     is_ground_net,
     parse_engineering_value,
@@ -494,6 +495,28 @@ def parse_epro2_project(
             num_val = parse_engineering_value(raw_value) if raw_value else None
         except ValueError:
             num_val = None
+        # 1) Prefer official plaintext parameters from DEVICE Value / LCSC Part Name
+        if num_val is None:
+            for pt_cand in (
+                s_attrs.get("Value", ""),
+                s_attrs.get("LCSC Part Name", ""),
+                dev.get("Value", ""),
+                dev.get("LCSC Part Name", ""),
+                dev.get("Resistance", ""),
+                dev.get("Capacitance", ""),
+                dev.get("Inductance", ""),
+                dev.get("Description", ""),
+                raw_value,
+            ):
+                if not pt_cand:
+                    continue
+                try:
+                    num_val = parse_engineering_value(pt_cand)
+                except ValueError:
+                    num_val = extract_plaintext_passive_value(pt_cand, des)
+                if num_val is not None:
+                    break
+        # 2) Fallback to SMD MPN decoder
         if num_val is None:
             for cand in (raw_value, mpn, dev.get("title", "")):
                 decoded = decode_smd_mpn_value(cand, des)

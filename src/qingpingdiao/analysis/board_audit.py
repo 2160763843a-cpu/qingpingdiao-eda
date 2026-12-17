@@ -1174,12 +1174,14 @@ def _audit_single_module(
         eva_req: SimulationRequest | None = None
         eva_target: MetricTarget | None = None
         base_val: float | None = None
+        eva_base_sim: SimulationResult | None = None
 
         if ac_req is not None and "cutoff_hz" in ac_metrics and ac_metrics["cutoff_hz"] > 0:
             eva_req = ac_req.model_copy(
                 update={"temperatures": [-40.0, 25.0, 85.0], "timeout_s": 4.0}
             )
             base_val = ac_metrics["cutoff_hz"]
+            eva_base_sim = ac_res
             eva_target = MetricTarget(
                 name="cutoff_hz",
                 node=out_spice,
@@ -1194,6 +1196,7 @@ def _audit_single_module(
                     update={"temperatures": [-40.0, 25.0, 85.0], "timeout_s": 4.0}
                 )
                 base_val = v_dc
+                eva_base_sim = op_res
                 eva_target = MetricTarget(
                     name="dc_voltage",
                     node=out_spice,
@@ -1211,6 +1214,7 @@ def _audit_single_module(
                 runner,
                 max_params=10,
                 time_budget_s=8.0,
+                base_sim=eva_base_sim,
             )
             eva_corners = hunt_worst_corners(
                 sub_sch,

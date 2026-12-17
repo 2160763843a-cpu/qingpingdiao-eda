@@ -162,7 +162,9 @@ def _sanitize_node(node: str) -> str:
     return sanitized or "0"
 
 
-_DNP_VALUES = frozenset({"NC", "DNP", "DNI", "NF", "NM", "OPEN", "NOT POPULATED", "空贴", "不焊"})
+from qingpingdiao.eda.constants import DNP_COMPONENT_VALUES as _DNP_VALUES
+
+_SKIPPED_UNPARSED_RE = re.compile(r"^\*\s*SKIPPED UNPARSED passive\s+(.+)$", re.MULTILINE)
 
 
 def _is_dnp_value(raw: str) -> bool:
@@ -888,7 +890,10 @@ class NgspiceRunner:
                 else:
                     val_str = _normalize_override_value(comp.value)
                 if not val_str:
-                    val_str = "10k" if prefix == "R" else ("100n" if prefix == "C" else "10u")
+                    if prefix in _PASSIVE_PREFIXES:
+                        raw_lbl = comp.value or comp.manufacturer_part or "empty"
+                        lines.append(f"* SKIPPED UNPARSED passive {comp.designator} ({raw_lbl})")
+                    continue
                 if len(nodes) == 2 and prefix in _PASSIVE_PREFIXES:
                     p_cfg = ParasiticConfig(enabled=request.include_parasitics)
                     fp = comp.footprint or comp.attributes.get("Footprint", "")
@@ -1172,6 +1177,7 @@ class NgspiceRunner:
                         op_voltages=op_voltages,
                         branch_stresses=stresses,
                         convergence_attempts=attempts,
+                        skipped_unparsed=_SKIPPED_UNPARSED_RE.findall(stage_netlist),
                         raw_stdout=proc.stdout,
                         error=None,
                     ),
@@ -1238,6 +1244,7 @@ class NgspiceRunner:
             sim_type=request.sim_type,
             netlist=final_netlist,
             convergence_attempts=attempts,
+            skipped_unparsed=_SKIPPED_UNPARSED_RE.findall(final_netlist),
             raw_stdout=last_stdout,
             error=last_error or "Simulation failed after all convergence stages",
         )
