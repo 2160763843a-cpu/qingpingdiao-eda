@@ -10,7 +10,9 @@ from __future__ import annotations
 import html
 import inspect
 import math
+import os
 import re
+import time
 from pathlib import Path
 from typing import Any, Literal
 
@@ -889,6 +891,7 @@ def _audit_single_module(
     *,
     run_eva: bool = True,
     render_svg: bool = False,
+    eva_time_budget_s: float = 8.0,
 ) -> ModuleAuditResult:
     """Extract, simulate in real ngspice, check SOA/EVA/clipping/ADC limits for one module."""
     max_hops = 2 if module.category in ("opamp_stage", "power_rail") else 1
@@ -1213,8 +1216,9 @@ def _audit_single_module(
                 eva_target,
                 runner,
                 max_params=10,
-                time_budget_s=8.0,
+                time_budget_s=eva_time_budget_s,
                 base_sim=eva_base_sim,
+                max_workers=min(4, max(1, os.cpu_count() or 2)),
             )
             eva_corners = hunt_worst_corners(
                 sub_sch,
@@ -1570,6 +1574,7 @@ def audit_board_project(
     max_modules: int = 6,
     run_eva: bool = True,
     auto_fix: bool = False,
+    total_time_budget_s: float | None = 25.0,
     html_out: Path | None = None,
     json_out: Path | None = None,
 ) -> BoardAuditReport:
@@ -1597,14 +1602,38 @@ def audit_board_project(
 
     runner = NgspiceRunner()
     module_results: list[ModuleAuditResult] = []
+    audit_start = time.monotonic()
+    eva_degraded = False
     for idx, mod in enumerate(discovered):
+        elapsed = time.monotonic() - audit_start
+        remaining = (total_time_budget_s - elapsed) if total_time_budget_s is not None else None
+        if remaining is not None and remaining <= 0.5 and idx > 0:
+            notes.append(
+                f"已达到整板体检总耗时预算（{total_time_budget_s:g}s），提前跳过剩余 "
+                f"{len(discovered) - idx} 个低优先级模块以确保响应速度。"
+            )
+            break
+        mod_run_eva = run_eva
+        mod_eva_budget = 8.0
+        if remaining is not None and mod_run_eva:
+            if remaining < 4.0:
+                mod_run_eva = False
+                if not eva_degraded:
+                    notes.append(
+                        f"剩余总耗时预算不足（{remaining:.1f}s < 4s），后续模块自动降级跳过 EVA 极值扰动。"
+                    )
+                    eva_degraded = True
+            else:
+                mod_eva_budget = min(8.0, max(2.0, remaining * 0.45))
+
         m_res = _audit_single_module(
             schematic,
             mod,
             target,
             runner,
-            run_eva=run_eva,
+            run_eva=mod_run_eva,
             render_svg=(idx < 4),
+            eva_time_budget_s=mod_eva_budget,
         )
         module_results.append(m_res)
         all_risks.extend(m_res.risks)

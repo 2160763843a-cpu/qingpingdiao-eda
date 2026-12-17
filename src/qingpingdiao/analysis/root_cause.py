@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import random
 import time
+from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from qingpingdiao.analysis.metrics import evaluate_targets
 from qingpingdiao.analysis.schemas import (
@@ -124,6 +125,7 @@ def rank_sensitivity(
     max_params: int | None = None,
     time_budget_s: float | None = None,
     base_sim: SimulationResult | None = None,
+    max_workers: int = 1,
 ) -> list[SensitivityItem]:
     """Perturb passive R/C/L by ±``perturb_pct``% and rank by ``abs(impact_delta)``.
 
@@ -174,10 +176,9 @@ def rank_sensitivity(
 
     items: list[SensitivityItem] = []
 
-    for _, comp, nom in candidates:
+    def _eval_one(comp: SchematicComponent, nom: float) -> SensitivityItem | None:
         if time_budget_s is not None and (time.monotonic() - t_start) >= time_budget_s:
-            break
-
+            return None
         plus_val = nom * (1.0 + frac)
         minus_val = max(nom * (1.0 - frac), 1e-18)
 
@@ -187,12 +188,15 @@ def rank_sensitivity(
             base_request,
             param_overrides={comp.designator: format_spice_value(plus_val)},
         )
-        sim_minus = runner.run_schematic(
-            schematic,
-            resolved,
-            base_request,
-            param_overrides={comp.designator: format_spice_value(minus_val)},
-        )
+        if time_budget_s is not None and (time.monotonic() - t_start) >= time_budget_s:
+            sim_minus = SimulationResult(ok=False, sim_type=base_request.sim_type)
+        else:
+            sim_minus = runner.run_schematic(
+                schematic,
+                resolved,
+                base_request,
+                param_overrides={comp.designator: format_spice_value(minus_val)},
+            )
 
         eval_plus = evaluate_targets(sim_plus, [metric_target])
         eval_minus = evaluate_targets(sim_minus, [metric_target])
@@ -200,14 +204,13 @@ def rank_sensitivity(
         m_minus = eval_minus[0].measured if eval_minus else float("nan")
 
         if not math.isnan(m_plus) and not math.isnan(m_minus):
-            # Central-difference metric change for a +perturb_pct% shift
             impact_delta = (m_plus - m_minus) / 2.0
         elif not math.isnan(m_plus):
             impact_delta = m_plus - base_val
         elif not math.isnan(m_minus):
             impact_delta = base_val - m_minus
         else:
-            continue
+            return None
 
         denom = (
             abs(base_val)
@@ -215,17 +218,34 @@ def rank_sensitivity(
             else max(abs(metric_target.target_value), 1.0)
         )
         sensitivity_pct = (impact_delta / denom) * 100.0
-
-        items.append(
-            SensitivityItem(
-                designator=comp.designator,
-                nominal_value=comp.value or format_spice_value(nom),
-                metric_name=metric_target.name,
-                sensitivity_pct=round(sensitivity_pct, 4),
-                impact_delta=round(impact_delta, 6),
-                net_nodes=_component_nets(comp),
-            )
+        return SensitivityItem(
+            designator=comp.designator,
+            nominal_value=comp.value or format_spice_value(nom),
+            metric_name=metric_target.name,
+            sensitivity_pct=round(sensitivity_pct, 4),
+            impact_delta=round(impact_delta, 6),
+            net_nodes=_component_nets(comp),
         )
+
+    workers = max(1, int(max_workers))
+    if workers > 1 and len(candidates) > 1:
+        with ThreadPoolExecutor(max_workers=min(workers, len(candidates))) as pool:
+            futs = [pool.submit(_eval_one, comp, nom) for _, comp, nom in candidates]
+            for fut in as_completed(futs):
+                res_item = fut.result()
+                if res_item is not None:
+                    items.append(res_item)
+                if time_budget_s is not None and (time.monotonic() - t_start) >= time_budget_s:
+                    for pending in futs:
+                        pending.cancel()
+                    break
+    else:
+        for _, comp, nom in candidates:
+            if time_budget_s is not None and (time.monotonic() - t_start) >= time_budget_s:
+                break
+            res_item = _eval_one(comp, nom)
+            if res_item is not None:
+                items.append(res_item)
 
     items.sort(key=lambda item: abs(item.impact_delta), reverse=True)
     return items
