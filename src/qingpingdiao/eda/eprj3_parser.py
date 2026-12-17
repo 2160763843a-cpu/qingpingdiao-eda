@@ -60,6 +60,135 @@ _DNP_COMPONENT_VALUES: frozenset[str] = frozenset(
 _NC_PIN_NAME_RE = re.compile(r"^(?:NC\d*|N\.?C\.?\d*|DNC\d*|NO[_\s-]?CONN(?:ECT)?)$", re.IGNORECASE)
 _NC_PIN_TYPES: frozenset[str] = frozenset({"NC", "NO_CONNECT", "NOCONNECT", "NOT_CONNECTED", "UNCONNECTED"})
 
+# Dynamic EasyEDA Pro attribute template reference, e.g. "={Manufacturer Part}"
+_DYNAMIC_ATTR_RE = re.compile(r"^=\{([^}]+)\}$")
+
+# SMD passive MPN decoders (only applied when designator matches R/C/L)
+_SMD_RES_EIA_RE = re.compile(
+    r"(?:"
+    r"(?:0201|0402|0603|0805|1206|1210|2010|2512)W[0-9A-Z]{2}|"  # UNI-ROYAL e.g. 0603WAF5101T5E
+    r"(?:FRC|RC|RT|RL|RM|RS)[-_]?\d{2,4}[A-Z]{1,4}[-]?\d{2}|"   # Yageo/FH e.g. RT0603BRD0720KL
+    r"(?:FRC|RC|RS)[-_]?\d{2,4}[A-Z]"                           # FH e.g. RS-03K103FT, FRC0805J472
+    r")([0-9]+R[0-9]+|[0-9]{3,4})([KMG]?)[A-Z0-9]*$",
+    re.IGNORECASE,
+)
+_SMD_RES_YAGEO_SHORT_RE = re.compile(
+    r"(?:RC|RT|RL)(?:0201|0402|0603|0805|1206|2010|2512)[A-Z]{2,3}[-]?\d{2}([0-9]+(?:[RKM][0-9]*)?[KMG]?)[A-Z]$",
+    re.IGNORECASE,
+)
+_SMD_CAP_MPN_RES = (
+    # Samsung CL series: CL05A105KA5NQNC, CL10B104KB8NNNC, CL21A106KAYNNNE
+    re.compile(r"^CL\d{2}[A-Z](\d{3}|\dR\d)[A-Z]", re.IGNORECASE),
+    # Fenghua FCC / FH / 0603B104K500NT / CGA0805X5R106K500MT
+    re.compile(r"^(?:FCC|FH|CGA)?(?:0201|0402|0603|0805|1206|1210)[A-Z0-9]{1,4}?(\d{3}|\dR\d)[A-Z]", re.IGNORECASE),
+    # Yageo CC series: CC0603KRX7R9BB104, CC0805KRX7R9BB104
+    re.compile(r"^CC(?:0201|0402|0603|0805|1206|1210)[A-Z0-9]{4,9}?(\d{3}|\dR\d)(?:$|[A-Z])", re.IGNORECASE),
+    # Murata GRM series: GRM155R71C104KA88D
+    re.compile(r"^GRM\d{2,3}[A-Z0-9]{3,5}(\d{3}|\dR\d)[A-Z]", re.IGNORECASE),
+    # TDK C-series: C1608X7R1H104K080AA
+    re.compile(r"^C(?:0603|1005|1608|2012|3216)[A-Z0-9]{4,6}(\d{3}|\dR\d)[A-Z]", re.IGNORECASE),
+)
+_SMD_IND_MPN_RE = re.compile(
+    r"(?:[-_S])(\d+R\d+|\d{3})(?:[-_]?[A-Z]{1,3})?$",
+    re.IGNORECASE,
+)
+
+
+def _decode_eia_code(code: str, base_unit: float) -> float | None:
+    """Decode 3-digit (104), 4-digit (5101), or R-decimal (4R7) EIA code."""
+    c = code.strip().upper()
+    if "R" in c:
+        try:
+            return float(c.replace("R", ".")) * base_unit
+        except ValueError:
+            return None
+    if c.isdigit() and len(c) in (3, 4):
+        sig = int(c[:-1])
+        exp = int(c[-1])
+        if exp > 8:
+            return None
+        return float(sig) * (10.0**exp) * base_unit
+    return None
+
+
+def resolve_dynamic_attr_template(
+    raw_value: str,
+    attrs: dict[str, str],
+    extra: dict[str, str] | None = None,
+) -> str:
+    """Expand EasyEDA Pro dynamic attribute references such as '={Manufacturer Part}'."""
+    val = (raw_value or "").strip()
+    if not val:
+        return ""
+    merged = {**(extra or {}), **attrs}
+    for _ in range(2):
+        m = _DYNAMIC_ATTR_RE.fullmatch(val)
+        if not m:
+            break
+        ref_key = m.group(1).strip()
+        target = merged.get(ref_key)
+        if not target:
+            # Case-insensitive fallback
+            ref_low = ref_key.lower()
+            for k, v in merged.items():
+                if k.strip().lower() == ref_low and v:
+                    target = v
+                    break
+        if not target or target.strip() == val:
+            break
+        val = target.strip()
+    return val
+
+
+def decode_smd_mpn_value(mpn: str, designator: str = "") -> float | None:
+    """Decode resistance (Ohm), capacitance (F), or inductance (H) from common SMD MPNs."""
+    token = (mpn or "").strip().split()[0] if mpn and mpn.strip() else ""
+    if not token:
+        return None
+    m_des = _RCL_DESIGNATOR_RE.match((designator or "").strip())
+    if not m_des:
+        return None
+    kind = m_des.group(1).upper()
+
+    if kind == "R":
+        m_y = _SMD_RES_YAGEO_SHORT_RE.fullmatch(token)
+        if m_y:
+            try:
+                return parse_engineering_value(m_y.group(1))
+            except ValueError:
+                pass
+        m_r = _SMD_RES_EIA_RE.search(token)
+        if m_r:
+            code, suffix = m_r.group(1), m_r.group(2).upper()
+            if suffix:
+                try:
+                    return parse_engineering_value(f"{code}{suffix}")
+                except ValueError:
+                    pass
+            val = _decode_eia_code(code, 1.0)
+            if val is not None and 0.0 < val <= 1e9:
+                return val
+        return None
+
+    if kind == "C":
+        for pat in _SMD_CAP_MPN_RES:
+            m_c = pat.search(token)
+            if m_c:
+                val = _decode_eia_code(m_c.group(1), 1e-12)  # EIA cap code is in pF
+                if val is not None and 1e-13 <= val <= 1e-1:
+                    return val
+        return None
+
+    if kind == "L":
+        m_l = _SMD_IND_MPN_RE.search(token)
+        if m_l:
+            val = _decode_eia_code(m_l.group(1), 1e-6)  # EIA ind code is in uH
+            if val is not None and 1e-10 <= val <= 1.0:
+                return val
+        return None
+
+    return None
+
 
 def _is_truthy_flag(value: Any) -> bool:
     """Return True for EasyEDA Pro boolean flag values such as 'yes', 'true', '1', or True."""
@@ -610,6 +739,21 @@ def _parse_single_sheet(
             if v is not None and str(v) != "":
                 attr_map[k] = str(v)
 
+        dev_title = str(devices.get(device_uuid, {}).get("title") or "") if device_uuid else ""
+        extra_refs = {
+            "Manufacturer Part": mfr_part,
+            "Supplier Part": sup_part,
+            "Device": dev_title,
+        }
+        value_str = resolve_dynamic_attr_template(value_str, attr_map, extra_refs)
+        if not value_str and mfr_part:
+            value_str = mfr_part
+        elif not value_str and dev_title:
+            value_str = dev_title
+        for ak in list(attr_map.keys()):
+            if attr_map[ak].startswith("={"):
+                attr_map[ak] = resolve_dynamic_attr_template(attr_map[ak], attr_map, extra_refs)
+
         cx = float(cbody.get("x", 0.0))
         cy = float(cbody.get("y", 0.0))
         rot = float(cbody.get("rotation", 0.0))
@@ -631,6 +775,15 @@ def _parse_single_sheet(
                 spice_val = format_spice_value(numeric_val)
             except ValueError:
                 pass
+        if numeric_val is None:
+            for candidate in (value_str, mfr_part, dev_title, sym_info.title if sym_info else ""):
+                decoded = decode_smd_mpn_value(candidate, designator)
+                if decoded is not None:
+                    numeric_val = decoded
+                    spice_val = format_spice_value(decoded)
+                    if not value_str:
+                        value_str = spice_val
+                    break
 
         parsed_parts_raw.append(
             {

@@ -438,6 +438,7 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
             analyze_pdn_impedance,
             auto_analyze_switching_emi,
             render_multidomain_html,
+            run_multidomain_op_with_fallback,
         )
 
         project_path = self._require_project_path(body, "project_path")
@@ -450,9 +451,11 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
         resolved = resolve_models(model)
         op_req = _build_multidomain_op_request(model)
         sim_runner = NgspiceRunner()
-        sim_res = sim_runner.run_schematic(model, resolved, op_req)
+        sim_res, thermal_model = run_multidomain_op_with_fallback(
+            model, resolved, op_req, sim_runner
+        )
 
-        thermal = analyze_junction_thermal(model, sim_res, ambient_temp_c=ambient_temp_c)
+        thermal = analyze_junction_thermal(thermal_model, sim_res, ambient_temp_c=ambient_temp_c)
 
         multi_pdn = None
         emi = None

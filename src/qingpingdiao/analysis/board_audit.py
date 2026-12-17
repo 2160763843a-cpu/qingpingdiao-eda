@@ -1176,7 +1176,9 @@ def _audit_single_module(
         base_val: float | None = None
 
         if ac_req is not None and "cutoff_hz" in ac_metrics and ac_metrics["cutoff_hz"] > 0:
-            eva_req = ac_req.model_copy(update={"temperatures": [-40.0, 25.0, 85.0]})
+            eva_req = ac_req.model_copy(
+                update={"temperatures": [-40.0, 25.0, 85.0], "timeout_s": 4.0}
+            )
             base_val = ac_metrics["cutoff_hz"]
             eva_target = MetricTarget(
                 name="cutoff_hz",
@@ -1188,7 +1190,9 @@ def _audit_single_module(
         else:
             v_dc = _lookup_op_voltage(op_res.op_voltages, out_net, sub_sch)
             if v_dc is not None and abs(v_dc) >= 0.05:
-                eva_req = op_req.model_copy(update={"temperatures": [-40.0, 25.0, 85.0]})
+                eva_req = op_req.model_copy(
+                    update={"temperatures": [-40.0, 25.0, 85.0], "timeout_s": 4.0}
+                )
                 base_val = v_dc
                 eva_target = MetricTarget(
                     name="dc_voltage",
@@ -1199,7 +1203,15 @@ def _audit_single_module(
                 )
 
         if eva_req is not None and eva_target is not None and base_val is not None:
-            sens = rank_sensitivity(sub_sch, resolved, eva_req, eva_target, runner)
+            sens = rank_sensitivity(
+                sub_sch,
+                resolved,
+                eva_req,
+                eva_target,
+                runner,
+                max_params=10,
+                time_budget_s=8.0,
+            )
             eva_corners = hunt_worst_corners(
                 sub_sch,
                 resolved,

@@ -1144,6 +1144,7 @@ def multidomain_cmd(
         analyze_pdn_impedance,
         auto_analyze_switching_emi,
         render_multidomain_html,
+        run_multidomain_op_with_fallback,
     )
     from qingpingdiao.mcp_server import (
         _build_multidomain_op_request,
@@ -1162,12 +1163,14 @@ def multidomain_cmd(
     sim_runner = NgspiceRunner()
 
     try:
-        sim_res = sim_runner.run_schematic(model, resolved, op_req)
+        sim_res, thermal_model = run_multidomain_op_with_fallback(
+            model, resolved, op_req, sim_runner
+        )
     except RuntimeError as exc:
         console.print(f"[red]ngspice 直流工作点仿真失败:[/red] {exc}")
         raise typer.Exit(code=1) from exc
 
-    thermal = analyze_junction_thermal(model, sim_res, ambient_temp_c=ambient_c)
+    thermal = analyze_junction_thermal(thermal_model, sim_res, ambient_temp_c=ambient_c)
 
     explicit_rail = (rail or "").strip()
     multi_pdn = None

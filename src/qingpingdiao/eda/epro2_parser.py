@@ -24,9 +24,12 @@ from typing import Any
 
 from qingpingdiao.eda.epcb2_parser import PcbParasiticModel, parse_epcb2
 from qingpingdiao.eda.eprj3_parser import (
+    _parse_single_sheet,
+    decode_smd_mpn_value,
     format_spice_value,
     is_ground_net,
     parse_engineering_value,
+    resolve_dynamic_attr_template,
     sanitize_spice_node,
 )
 from qingpingdiao.eda.models import (
@@ -243,6 +246,77 @@ def _extract_footprint_titles(lines: list[str], blocks: list[_DocBlock]) -> dict
     return {b.uuid: b.title for b in blocks if b.doc_type == "FOOTPRINT" and b.uuid and b.title}
 
 
+def _parse_epro2_from_sch_pages(
+    path: Path,
+    proj_title: str,
+    lines: list[str],
+    blocks: list[_DocBlock],
+    sch_pages: list[_DocBlock],
+) -> SchematicModel:
+    """Fallback parser for schematic-only .epro2/.epru archives without a PCB block."""
+    import tempfile
+
+    lib_lines: list[str] = []
+    for blk in blocks:
+        if blk.doc_type in {"SYMBOL", "FOOTPRINT", "DEVICE"}:
+            lib_lines.extend(lines[blk.start:blk.end])
+
+    all_components: list[SchematicComponent] = []
+    merged_nets: dict[str, SchematicNet] = {}
+    all_issues = []
+    sheet_names: list[str] = []
+    multi_sheet = len(sch_pages) > 1
+
+    for idx, page in enumerate(sch_pages, start=1):
+        sname = page.title or f"Sheet{idx}"
+        sheet_names.append(sname)
+        sheet_lines = [*lib_lines, *lines[page.start:page.end]]
+        with tempfile.NamedTemporaryFile(
+            mode="w", suffix=".esch2", encoding="utf-8", delete=False
+        ) as tf:
+            tf.write("\n".join(sheet_lines) + "\n")
+            tmp_sheet = Path(tf.name)
+        try:
+            sub_model, _ = _parse_single_sheet(
+                tmp_sheet,
+                sheet_name_override=sname,
+                scope_unnamed_nets=multi_sheet,
+            )
+        finally:
+            tmp_sheet.unlink(missing_ok=True)
+
+        for comp in sub_model.components:
+            comp.sheet_path = str(path)
+            all_components.append(comp)
+        for net_name, net_obj in sub_model.nets.items():
+            if net_name not in merged_nets:
+                merged_nets[net_name] = net_obj
+            else:
+                existing = merged_nets[net_name]
+                existing.is_ground = existing.is_ground or net_obj.is_ground
+                existing.is_power = existing.is_power or net_obj.is_power
+                existing.is_global = existing.is_global or net_obj.is_global
+                for mem in net_obj.members:
+                    if mem not in existing.members:
+                        existing.members.append(mem)
+                for sh in net_obj.sheets:
+                    if sh not in existing.sheets:
+                        existing.sheets.append(sh)
+        all_issues.extend(sub_model.issues)
+
+    for net in merged_nets.values():
+        net.members.sort()
+
+    return SchematicModel(
+        project_name=proj_title,
+        project_path=str(path),
+        sheets=sheet_names,
+        components=all_components,
+        nets=merged_nets,
+        issues=all_issues,
+    )
+
+
 def parse_epro2_project(
     epro2_path: str | Path,
     *,
@@ -322,6 +396,11 @@ def parse_epro2_project(
         finally:
             tmp_pcb.unlink(missing_ok=True)
 
+    # Fallback: schematic-only .epro2/.epru archive without a PCB block (e.g. pre-layout)
+    if (pcb_blk is None or not pcb_comp_des) and sch_pages:
+        sch_only = _parse_epro2_from_sch_pages(path, proj_title, lines, blocks, sch_pages)
+        return sch_only, pcb_model
+
     # Build unified components & nets
     components: list[SchematicComponent] = []
     nets_map: dict[str, SchematicNet] = {}
@@ -373,6 +452,7 @@ def parse_epro2_project(
         footprint = footprints.get(raw_fp, raw_fp)
         if len(footprint) == 32 and all(ch in "0123456789abcdefABCDEF" for ch in footprint):
             footprint = "R0603" if des.upper().startswith("R") else ("C0603" if des.upper().startswith("C") else "SMD")
+        merged_attrs = {**p_attrs, **s_attrs}
         mpn = (
             s_attrs.get("Manufacturer Part")
             or p_attrs.get("Manufacturer Part")
@@ -380,6 +460,18 @@ def parse_epro2_project(
             or dev.get("title")
             or ""
         )
+        raw_value = resolve_dynamic_attr_template(
+            raw_value,
+            merged_attrs,
+            {"Manufacturer Part": mpn, "Device": dev.get("title", "")},
+        )
+        for ak in list(merged_attrs.keys()):
+            if merged_attrs[ak].startswith("={"):
+                merged_attrs[ak] = resolve_dynamic_attr_template(
+                    merged_attrs[ak],
+                    merged_attrs,
+                    {"Manufacturer Part": mpn, "Device": dev.get("title", "")},
+                )
 
         # Sort pin numbers numerically when possible
         def _pin_sort_key(pn: str) -> tuple[int, int, str]:
@@ -402,6 +494,12 @@ def parse_epro2_project(
             num_val = parse_engineering_value(raw_value) if raw_value else None
         except ValueError:
             num_val = None
+        if num_val is None:
+            for cand in (raw_value, mpn, dev.get("title", "")):
+                decoded = decode_smd_mpn_value(cand, des)
+                if decoded is not None:
+                    num_val = decoded
+                    break
         spice_val = format_spice_value(num_val) if num_val is not None else None
         components.append(
             SchematicComponent(
@@ -414,7 +512,7 @@ def parse_epro2_project(
                 manufacturer_part=mpn,
                 pins=pins,
                 position=pcb_comp_pos.get(cid, (0.0, 0.0)),
-                attributes={**p_attrs, **s_attrs},
+                attributes=merged_attrs,
             )
         )
 

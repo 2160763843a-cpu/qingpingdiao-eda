@@ -555,6 +555,40 @@ def _format_ohm_zh(z_ohm: float) -> str:
 # ---------------------------------------------------------------------------
 
 
+def run_multidomain_op_with_fallback(
+    schematic: SchematicModel,
+    resolved: ModelResolutionReport,
+    op_req: SimulationRequest,
+    runner: NgspiceRunner,
+) -> tuple[SimulationResult, SchematicModel]:
+    """Run DC OP for thermal analysis, falling back to an analog/power subcircuit if huge boards fail."""
+    sim_res = runner.run_schematic(schematic, resolved, op_req)
+    if sim_res.ok or len(schematic.components) <= 40:
+        return sim_res, schematic
+
+    # Filter out unmodeled/digital ICs to keep power rails & passive/discrete devices convergent
+    from qingpingdiao.spice.models import resolve_models as _resolve_models
+
+    keep_des = {
+        m.designator
+        for m in resolved.models
+        if m.part_type in {"resistor", "capacitor", "inductor", "diode", "bjt", "mosfet"}
+        and m.confidence != "unknown"
+    }
+    if not keep_des:
+        return sim_res, schematic
+
+    sub_comps = [c for c in schematic.components if c.designator in keep_des]
+    used_nets = {p.net_name for c in sub_comps for p in c.pins if p.net_name}
+    sub_nets = {k: v for k, v in schematic.nets.items() if k in used_nets}
+    sub_model = schematic.model_copy(update={"components": sub_comps, "nets": sub_nets})
+    sub_resolved = _resolve_models(sub_model)
+    fallback_res = runner.run_schematic(sub_model, sub_resolved, op_req)
+    if fallback_res.ok:
+        return fallback_res, sub_model
+    return sim_res, schematic
+
+
 def analyze_junction_thermal(
     schematic: SchematicModel,
     sim_result: SimulationResult,

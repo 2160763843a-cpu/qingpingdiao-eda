@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import math
 import random
+import time
 
 from qingpingdiao.analysis.metrics import evaluate_targets
 from qingpingdiao.analysis.schemas import (
@@ -117,8 +118,16 @@ def rank_sensitivity(
     metric_target: MetricTarget,
     runner: NgspiceRunner,
     perturb_pct: float = 5.0,
+    *,
+    max_params: int | None = None,
+    time_budget_s: float | None = None,
 ) -> list[SensitivityItem]:
-    """Perturb each passive R/C/L by ±``perturb_pct``% and rank by ``abs(impact_delta)``."""
+    """Perturb passive R/C/L by ±``perturb_pct``% and rank by ``abs(impact_delta)``.
+
+    When ``max_params`` or ``time_budget_s`` is provided, candidates connected directly
+    to ``metric_target.node`` are prioritized so large boards stay fast and responsive.
+    """
+    t_start = time.monotonic()
     base_sim = runner.run_schematic(schematic, resolved, base_request)
     base_evals = evaluate_targets(base_sim, [metric_target])
     if not base_evals or math.isnan(base_evals[0].measured):
@@ -136,8 +145,9 @@ def rank_sensitivity(
         if m.confidence == "passive_native"
     }
     frac = max(1e-4, abs(float(perturb_pct)) / 100.0)
-    items: list[SensitivityItem] = []
+    target_node_low = (metric_target.node or "").strip().lower()
 
+    candidates: list[tuple[int, SchematicComponent, float]] = []
     for comp in schematic.components:
         pkind = _passive_prefix(comp, resolved_prefix)
         if pkind is None:
@@ -149,6 +159,20 @@ def rank_sensitivity(
         )
         if nom is None:
             continue
+        comp_nets_low = {n.lower() for n in _component_nets(comp)}
+        touches_target = 0 if (target_node_low and target_node_low in comp_nets_low) else 1
+        kind_prio = 0 if pkind == "R" else (1 if pkind == "C" else 2)
+        candidates.append((touches_target * 10 + kind_prio, comp, nom))
+
+    if max_params is not None and len(candidates) > max_params:
+        candidates.sort(key=lambda row: (row[0], row[1].designator))
+        candidates = candidates[: max(1, int(max_params))]
+
+    items: list[SensitivityItem] = []
+
+    for _, comp, nom in candidates:
+        if time_budget_s is not None and (time.monotonic() - t_start) >= time_budget_s:
+            break
 
         plus_val = nom * (1.0 + frac)
         minus_val = max(nom * (1.0 - frac), 1e-18)
