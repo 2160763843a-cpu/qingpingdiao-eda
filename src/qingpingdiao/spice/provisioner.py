@@ -17,7 +17,7 @@ from qingpingdiao.config import project_root, resolve_ngspice_path
 _VERSION_RE = re.compile(r"ngspice[- ]+([0-9]+(?:\.[0-9]+)*)", re.IGNORECASE)
 # Fallback version for automated Windows SourceForge provisioning when no local ngspice
 # (e.g. system ngspice-47 on Linux/macOS or pre-installed .tools/ngspice) is detected.
-_DEFAULT_NGSPICE_VERSION = "44.2"
+_DEFAULT_NGSPICE_VERSION = "47"
 
 
 class NgspiceInfo(BaseModel):
@@ -163,10 +163,12 @@ def provision_ngspice(
             if info.ready:
                 return info
 
-    if sys.platform != "win32" and download_url is None:
+    if not force and download_url is None:
         sys_info = find_ngspice()
         if sys_info.ready:
             return sys_info
+
+    if sys.platform != "win32" and download_url is None:
         raise RuntimeError(
             "Automated ngspice .7z provisioning is Windows-only. On Linux/macOS, install "
             "system ngspice (e.g. `sudo apt install ngspice` or `brew install ngspice`) "

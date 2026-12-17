@@ -1732,7 +1732,14 @@ def render_html_report(
 <style>{_CSS}</style>
 </head>
 <body>
-<div class="container">
+  <div class="container">
+    {(
+        '<div style="background:#451a03;border:1px solid #d97706;color:#fde68a;'
+        'border-radius:10px;padding:12px 16px;margin-bottom:18px;font-size:13px;">'
+        '<strong>⚠ 零猜值提醒：</strong>以下无源阻容感器件因无法解码数值已被严格跳过、未参与仿真：'
+        f'<code>{_esc(", ".join(data.skipped_unparsed[:12]))}</code>'
+        f'（共 {len(data.skipped_unparsed)} 颗）</div>'
+    ) if data.skipped_unparsed else ''}
   <header class="hero">
     <div class="hero-top">
       <div>

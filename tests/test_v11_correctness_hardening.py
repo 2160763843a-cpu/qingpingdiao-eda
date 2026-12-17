@@ -120,3 +120,30 @@ def test_shared_constants_and_pipelines() -> None:
     assert infer_rail_voltage("VIN_24V") == 24.0
     m = SchematicModel(project_name="p", project_path="p.eprj3")
     assert pick_primary_pdn_rail(m) == "VCC"
+
+
+def test_skipped_unparsed_banner_rendered_in_html() -> None:
+    """HTML reports must display the amber zero-guessing banner when passives were skipped."""
+    from qingpingdiao.analysis.report import render_html_report
+    from qingpingdiao.analysis.schemas import DiagnosticReportData
+
+    failed_sim = SimulationResult(
+        ok=False, sim_type="op", skipped_unparsed=["R1 (MYSTERY)", "C9 (UNKNOWN)"]
+    )
+    th = analyze_junction_thermal(
+        SchematicModel(project_name="m", project_path="m.eprj3"), failed_sim
+    )
+    assert th.skipped_unparsed == ["R1 (MYSTERY)", "C9 (UNKNOWN)"]
+    md_html = render_multidomain_html("m", thermal=th)
+    assert "零猜值提醒" in md_html
+    assert "R1 (MYSTERY)" in md_html
+
+    diag = DiagnosticReportData(
+        project_name="m",
+        goal_summary="g",
+        passed=True,
+        skipped_unparsed=["L3 (NO_VAL)"],
+    )
+    diag_html = render_html_report(diag)
+    assert "零猜值提醒" in diag_html
+    assert "L3 (NO_VAL)" in diag_html

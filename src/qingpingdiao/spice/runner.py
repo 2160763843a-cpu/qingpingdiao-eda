@@ -1321,6 +1321,7 @@ class NgspiceRunner:
             branch_stresses=base.branch_stresses if base else [],
             convergence_attempts=all_attempts,
             corners=corners,
+            skipped_unparsed=list(base.skipped_unparsed) if base else [],
             raw_stdout=base.raw_stdout if base else "",
             error=first_error,
         )
@@ -1407,6 +1408,7 @@ class NgspiceRunner:
             branch_stresses=nominal_res.branch_stresses,
             convergence_attempts=all_attempts,
             corners=corners,
+            skipped_unparsed=list(nominal_res.skipped_unparsed),
             raw_stdout=nominal_res.raw_stdout,
             error=first_error,
         )

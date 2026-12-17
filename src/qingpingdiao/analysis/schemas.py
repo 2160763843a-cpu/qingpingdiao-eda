@@ -216,3 +216,4 @@ class DiagnosticReportData(BaseModel):
     monte_carlo_after: list[MonteCarloYieldReport] = Field(default_factory=list)
     adc_cosim: AdcCosimWaveform | None = None
     bom_eco: list[BomEcoItem] = Field(default_factory=list)
+    skipped_unparsed: list[str] = Field(default_factory=list)

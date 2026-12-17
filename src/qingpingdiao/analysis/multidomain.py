@@ -178,6 +178,7 @@ class ThermalAuditResult(BaseModel):
     warn_count: int = 0
     pass_count: int = 0
     components: list[ThermalComponentResult] = Field(default_factory=list)
+    skipped_unparsed: list[str] = Field(default_factory=list)
     summary: str = ""
     recommendations: list[str] = Field(default_factory=list)
 
@@ -607,6 +608,7 @@ def analyze_junction_thermal(
             warn_count=0,
             pass_count=0,
             components=[],
+            skipped_unparsed=list(sim_result.skipped_unparsed or []),
             summary=(
                 f"直流工作点仿真未收敛，无法计算有效器件功耗与结温（环温 {ambient_temp_c:g}°C）。"
             ),
@@ -803,6 +805,7 @@ def analyze_junction_thermal(
         warn_count=warn_n,
         pass_count=pass_n,
         components=items,
+        skipped_unparsed=list(sim_result.skipped_unparsed or []),
         summary=summary,
         recommendations=recs,
     )
@@ -2192,6 +2195,7 @@ def render_multidomain_html(
     pdn: PdnImpedanceResult | None = None,
     multi_pdn: MultiRailPdnResult | None = None,
     emi: EmiSpectrumResult | None = None,
+    skipped_unparsed: list[str] | None = None,
 ) -> str:
     """生成零 CDN、纯离线、深色工程主题的中文多物理场（热/多轨 PDN/EMI）分析报告 HTML。"""
     esc = html.escape
@@ -2448,6 +2452,21 @@ def render_multidomain_html(
         </div>
         """
 
+    all_skipped: list[str] = []
+    for item in [*(skipped_unparsed or []), *(thermal.skipped_unparsed if thermal else [])]:
+        if item and item not in all_skipped:
+            all_skipped.append(item)
+    skipped_banner = ""
+    if all_skipped:
+        preview = ", ".join(esc(x) for x in all_skipped[:12])
+        more = f" 等共 {len(all_skipped)} 颗" if len(all_skipped) > 12 else f"（共 {len(all_skipped)} 颗）"
+        skipped_banner = (
+            '<div style="background:#451a03;border:1px solid #d97706;color:#fde68a;'
+            'border-radius:10px;padding:12px 16px;margin-bottom:20px;font-size:13px;">'
+            f"<strong>⚠ 零猜值提醒：</strong>以下无源阻容感器件因无法解码数值已被严格跳过、"
+            f"未参与本次仿真（绝不以 10k/100n/10u 静默兜底）：<code>{preview}</code>{more}</div>"
+        )
+
     empty_notice = (
         '<div class="card"><p>未传入任何热-电、PDN 或 EMI 分析结果。</p></div>'
         if not (thermal or pdn or multi_pdn or emi)
@@ -2500,6 +2519,7 @@ def render_multidomain_html(
     {''.join(kpis)}
   </section>
 
+  {skipped_banner}
   {thermal_section}
   {pdn_section}
   {emi_section}
