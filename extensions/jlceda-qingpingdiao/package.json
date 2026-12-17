@@ -1,6 +1,6 @@
 {
   "name": "jlceda-qingpingdiao",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "清平调 (QingPingDiao) 嘉立创EDA专业版插件",
   "main": "dist/index.js",
   "license": "MIT",
