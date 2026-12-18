@@ -522,9 +522,24 @@ async function applyVerifiedEco() {
 
   if (!(await ensureBridgeReady())) return;
 
+  let activeProjectName = '';
+  try {
+    const curInfo = eda.dmt_Project && eda.dmt_Project.getCurrentProjectInfo
+      ? await eda.dmt_Project.getCurrentProjectInfo()
+      : null;
+    activeProjectName = String((curInfo && (curInfo.friendlyName || curInfo.name)) || '')
+      .replace(/^\/+/, '')
+      .trim();
+  } catch (_e) {
+    activeProjectName = '';
+  }
+
   let res;
   try {
-    res = await requestBridge('/api/latest-eco', 'GET');
+    const ecoEndpoint = activeProjectName
+      ? `/api/latest-eco?project_name=${encodeURIComponent(activeProjectName)}`
+      : '/api/latest-eco';
+    res = await requestBridge(ecoEndpoint, 'GET');
   } catch (err) {
     showToast(`获取已验证改参提案失败：${String(err)}`, 'error', 6);
     return;

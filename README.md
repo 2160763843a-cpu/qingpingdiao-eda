@@ -4,7 +4,7 @@
 [![PyPI](https://img.shields.io/pypi/v/qingpingdiao?color=blue&label=PyPI)](https://pypi.org/project/qingpingdiao/)
 [![JLCEDA Marketplace](https://img.shields.io/badge/嘉立创EDA扩展广场-已正式上架-0ea5e9)](https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)
-![Tests](https://img.shields.io/badge/pytest-560%2B%20tests-22c55e)
+![Tests](https://img.shields.io/badge/pytest-665%20passed%20%7C%2087%25%20cov-22c55e)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 **参赛赛道：AI Agent 赛道** | `#嘉立创EDA AI生态热身赛` `#嘉立创EDA CLI API AI硬件开发工具生态热身赛`
@@ -262,11 +262,11 @@ uv run qpd bench \
 ### 3. 运行全量单元测试与 E2E 回归测试
 
 ```bash
-uv run pytest -v
-uv run ruff check src tests examples
+uv run pytest -v --cov=qingpingdiao
+uv run ruff check src tests examples extensions
 ```
 
-> **测试说明**：全量 381 条测试中含 1–2 条需本机 JLCEDA Pro Bridge 实时连接的集成测试，在无 GUI / CI 环境中会自动 skip，其余 100% PASS。
+> **测试说明**：全量 **665 条**自动化测试（语句覆盖率 **87%**）100% PASS，无跳过；含 `conftest.py` 隔离机制，运行测试不会修改用户主目录下的 `latest_eco.json`。
 
 ---
 
@@ -399,7 +399,7 @@ uv run qpd bench \
 
 ## 目标验收表（竞赛评审标准 1-to-1 映射）
 
-| 评审维度 | 核心模块与实现路径 | 可复现验证命令 | 实测验收指标（v1.0.0） |
+| 评审维度 | 核心模块与实现路径 | 可复现验证命令 | 实测验收指标（v1.2.0） |
 | :--- | :--- | :--- | :--- |
 | **1. 嘉立创 EDA 双通道深度接入与双向 ECO 闭环** | 离线通道：`src/qingpingdiao/eda/epro2_parser.py`（`.epro2`/`.epru` `DEVICE` & `FOOTPRINT` 解析 + `PCB PAD_NET` 跨页连通性重建）、`src/qingpingdiao/eda/epro2_writer.py`（`.epro2` 原生原子参数回写 + `.epro2.bak` + 往返校验）、`src/qingpingdiao/eda/eprj3_parser.py`、`src/qingpingdiao/eda/eprj3_writer.py`、`src/qingpingdiao/eda/eprj3_topology_writer.py`、`src/qingpingdiao/eda/netlist_diff.py`（注：`.epro2` 支持原生解析/子电路/仿真/原子参数回写/HTML+SVG 报告，拓扑新增回写面向 `.eprj3`/`.esch2`）<br>在线通道：`src/qingpingdiao/eda/cli_client.py` + `src/qingpingdiao/eda/detector.py`（`lceda-pro` Headless CLI：`format validate`、`SCH_Drc`、官方 `sch_SimulationEngine.pushData` 与 `sch_ManufactureData.getSimulationNetlistFile('Ngspice')`、清平调 `EdaCliClient.add_schematic_component_and_wires` 封装官方 `SCH_Source*`/`sch_*` API），离线优雅降级 | `uv run qpd inspect benchmarks/case1_power_regulator/case1_power_regulator.eprj3`<br>`uv run pytest tests/test_eprj3.py tests/test_topo_writeback.py tests/test_eda_cli.py tests/test_b1_native_sim.py tests/test_b3_snubber_bounds.py -v` | 9 套工业级案例（5 套基础基准 + 4 套 Pro 旗舰压测集）`.eprj3` 工程与 `.epro2`/`.epru` V3 归档 100% 解析；`.epro2` 与 `.eprj3` 原子参数 ECO 与拓扑回写落盘后二次重载复验 **PASS**；`lceda-pro` 4.1.126 原生 `pushData` 4 类事件实机通过，网表比对 100% 一致，离线降级全覆盖 |
 | **2. 内置 SPICE 仿真内核、大板收敛攻克与 Tier-0 持久化模型库** | `src/qingpingdiao/spice/provisioner.py`、`src/qingpingdiao/spice/runner.py`（自适应收敛重试 + `1G` 节点泄放 + 确定性磁盘缓存 `cache.py`）、`src/qingpingdiao/spice/subcircuit.py`（`extract_analog_subcircuit` BFS 385 器件大板隔离含 `INA226`/`ADS1115` 等数字芯片）、`src/qingpingdiao/spice/model_registry.py`（Tier-0 `.qpd_models/` 厂商 `.lib` 导入 + Datasheet `.subckt` 合成）、`src/qingpingdiao/spice/parasitics.py`、`src/qingpingdiao/spice/models.py`、`src/qingpingdiao/spice/convergence.py` | `uv run qpd setup-ngspice`<br>`uv run pytest tests/test_spice_runner.py tests/test_spice_models.py tests/test_parasitics_and_opt.py tests/test_sim_cache.py -v` | 内置 `ngspice-47`；支持 `.op` / `.dc` / `.ac` / `.tran` / 三温（`-40/25/85°C`）/ 蒙特卡洛与确定性磁盘缓存；385 器件复杂大板收敛攻克（SOT-23-5 `OPAMP_5PIN` + `INA226` 数字隔离 + 自适应收敛）；Tier-0 持久化 `.lib` 导入与 Datasheet 合成优先命中；国巨/厚声/风华 `FRH`/`FTC`/`mR` MPN 解码 + 离线 BOM CSV 增强（`bom_enrichment.py`） |
@@ -407,7 +407,7 @@ uv run qpd bench \
 | **4. 嵌入式软硬件协同、多物理域/稳定性/改版对比与可复现交付物** | `src/qingpingdiao/analysis/project_diff.py`（`qpd diff` 改版前后器件/拓扑/PCB/仿真全维度对比 + 高亮 SVG 中文报告）、`src/qingpingdiao/analysis/stability.py`（经典 `1GH/1TF` AC 断环环路稳定性开环波特图 + PM/GM + 中文补偿建议）、`src/qingpingdiao/analysis/multidomain/`（电源域分区热-电结温 $T_j$ + 多轨 PDN 阻抗 $Z(f)$ 叠加 + 自动开关节点 EMI FFT 三合一中文报告）、`src/qingpingdiao/analysis/firmware_cal.py`（硬件改参自动生成 `board_cal_patch.h` 校准头文件）、`src/qingpingdiao/analysis/audit/`、`src/qingpingdiao/analysis/topology_svg.py`、`src/qingpingdiao/analysis/embedded.py`、`src/qingpingdiao/analysis/reporting/` | `uv run qpd stability benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3 --html stability_case2.html`<br>`uv run qpd multidomain benchmarks/case1_power_regulator/case1_power_regulator.eprj3 --ambient-c 85 --html multidomain_case1.html`<br>`uv run pytest tests/test_report.py tests/test_post_layout_yield_cosim.py tests/test_partitioned_thermal.py -v` | 零配置全板审计、多物理域分区热/多轨 PDN/EMI、`1GH/1TF` AC 断环稳定性与 `qpd diff` 改版对比 100% 基于真实 `ngspice`（零预设/零 Mock）；自动生成可编译 `board_cal_patch.h` 与 `QPD_ADC_FILTER_H`；实测 12-bit ADC + C99 IIR 联合仿真将 252.7 mV 纹波抑制至 130.1 mV（**抑制 48.5%**）；单文件离线中文 HTML+SVG 零 CDN 交付 |
 | **5. PCB 后仿真、蒙特卡洛良率与立创基础库闭环（v0.9.0）** | `src/qingpingdiao/eda/epcb2_parser.py`（`.epcb2` 铜线/过孔/层叠 RLC 提取）、`src/qingpingdiao/analysis/post_layout.py`（PCB 寄生反标与改版建议）、`src/qingpingdiao/analysis/root_cause.py`（`run_monte_carlo_yield` 良率/Cpk）、`src/qingpingdiao/eda/lcsc_catalog.py`（立创 SMT 基础库 Basic Parts 优先选型 + `export_lcsc_bom_eco_csv` 嘉立创 BOM ECO CSV 导出）、`benchmarks/case5_power_amp_adc/`（20 器件多级子系统 + 已布线 `.epcb2`） | `uv run qpd post-layout benchmarks/case5_power_amp_adc/case5_power_amp_adc.eprj3 --mc-runs 25`<br>`uv run pytest tests/test_post_layout_yield_cosim.py -v` | 20 器件多级子系统实跑：提取 10 段铜线 + 11 过孔并反标 5 条关键网络；输出蒙特卡洛良率直方图与 Cpk；优先匹配立创 SMT 基础库（免换料费）并支持 `utf-8-sig` BOM ECO CSV 导出；MCP 扩展至 **17 个闭环工具** |
 | **6. “一核多端”架构、JLCEDA `.eext` 插件与多模型高兼容批测** | `src/qingpingdiao/mcp_server.py`（`FastMCP` **17 个闭环工具** + 按工程路径隔离的会话缓存）、`skills/qingpingdiao/SKILL.md`（标准 Agent Skill）、`extensions/jlceda-qingpingdiao/` + `src/qingpingdiao/eda/ext_server.py`（JLCEDA Pro `.eext` 菜单栏插件含「一键应用已验证改参」+ `127.0.0.1:49630` 本地安全桥接守护 `qpd serve-ext --token`）、`src/qingpingdiao/cli/`（`qpd`）、`src/qingpingdiao/agent/orchestrator.py`、`src/qingpingdiao/agent/benchmark.py` | `uv run qpd bench --models benchmarks/models.yaml --cases benchmarks/cases.yaml --out runs/bench_repro`<br>`uv run pytest tests/test_agent_orchestrator.py tests/test_benchmark.py tests/test_smoke.py -v` | 实测 `v0.9.0` **11 家唯一厂商 × 200–385 器件真实大板**：**10/11 全绿（90.9%）**，总通过率 **32/33（97.0%）**（归档于 `benchmarks/results/v0.9.0/`）；同步保留 `v0.4.2` 基础 4 案例 **10/11 全绿、43/44（97.7%）**（归档于 `benchmarks/results/v0.4.2/`）；JLCEDA Pro `.eext` 扩展一键打包与本地桥接验证通过 |
-| **7. 工程质量、旗舰复杂压测与一键复现保障** | 全量自动化测试（`tests/` 含 `tests/test_pro_benchmarks.py`、`tests/test_partitioned_thermal.py`、`tests/test_bom_enrichment.py`、`tests/test_sim_cache.py`）+ 旗舰压测清单（`benchmarks/cases_pro.yaml`）+ 旗舰实测归档（`benchmarks/results/v0.4.0/SUMMARY.md`）+ 便携式闭环脚本（`examples/rc_filter_closed_loop.py`）+ 静态代码与类型检查（`ruff` + `mypy` + `pytest-cov`） | `uv run pytest -v`<br>`uv run ruff check src tests examples`<br>`uv run python examples/rc_filter_closed_loop.py` | 全量单测与 9 套案例 E2E 回归 **100% PASS**；DeepSeek 官方直连旗舰集 Case 6～9 **4/4 (100% PASS)**；`ruff` 与核心模块 `mypy` 零告警 |
+| **7. 工程质量、旗舰复杂压测与一键复现保障** | 全量自动化测试（`tests/` 含 `tests/test_pro_benchmarks.py`、`tests/test_partitioned_thermal.py`、`tests/test_bom_enrichment.py`、`tests/test_sim_cache.py`、`tests/test_epro2_coords.py`、`tests/test_stability_large_boards.py`）+ 旗舰压测清单（`benchmarks/cases_pro.yaml`）+ 旗舰实测归档（`benchmarks/results/v0.4.0/SUMMARY.md`）+ 便携式闭环脚本（`examples/rc_filter_closed_loop.py`）+ 静态代码与类型检查（`ruff` + `mypy` + `pytest-cov`） | `uv run pytest -v --cov=qingpingdiao`<br>`uv run ruff check src tests examples extensions`<br>`uv run python examples/rc_filter_closed_loop.py` | 全量 **665 项**单测与 9 套案例 E2E 回归 **100% PASS（覆盖率 87%）**；DeepSeek 官方直连旗舰集 Case 6～9 **4/4 (100% PASS)**；`FOC`/`HiFi`/`XM_POWER_KIT` 三块 200–385 器件真实大板全板体检、分区热/多轨 PDN 与 AC 环路稳定性全部 PASS；`ruff` 与核心模块 `mypy` 零告警 |
 
 ---
 

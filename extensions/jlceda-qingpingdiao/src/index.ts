@@ -665,9 +665,24 @@ export async function applyVerifiedEco(): Promise<void> {
     return;
   }
 
+  let activeProjectName = "";
+  try {
+    const curInfo = await eda.dmt_Project?.getCurrentProjectInfo?.();
+    activeProjectName = String(
+      curInfo?.friendlyName || curInfo?.name || "",
+    )
+      .replace(/^\/+/, "")
+      .trim();
+  } catch {
+    activeProjectName = "";
+  }
+
   let res: BridgeResponse;
   try {
-    res = await requestBridge("/api/latest-eco", "GET");
+    const ecoEndpoint = activeProjectName
+      ? `/api/latest-eco?project_name=${encodeURIComponent(activeProjectName)}`
+      : "/api/latest-eco";
+    res = await requestBridge(ecoEndpoint, "GET");
   } catch (err) {
     showToast(`获取已验证改参提案失败：${String(err)}`, "error", 6);
     return;
