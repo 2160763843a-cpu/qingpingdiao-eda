@@ -6,6 +6,7 @@ import re
 
 import numpy as np
 
+from qingpingdiao.analysis.topology import has_power_ic_connection, is_signal_net_by_topology
 from qingpingdiao.eda.epcb2_parser import PcbParasiticModel
 from qingpingdiao.eda.eprj3_parser import is_ground_net
 from qingpingdiao.eda.models import SchematicComponent, SchematicModel
@@ -319,8 +320,15 @@ def discover_power_rails(
             continue
         if not (is_pwr or is_core):
             continue
-        # Require real attached capacitors or loads (or explicit power net with >=1 component)
-        if caps_n == 0 and loads_n < 2 and not (is_pwr and loads_n >= 1):
+        if is_signal_net_by_topology(schematic, name):
+            continue
+        # Require real attached capacitors or loads (or explicit power net / power IC with >=1 component)
+        if (
+            caps_n == 0
+            and loads_n < 2
+            and not (is_pwr and loads_n >= 1)
+            and not (loads_n >= 1 and has_power_ic_connection(schematic, name))
+        ):
             continue
 
         scored.append(

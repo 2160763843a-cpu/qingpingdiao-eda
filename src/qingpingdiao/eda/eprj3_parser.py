@@ -426,6 +426,19 @@ def sanitize_spice_node(name: str) -> str:
     return re.sub(r"\s+", "_", name.strip())
 
 
+def _parse_y_axis_direction(body: dict[str, Any]) -> bool | None:
+    """Return True for 'up', False for 'down', or None when yAxisDirection is absent."""
+    raw = body.get("yAxisDirection")
+    if not isinstance(raw, str):
+        return None
+    norm = raw.strip().lower()
+    if norm == "up":
+        return True
+    if norm == "down":
+        return False
+    return None
+
+
 def transform_pin_point(
     pin_x: float,
     pin_y: float,
@@ -433,13 +446,32 @@ def transform_pin_point(
     comp_y: float,
     rotation: float = 0.0,
     is_mirror: bool = False,
+    *,
+    page_y_up: bool = True,
+    sym_y_up: bool | None = None,
 ) -> tuple[int, int]:
-    """Transform a symbol-local pin coordinate into sheet world coordinates."""
-    x = -pin_x if is_mirror else pin_x
-    y = pin_y
-    rad = math.radians(rotation)
-    rx = x * math.cos(rad) - y * math.sin(rad)
-    ry = x * math.sin(rad) + y * math.cos(rad)
+    """Transform a symbol-local pin coordinate into sheet world coordinates.
+
+    EasyEDA Pro `.esch2` sheets use Y-UP coordinates with counter-clockwise positive
+    rotation, while `.epro2`/`.epru` archives use Y-DOWN coordinates with clockwise
+    rotation (``-rotation``) and world-X mirroring after rotation. When symbol and
+    page Y-axis directions differ, ``pin_y`` is inverted into the page's axis first.
+    """
+    effective_sym_y_up = page_y_up if sym_y_up is None else sym_y_up
+    y = pin_y if (effective_sym_y_up == page_y_up) else -pin_y
+
+    if page_y_up:
+        x = -pin_x if is_mirror else pin_x
+        rad = math.radians(rotation)
+        rx = x * math.cos(rad) - y * math.sin(rad)
+        ry = x * math.sin(rad) + y * math.cos(rad)
+    else:
+        rad = math.radians(-rotation)
+        rx = pin_x * math.cos(rad) - y * math.sin(rad)
+        ry = pin_x * math.sin(rad) + y * math.cos(rad)
+        if is_mirror:
+            rx = -rx
+
     return round(comp_x) + round(rx), round(comp_y) + round(ry)
 
 
@@ -469,6 +501,7 @@ class _SymbolPin:
     pin_type: str
     x: float
     y: float
+    y_up: bool | None = None
 
 
 @dataclass
@@ -476,6 +509,7 @@ class _SymbolInfo:
     uuid: str
     title: str = ""
     doc_type: int | None = None
+    y_up: bool | None = None
     pins: list[_SymbolPin] = field(default_factory=list)
 
 
@@ -565,9 +599,12 @@ def _extract_embedded_libraries(
         if doc_type_str == "SYMBOL":
             info = _SymbolInfo(uuid=uuid)
             raw_pins: dict[str, tuple[float, float]] = {}
+            pin_y_ups: dict[str, bool | None] = {}
             pin_nums: dict[str, str] = {}
             pin_names: dict[str, str] = {}
             pin_types: dict[str, str] = {}
+            has_canvas = False
+            canvas_y_up: bool | None = None
 
             for rec in doc.records:
                 rtype = rec.head.get("type")
@@ -577,9 +614,13 @@ def _extract_embedded_libraries(
                     dt = body.get("docType")
                     if isinstance(dt, int):
                         info.doc_type = dt
+                elif rtype == "CANVAS" and isinstance(body, dict):
+                    has_canvas = True
+                    canvas_y_up = _parse_y_axis_direction(body) is True
                 elif rtype == "PIN" and isinstance(body, dict):
                     pid = str(rec.head.get("id") or "")
                     raw_pins[pid] = (float(body.get("x", 0)), float(body.get("y", 0)))
+                    pin_y_ups[pid] = _parse_y_axis_direction(body)
                 elif rtype == "ATTR" and isinstance(body, dict):
                     parent_id = str(body.get("parentId") or "")
                     key = body.get("key")
@@ -592,7 +633,17 @@ def _extract_embedded_libraries(
                         elif key == "Pin Type":
                             pin_types[parent_id] = str(val)
 
+            if has_canvas:
+                info.y_up = canvas_y_up
+            else:
+                explicit_pin_dirs = [d for d in pin_y_ups.values() if d is not None]
+                if True in explicit_pin_dirs:
+                    info.y_up = True
+                elif False in explicit_pin_dirs:
+                    info.y_up = False
+
             for idx, (pid, (px, py)) in enumerate(raw_pins.items(), start=1):
+                pin_dir = pin_y_ups.get(pid)
                 info.pins.append(
                     _SymbolPin(
                         pin_id=pid,
@@ -601,6 +652,7 @@ def _extract_embedded_libraries(
                         pin_type=pin_types.get(pid, ""),
                         x=px,
                         y=py,
+                        y_up=pin_dir if pin_dir is not None else info.y_up,
                     )
                 )
             symbols[uuid] = info
@@ -648,6 +700,7 @@ def _parse_single_sheet(
     *,
     sheet_name_override: str | None = None,
     scope_unnamed_nets: bool = False,
+    default_page_y_up: bool = True,
 ) -> tuple[SchematicModel, set[str]]:
     """Parse a single .esch2 sheet and return (SchematicModel, explicit_net_names)."""
     records = parse_esch2_lines(esch2_path)
@@ -665,6 +718,10 @@ def _parse_single_sheet(
     wires: dict[str, list[tuple[tuple[int, int], tuple[int, int]]]] = {}
     no_connect_parent_ids: set[str] = set()
     no_connect_points: set[tuple[int, int]] = set()
+    has_page_canvas = False
+    page_canvas_y_up: bool | None = None
+    saw_page_up = False
+    saw_page_down = False
 
     for rec in sch_page.records:
         rtype = rec.head.get("type")
@@ -672,6 +729,15 @@ def _parse_single_sheet(
         if rtype == "META" and isinstance(body, dict):
             if not sheet_name_override and body.get("title"):
                 sheet_name = str(body["title"])
+        elif rtype == "CANVAS" and isinstance(body, dict):
+            has_page_canvas = True
+            page_canvas_y_up = _parse_y_axis_direction(body) is True
+        elif rtype == "WIRE" and isinstance(body, dict):
+            ydir = _parse_y_axis_direction(body)
+            if ydir is True:
+                saw_page_up = True
+            elif ydir is False:
+                saw_page_down = True
         elif rtype == "ATTR" and isinstance(body, dict) and body.get("parentId"):
             parent_id = str(body["parentId"])
             key = body.get("key")
@@ -693,12 +759,29 @@ def _parse_single_sheet(
                 except (TypeError, ValueError):
                     pass
         elif rtype == "COMPONENT" and isinstance(body, dict):
+            ydir = _parse_y_axis_direction(body)
+            if ydir is True:
+                saw_page_up = True
+            elif ydir is False:
+                saw_page_down = True
             components_raw.append((str(rec.head.get("id") or ""), body))
         elif rtype == "LINE" and isinstance(body, dict) and body.get("lineGroup"):
+            ydir = _parse_y_axis_direction(body)
+            if ydir is True:
+                saw_page_up = True
+            elif ydir is False:
+                saw_page_down = True
             lg = str(body["lineGroup"])
             p1 = (round(float(body["startX"])), round(float(body["startY"])))
             p2 = (round(float(body["endX"])), round(float(body["endY"])))
             wires.setdefault(lg, []).append((p1, p2))
+
+    if page_canvas_y_up is True or saw_page_up:
+        page_y_up = True
+    elif has_page_canvas or saw_page_down:
+        page_y_up = False
+    else:
+        page_y_up = default_page_y_up
 
     uf = _PointUnionFind()
     point_net_names: dict[tuple[int, int], set[str]] = {}
@@ -755,7 +838,18 @@ def _parse_single_sheet(
             anchor_pts: list[tuple[int, int]] = []
             if sym_info and sym_info.pins:
                 for p in sym_info.pins:
-                    anchor_pts.append(transform_pin_point(p.x, p.y, cx, cy, rot, mirror))
+                    anchor_pts.append(
+                        transform_pin_point(
+                            p.x,
+                            p.y,
+                            cx,
+                            cy,
+                            rot,
+                            mirror,
+                            page_y_up=page_y_up,
+                            sym_y_up=p.y_up if p.y_up is not None else sym_info.y_up,
+                        )
+                    )
             else:
                 anchor_pts.append((round(cx), round(cy)))
 
@@ -853,7 +947,16 @@ def _parse_single_sheet(
         pins_world: list[tuple[_SymbolPin, tuple[int, int]]] = []
         if sym_info:
             for p in sym_info.pins:
-                wpt = transform_pin_point(p.x, p.y, cx, cy, rot, mirror)
+                wpt = transform_pin_point(
+                    p.x,
+                    p.y,
+                    cx,
+                    cy,
+                    rot,
+                    mirror,
+                    page_y_up=page_y_up,
+                    sym_y_up=p.y_up if p.y_up is not None else sym_info.y_up,
+                )
                 uf.find(wpt)
                 pin_coords_count[wpt] = pin_coords_count.get(wpt, 0) + 1
                 pins_world.append((p, wpt))

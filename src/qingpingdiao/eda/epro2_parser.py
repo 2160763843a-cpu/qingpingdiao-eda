@@ -282,6 +282,7 @@ def _parse_epro2_from_sch_pages(
                 tmp_sheet,
                 sheet_name_override=sname,
                 scope_unnamed_nets=multi_sheet,
+                default_page_y_up=False,
             )
         finally:
             tmp_sheet.unlink(missing_ok=True)

@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import html
 
+from qingpingdiao.analysis.audit.html_report import _format_snapshot_display
+
 from .common import _MULTIRAIL_PALETTE, _format_cap_zh, _format_freq_zh, _format_ohm_zh
 from .schemas import (
     DomainStatus,
@@ -35,9 +37,26 @@ def render_multidomain_html(
     multi_pdn: MultiRailPdnResult | None = None,
     emi: EmiSpectrumResult | None = None,
     skipped_unparsed: list[str] | None = None,
+    project_path: str | None = None,
 ) -> str:
     """生成零 CDN、纯离线、深色工程主题的中文多物理场（热/多轨 PDN/EMI）分析报告 HTML。"""
     esc = html.escape
+    is_snap, display_name, friendly_source = _format_snapshot_display(project_name, project_path)
+    if is_snap:
+        if project_path and display_name != "嘉立创EDA当前打开工程":
+            project_meta_html = (
+                f"工程名称：<strong>{esc(display_name)}</strong> · "
+                f"工程来源：{esc(friendly_source)}"
+            )
+        else:
+            project_meta_html = f"工程来源：<strong>{esc(friendly_source)}</strong>"
+    elif project_path:
+        project_meta_html = (
+            f"工程名称：<strong>{esc(project_name)}</strong> · "
+            f"工程路径：<code>{esc(project_path)}</code>"
+        )
+    else:
+        project_meta_html = f"工程名称：<strong>{esc(project_name)}</strong>"
 
     cat_zh = {
         "ldo": "线性稳压器 (LDO)",
@@ -316,10 +335,10 @@ def render_multidomain_html(
     # --- Section 3: EMI ---
     emi_section = ""
     if emi is not None:
-        p_rows: list[str] = []
+        emi_rows: list[str] = []
         for pk in emi.peaks:
             pk_badge = _status_badge_html("FAIL" if pk.is_hf_ringing and pk.amplitude_dbuv >= 86.0 else ("WARN" if pk.is_hf_ringing else "PASS"))
-            p_rows.append(
+            emi_rows.append(
                 f"<tr>"
                 f"<td>{esc(_format_freq_zh(pk.frequency_hz))}</td>"
                 f"<td><strong>{pk.amplitude_dbuv:.2f} dBμV</strong></td>"
@@ -328,7 +347,7 @@ def render_multidomain_html(
                 f"<td>{pk_badge}</td>"
                 f"</tr>"
             )
-        p_body = "".join(p_rows) or '<tr><td colspan="5" class="sub">未检测到显著交流频谱峰值。</td></tr>'
+        p_body = "".join(emi_rows) or '<tr><td colspan="5" class="sub">未检测到显著交流频谱峰值。</td></tr>'
         emi_recs = "".join(f"<li>{esc(r)}</li>" for r in emi.recommendations)
         emi_section = f"""
         <h2>3. 开关节点 EMI FFT 频谱分析 — {esc(emi.node_name)}</h2>
@@ -357,9 +376,9 @@ def render_multidomain_html(
         """
 
     all_skipped: list[str] = []
-    for item in [*(skipped_unparsed or []), *(thermal.skipped_unparsed if thermal else [])]:
-        if item and item not in all_skipped:
-            all_skipped.append(item)
+    for skipped_ref in [*(skipped_unparsed or []), *(thermal.skipped_unparsed if thermal else [])]:
+        if skipped_ref and skipped_ref not in all_skipped:
+            all_skipped.append(skipped_ref)
     skipped_banner = ""
     if all_skipped:
         preview = ", ".join(esc(x) for x in all_skipped[:12])
@@ -382,7 +401,7 @@ def render_multidomain_html(
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>清平调 · 多物理场联合分析报告（热 / PDN / EMI）— {esc(project_name)}</title>
+<title>清平调 · 多物理场联合分析报告（热 / PDN / EMI）— {esc(display_name)}</title>
 <style>
   :root {{ --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; }}
   * {{ box-sizing:border-box; }}
@@ -414,7 +433,7 @@ def render_multidomain_html(
   <header>
     <div>
       <h1>清平调 · 多物理场联合分析报告</h1>
-      <div class="sub">工程名称：<strong>{esc(project_name)}</strong> · 覆盖维度：热-电结温 (Tj) / PDN 电源阻抗 Z(f) / 开关节点 EMI FFT</div>
+      <div class="sub">{project_meta_html} · 覆盖维度：热-电结温 (Tj) / PDN 电源阻抗 Z(f) / 开关节点 EMI FFT</div>
     </div>
     <div><span class="badge-offline">100% 离线物理仿真与频域计算（零 CDN）</span></div>
   </header>

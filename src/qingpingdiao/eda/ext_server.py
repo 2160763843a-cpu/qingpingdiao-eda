@@ -790,6 +790,7 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
             pdn=pdn,
             multi_pdn=multi_pdn,
             emi=emi,
+            project_path=project_path.as_posix(),
         )
         html_path.write_text(html_text, encoding="utf-8")
         self.server.record_latest_report(html_path)
@@ -835,7 +836,11 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
         project_title = model.project_name or project_path.stem
         filename = _make_report_filename("stability", project_path)
         html_path = self.server.report_dir / filename
-        html_text = render_stability_html(project_title, result)
+        html_text = render_stability_html(
+            project_title,
+            result,
+            project_path=project_path.as_posix(),
+        )
         html_path.write_text(html_text, encoding="utf-8")
         self.server.record_latest_report(html_path)
         self._maybe_open_report_in_browser(body, filename)

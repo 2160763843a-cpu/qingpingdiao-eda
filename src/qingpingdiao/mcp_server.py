@@ -1159,6 +1159,7 @@ def analyze_multidomain(
             pdn=pdn,
             multi_pdn=multi_pdn,
             emi=emi,
+            project_path=target_path.as_posix(),
         )
         html_written.write_text(html_text, encoding="utf-8")
 
@@ -1273,7 +1274,11 @@ def analyze_loop_stability_tool(
     if html_out:
         html_written = Path(html_out)
         html_written.parent.mkdir(parents=True, exist_ok=True)
-        html_text = render_stability_html(project_title, result)
+        html_text = render_stability_html(
+            project_title,
+            result,
+            project_path=target_path.as_posix(),
+        )
         html_written.write_text(html_text, encoding="utf-8")
 
     payload = result.model_dump(mode="json")

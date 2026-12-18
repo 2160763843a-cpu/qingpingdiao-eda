@@ -2,8 +2,133 @@
 from __future__ import annotations
 
 import html
+import re
 
 from qingpingdiao.analysis.audit.schemas import BoardAuditReport
+
+_SNAPSHOT_DIR_RE = re.compile(r"(?:^|[/\\])_snapshots[/\\]", re.IGNORECASE)
+_SNAPSHOT_ROLE_SUFFIX_RE = re.compile(r"[_-](before|after)$", re.IGNORECASE)
+_SNAPSHOT_TS_SUFFIX_RE = re.compile(
+    r"(?:[_-]20\d{2}[-_]?\d{2}[-_]?\d{2}(?:[_T-]\d{2}[-:]?\d{2}[-:]?\d{2})?|[_-]\d{10,13})$",
+    re.IGNORECASE,
+)
+_SNAPSHOT_QUOTED_PATH_RE = re.compile(
+    r"""(["'])((?:[^"']*[/\\])?_snapshots[/\\][^"']+)\1""",
+    re.IGNORECASE,
+)
+_SNAPSHOT_UNQUOTED_PATH_RE = re.compile(
+    r"""(?<!\S)((?:[^\s"']*[/\\])?_snapshots[/\\][^\s"']+)""",
+    re.IGNORECASE,
+)
+_GENERIC_SNAPSHOT_STEMS = frozenset({"", "current_project", "snapshot", "project"})
+
+
+def _is_snapshot_path(value: str | None) -> bool:
+    """Return True if ``value`` references an internal ``_snapshots/`` cache path."""
+    return bool(value and _SNAPSHOT_DIR_RE.search(value))
+
+
+def _strip_snapshot_stem_noise(stem: str) -> tuple[str, str | None]:
+    """Strip trailing timestamp and ``_before``/``_after`` suffixes from a snapshot stem."""
+    cleaned = stem.strip()
+    role: str | None = None
+    while True:
+        prev = cleaned
+        m_role = _SNAPSHOT_ROLE_SUFFIX_RE.search(cleaned)
+        if m_role:
+            if role is None:
+                role = m_role.group(1).lower()
+            cleaned = cleaned[: m_role.start()]
+        m_ts = _SNAPSHOT_TS_SUFFIX_RE.search(cleaned)
+        if m_ts:
+            cleaned = cleaned[: m_ts.start()]
+        cleaned = cleaned.rstrip("_- ")
+        if cleaned == prev:
+            break
+    if cleaned.lower() in _GENERIC_SNAPSHOT_STEMS:
+        cleaned = ""
+    return cleaned, role
+
+
+def _parse_snapshot_path(path_str: str) -> tuple[str, str, str, str | None]:
+    """Parse a ``_snapshots/`` path into ``(clean_stem, raw_stem, suffix, role)``."""
+    filename = re.split(r"[/\\]", path_str.strip())[-1]
+    if "." in filename and not filename.startswith("."):
+        cand_stem, cand_ext = filename.rsplit(".", 1)
+        if cand_ext.isalnum() and 1 <= len(cand_ext) <= 8:
+            raw_stem, suffix = cand_stem, f".{cand_ext}"
+        else:
+            raw_stem, suffix = filename, ""
+    else:
+        raw_stem, suffix = filename, ""
+    clean_stem, role = _strip_snapshot_stem_noise(raw_stem)
+    return clean_stem, raw_stem, suffix, role
+
+
+def _format_snapshot_display(
+    project_name: str,
+    project_path: str | None = None,
+    *,
+    diff_slot: str | None = None,
+) -> tuple[bool, str, str]:
+    """Return ``(is_snapshot, clean_title_name, friendly_label)`` for HTML presentation."""
+    snap_source: str | None = None
+    if _is_snapshot_path(project_path):
+        snap_source = project_path
+    elif _is_snapshot_path(project_name):
+        snap_source = project_name
+
+    if snap_source is None:
+        return False, project_name, project_path or ""
+
+    clean_stem, raw_stem, _suffix, parsed_role = _parse_snapshot_path(snap_source)
+
+    raw_name = (project_name or "").strip()
+    if (
+        not raw_name
+        or _is_snapshot_path(raw_name)
+        or raw_name.lower() == raw_stem.lower()
+        or raw_name.lower() in _GENERIC_SNAPSHOT_STEMS
+    ):
+        display_name = clean_stem
+    else:
+        stripped_name, _ = _strip_snapshot_stem_noise(raw_name)
+        display_name = stripped_name or raw_name
+
+    effective_role = diff_slot or parsed_role
+    if diff_slot is not None:
+        prefix = "改参前快照" if effective_role == "before" else "改参后快照"
+        label_target = display_name or "当前打开工程"
+        return True, (display_name or label_target), f"{prefix}（{label_target}）"
+
+    if display_name:
+        return True, display_name, f"嘉立创EDA当前打开工程（实时快照：{display_name}）"
+    return True, "嘉立创EDA当前打开工程", "嘉立创EDA当前打开工程（实时快照）"
+
+
+def _friendly_snapshot_cli_arg(path_str: str) -> str:
+    """Convert an internal ``_snapshots/`` path into a clean CLI filename placeholder."""
+    clean_stem, _raw_stem, suffix, _role = _parse_snapshot_path(path_str)
+    ext = suffix or ".epro2"
+    if clean_stem:
+        return f"{clean_stem}{ext}"
+    return f"<当前工程{ext}>"
+
+
+def _sanitize_snapshot_command(text: str) -> str:
+    """Replace internal ``_snapshots/`` paths inside CLI commands with clean filenames."""
+    if not text or not _is_snapshot_path(text):
+        return text
+
+    def _repl_quoted(m: re.Match[str]) -> str:
+        quote, path_val = m.group(1), m.group(2)
+        return f"{quote}{_friendly_snapshot_cli_arg(path_val)}{quote}"
+
+    def _repl_unquoted(m: re.Match[str]) -> str:
+        return _friendly_snapshot_cli_arg(m.group(1))
+
+    result = _SNAPSHOT_QUOTED_PATH_RE.sub(_repl_quoted, text)
+    return _SNAPSHOT_UNQUOTED_PATH_RE.sub(_repl_unquoted, result)
 
 
 def render_board_audit_html(report: BoardAuditReport) -> str:
@@ -53,7 +178,8 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
     risk_rows: list[str] = []
     if report.risks:
         for r in report.risks:
-            cmd_html = f'<code class="cmd">{esc(r.action_command)}</code>' if r.action_command else "—"
+            display_cmd = _sanitize_snapshot_command(r.action_command)
+            cmd_html = f'<code class="cmd">{esc(display_cmd)}</code>' if display_cmd else "—"
             risk_rows.append(
                 f"<tr>"
                 f"<td>{_badge(r.severity)}</td>"
@@ -149,7 +275,10 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
 
     degradation_block = ""
     if report.degradation_notes:
-        deg_items = "".join(f"<li>{esc(note)}</li>" for note in report.degradation_notes)
+        deg_items = "".join(
+            f"<li>{esc(_sanitize_snapshot_command(note))}</li>"
+            for note in report.degradation_notes
+        )
         degradation_block = (
             '<section class="degrade-box" role="alert">\n'
             '  <div class="degrade-title">分析降级说明</div>\n'
@@ -157,12 +286,27 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
             "</section>"
         )
 
+    is_snap, display_name, friendly_source = _format_snapshot_display(
+        report.project_name, report.project_path
+    )
+    if is_snap:
+        header_meta_html = (
+            f"工程名称：<strong>{esc(display_name)}</strong> · 工程来源：{esc(friendly_source)}"
+            if display_name != "嘉立创EDA当前打开工程"
+            else f"工程来源：<strong>{esc(friendly_source)}</strong>"
+        )
+    else:
+        header_meta_html = (
+            f"工程名称：<strong>{esc(report.project_name)}</strong> · "
+            f"工程路径：<code>{esc(report.project_path)}</code>"
+        )
+
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>清平调 · 全板主动体检报告 — {esc(report.project_name)}</title>
+<title>清平调 · 全板主动体检报告 — {esc(display_name)}</title>
 <style>
   :root {{ --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; }}
   * {{ box-sizing:border-box; }}
@@ -203,7 +347,7 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
   <header>
     <div>
       <h1>清平调 · 全板主动体检报告</h1>
-      <div class="sub">工程名称：<strong>{esc(report.project_name)}</strong> · 工程路径：<code>{esc(report.project_path)}</code></div>
+      <div class="sub">{header_meta_html}</div>
     </div>
     <div>{mode_badge}</div>
   </header>

@@ -66,7 +66,7 @@ def test_bundled_benchmark_parse_snapshot(
 # Optional local-only third-party .epro2 snapshots (gitignored, never committed for license safety).
 _LOCAL_EXTERNAL_DIR = Path("runs/external_audit/github")
 LOCAL_EXTERNAL_SNAPSHOTS: list[tuple[str, int, int, int]] = [
-    ("ZhaoXingPeng__TinyBot32__ProPrj_max_min_esp32_2026-08-15.epro2", 52, 130, 0),
+    ("ZhaoXingPeng__TinyBot32__ProPrj_max_min_esp32_2026-08-15.epro2", 52, 121, 0),
     ("ScherbakovAl__PIANO_H7__ProPrj_piano_base_v1.0_H7.epro2", 70, 46, 1),
     (
         "tahaofan__AHU-digital-course-project-digital-clock__ProPrj_数电课设——数字时钟_2026-07-05.epro2",

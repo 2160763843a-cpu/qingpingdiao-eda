@@ -21,6 +21,10 @@ from pydantic import BaseModel, Field
 
 logger = logging.getLogger(__name__)
 
+from qingpingdiao.analysis.audit.html_report import (
+    _format_snapshot_display,
+    _sanitize_snapshot_command,
+)
 from qingpingdiao.analysis.board_audit import (
     BoardAuditReport,
     _load_project_and_pcb,
@@ -906,17 +910,17 @@ def render_project_diff_html(report: ProjectDiffReport) -> str:
     net_items = [*report.changed_nets, *report.added_nets, *report.removed_nets]
     net_rows: list[str] = []
     if net_items:
-        for item in net_items:
-            lbl, fg, bg = change_badges.get(item.change_type, ("变更", "#475569", "#e2e8f0"))
-            add_str = ", ".join(item.added_members) if item.added_members else "—"
-            rem_str = ", ".join(item.removed_members) if item.removed_members else "—"
+        for net_item in net_items:
+            lbl, fg, bg = change_badges.get(net_item.change_type, ("变更", "#475569", "#e2e8f0"))
+            add_str = ", ".join(net_item.added_members) if net_item.added_members else "—"
+            rem_str = ", ".join(net_item.removed_members) if net_item.removed_members else "—"
             net_rows.append(
                 "<tr>"
-                f"<td><strong><code>{esc(item.net_name)}</code></strong></td>"
+                f"<td><strong><code>{esc(net_item.net_name)}</code></strong></td>"
                 f"<td>{_pill(lbl, fg, bg)}</td>"
                 f"<td><code>{esc(add_str)}</code></td>"
                 f"<td><code>{esc(rem_str)}</code></td>"
-                f"<td>{esc(item.summary_zh or '—')}</td>"
+                f"<td>{esc(net_item.summary_zh or '—')}</td>"
                 "</tr>"
             )
     else:
@@ -981,8 +985,29 @@ def render_project_diff_html(report: ProjectDiffReport) -> str:
 
     notes_html = ""
     if report.notes:
-        items_li = "".join(f"<li>{esc(n)}</li>" for n in report.notes)
+        items_li = "".join(f"<li>{esc(_sanitize_snapshot_command(n))}</li>" for n in report.notes)
         notes_html = f'<div class="note-box"><strong>分析附注：</strong><ul>{items_li}</ul></div>'
+
+    b_is_snap, _b_title, b_friendly = _format_snapshot_display(
+        report.before_project_name, report.before_path, diff_slot="before"
+    )
+    a_is_snap, _a_title, a_friendly = _format_snapshot_display(
+        report.after_project_name, report.after_path, diff_slot="after"
+    )
+    if b_is_snap:
+        before_header_html = f"变更前工程：<strong>{esc(b_friendly)}</strong>"
+    else:
+        before_header_html = (
+            f"变更前工程：<strong>{esc(report.before_project_name)}</strong>"
+            f"（<code>{esc(report.before_path)}</code>）"
+        )
+    if a_is_snap:
+        after_header_html = f"变更后工程：<strong>{esc(a_friendly)}</strong>"
+    else:
+        after_header_html = (
+            f"变更后工程：<strong>{esc(report.after_project_name)}</strong>"
+            f"（<code>{esc(report.after_path)}</code>）"
+        )
 
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -1024,8 +1049,8 @@ def render_project_diff_html(report: ProjectDiffReport) -> str:
   <header>
     <div>
       <h1>清平调 · 工程版本对比与仿真回归报告</h1>
-      <div class="sub">变更前工程：<strong>{esc(report.before_project_name)}</strong>（<code>{esc(report.before_path)}</code>）</div>
-      <div class="sub">变更后工程：<strong>{esc(report.after_project_name)}</strong>（<code>{esc(report.after_path)}</code>）</div>
+      <div class="sub">{before_header_html}</div>
+      <div class="sub">{after_header_html}</div>
     </div>
     <div><span class="mode-badge">只读工程比对 · 真实物理仿真</span></div>
   </header>

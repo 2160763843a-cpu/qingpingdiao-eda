@@ -14,6 +14,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from qingpingdiao.analysis.audit.html_report import _format_snapshot_display
 from qingpingdiao.analysis.board_audit import (
     _infer_rail_voltage,
     _is_capacitor,
@@ -286,15 +287,15 @@ def _build_dc_bias_stimuli(
             continue
         if ic_kind == "opamp" and net_name.upper() in {"VIN", "VSIG_IN", "IN", "SIG_IN"}:
             continue
-        volts = _infer_rail_voltage(net_name, default_vin=default_vin)
-        if volts is not None:
+        inferred_volts = _infer_rail_voltage(net_name, default_vin=default_vin)
+        if inferred_volts is not None:
             stimuli.append(
                 StimulusSpec(
                     name=f"V_{net_name}",
                     node_pos=net_obj.spice_node,
                     node_neg="0",
                     kind="dc",
-                    params={"dc": volts},
+                    params={"dc": inferred_volts},
                 )
             )
             driven_nets.add(net_name)
@@ -518,19 +519,70 @@ def _build_chinese_diagnosis(
     return summary, "；".join(advice_parts) + "。"
 
 
+def _estimate_svg_text_width(text: str, font_size: float) -> float:
+    """Roughly estimate rendered SVG text width in pixels for CJK + ASCII labels."""
+    return sum(font_size * (1.02 if ord(ch) > 127 else 0.58) for ch in text)
+
+
+def _svg_rects_overlap(
+    a: tuple[float, float, float, float],
+    b: tuple[float, float, float, float],
+    pad: float = 3.0,
+) -> bool:
+    ax, ay, aw, ah = a
+    bx, by, bw, bh = b
+    return not (
+        ax + aw + pad <= bx
+        or bx + bw + pad <= ax
+        or ay + ah + pad <= by
+        or by + bh + pad <= ay
+    )
+
+
+def _place_svg_box(
+    candidates: list[tuple[float, float]],
+    bw: float,
+    bh: float,
+    min_x: float,
+    max_x: float,
+    min_y: float,
+    max_y: float,
+    placed: list[tuple[float, float, float, float]],
+) -> tuple[float, float, float, float]:
+    """Select the first candidate box inside panel bounds that avoids ``placed`` boxes."""
+    hi_x = max(min_x, max_x - bw)
+    hi_y = max(min_y, max_y - bh)
+    clamped_list: list[tuple[float, float, float, float]] = []
+    for cx, cy in candidates:
+        bx = min(max(cx, min_x), hi_x)
+        by = min(max(cy, min_y), hi_y)
+        rect = (bx, by, bw, bh)
+        clamped_list.append(rect)
+        if not any(_svg_rects_overlap(rect, other) for other in placed):
+            placed.append(rect)
+            return rect
+    chosen = clamped_list[0]
+    placed.append(chosen)
+    return chosen
+
+
 def render_bode_svg(result: LoopStabilityResult) -> str:
     """Render an inline dark-theme Chinese dual-panel SVG Bode plot."""
     width = 860
-    height = 520
+    height = 536
     pad_l = 76
     pad_r = 36
     plot_w = width - pad_l - pad_r
 
-    mag_top = 56
+    title_y = 28
+
+    mag_title_y = 56
+    mag_top = 68
     mag_h = 180
     mag_bot = mag_top + mag_h
 
-    ph_top = 276
+    ph_title_y = 282
+    ph_top = 294
     ph_h = 180
     ph_bot = ph_top + ph_h
 
@@ -595,7 +647,10 @@ def render_bode_svg(result: LoopStabilityResult) -> str:
             'font-family:-apple-system,BlinkMacSystemFont,\'PingFang SC\',\'Microsoft YaHei\',sans-serif;">'
         ),
         f'<rect x="0" y="0" width="{width}" height="{height}" rx="10" fill="#0b1220" stroke="#334155"/>',
-        f'<text x="{pad_l}" y="32" fill="#f8fafc" font-size="15" font-weight="700">{html.escape(title_text)}</text>',
+        f'<text x="{pad_l}" y="{title_y}" fill="#f8fafc" font-size="15" font-weight="700">{html.escape(title_text)}</text>',
+        # Dedicated non-overlapping subplot headers strictly ABOVE each plot frame
+        f'<text x="{pad_l}" y="{mag_title_y}" fill="#38bdf8" font-size="12" font-weight="700">幅频响应 |T(jω)| (dB)</text>',
+        f'<text x="{pad_l}" y="{ph_title_y}" fill="#a78bfa" font-size="12" font-weight="700">相频响应 ∠T(jω) (°)</text>',
         # Panel backgrounds
         f'<rect x="{pad_l}" y="{mag_top}" width="{plot_w}" height="{mag_h}" fill="#111c33" stroke="#334155"/>',
         f'<rect x="{pad_l}" y="{ph_top}" width="{plot_w}" height="{ph_h}" fill="#111c33" stroke="#334155"/>',
@@ -651,28 +706,12 @@ def render_bode_svg(result: LoopStabilityResult) -> str:
         )
         p_tick += p_step
 
-    # Explicit -180° warning label on right side of phase panel
     y_m180 = _y_ph(-180.0)
-    parts.append(
-        f'<text x="{pad_l + plot_w - 6}" y="{y_m180 - 5:.1f}" text-anchor="end" '
-        'fill="#f87171" font-size="11" font-weight="600">-180° 警戒线</text>'
-    )
-    # Explicit 0 dB reference label on right side of magnitude panel
     y_0db = _y_mag(0.0)
-    parts.append(
-        f'<text x="{pad_l + plot_w - 6}" y="{y_0db - 5:.1f}" text-anchor="end" '
-        'fill="#fbbf24" font-size="11" font-weight="600">0 dB 基准线</text>'
-    )
 
-    # Panel headers & axis labels
+    # X-axis label
     parts.append(
-        f'<text x="{pad_l + 8}" y="{mag_top + 16}" fill="#38bdf8" font-size="12" font-weight="700">幅频响应 |T(jω)| (dB)</text>'
-    )
-    parts.append(
-        f'<text x="{pad_l + 8}" y="{ph_top + 16}" fill="#a78bfa" font-size="12" font-weight="700">相频响应 ∠T(jω) (°)</text>'
-    )
-    parts.append(
-        f'<text x="{pad_l + plot_w / 2:.1f}" y="{height - 14}" text-anchor="middle" fill="#cbd5e1" font-size="12">频率 (Hz，对数坐标)</text>'
+        f'<text x="{pad_l + plot_w / 2:.1f}" y="{ph_bot + 42}" text-anchor="middle" fill="#cbd5e1" font-size="12">频率 (Hz，对数坐标)</text>'
     )
 
     # Curves
@@ -681,7 +720,7 @@ def render_bode_svg(result: LoopStabilityResult) -> str:
     parts.append(f'<polyline fill="none" stroke="#38bdf8" stroke-width="2.2" points="{mag_pts}"/>')
     parts.append(f'<polyline fill="none" stroke="#a78bfa" stroke-width="2.2" points="{ph_pts}"/>')
 
-    # Annotate crossover frequency fc and Phase Margin PM
+    # Annotate crossover frequency fc, Phase Margin PM, Gain Margin GM, and reference labels without collisions
     status_color = {
         "PASS": "#34d399",
         "WARN": "#fbbf24",
@@ -689,26 +728,63 @@ def render_bode_svg(result: LoopStabilityResult) -> str:
         "UNCONVERGED": "#94a3b8",
     }[result.status]
 
+    mag_placed: list[tuple[float, float, float, float]] = []
+    ph_placed: list[tuple[float, float, float, float]] = []
+    badge_h = 20.0
+
+    def _emit_badge(
+        rect: tuple[float, float, float, float],
+        label: str,
+        color: str,
+        font_size: float = 11.0,
+    ) -> None:
+        bx, by, bw, bh = rect
+        parts.append(
+            f'<rect x="{bx:.1f}" y="{by:.1f}" width="{bw:.1f}" height="{bh:.1f}" rx="4" '
+            f'fill="#0b1220" fill-opacity="0.90" stroke="{color}" stroke-opacity="0.65" stroke-width="1"/>'
+        )
+        parts.append(
+            f'<text x="{bx + 7.0:.1f}" y="{by + 14.0:.1f}" fill="{color}" '
+            f'font-size="{font_size:g}" font-weight="700">{html.escape(label)}</text>'
+        )
+
     if result.crossover_hz is not None and result.phase_margin_deg is not None:
         x_fc = _x(result.crossover_hz)
         y_fc_mag = _y_mag(0.0)
         ph_at_fc = result.phase_margin_deg - 180.0
         y_fc_ph = _y_ph(ph_at_fc)
 
-        # Vertical guide line connecting top & bottom panels at fc
+        # Split vertical guide line so it stays strictly inside each panel and never crosses the phase title band
         parts.append(
-            f'<line x1="{x_fc:.1f}" y1="{mag_top}" x2="{x_fc:.1f}" y2="{ph_bot}" '
+            f'<line x1="{x_fc:.1f}" y1="{mag_top}" x2="{x_fc:.1f}" y2="{mag_bot}" '
+            f'stroke="{status_color}" stroke-width="1.3" stroke-dasharray="4,4"/>'
+        )
+        parts.append(
+            f'<line x1="{x_fc:.1f}" y1="{ph_top}" x2="{x_fc:.1f}" y2="{ph_bot}" '
             f'stroke="{status_color}" stroke-width="1.3" stroke-dasharray="4,4"/>'
         )
         # Dot at (fc, 0 dB)
         parts.append(f'<circle cx="{x_fc:.1f}" cy="{y_fc_mag:.1f}" r="4.5" fill="{status_color}" stroke="#0b1220" stroke-width="1.5"/>')
-        anchor = "end" if x_fc > pad_l + plot_w * 0.65 else "start"
-        dx = -8 if anchor == "end" else 8
         fc_label = f"穿越频率 fc = {_fmt_freq_zh(result.crossover_hz)}"
-        parts.append(
-            f'<text x="{x_fc + dx:.1f}" y="{y_fc_mag - 8:.1f}" text-anchor="{anchor}" '
-            f'fill="{status_color}" font-size="11.5" font-weight="700">{html.escape(fc_label)}</text>'
+        bw_fc = _estimate_svg_text_width(fc_label, 11.0) + 14.0
+        # Magnitude curve descends top-left -> bottom-right, so top-right and bottom-left quadrants are curve-free
+        if x_fc + 10.0 + bw_fc <= pad_l + plot_w - 6.0:
+            fc_cands = [
+                (x_fc + 10.0, y_fc_mag - badge_h - 8.0),
+                (x_fc - 10.0 - bw_fc, y_fc_mag + 8.0),
+                (x_fc - 10.0 - bw_fc, y_fc_mag - badge_h - 8.0),
+                (x_fc + 10.0, y_fc_mag + 8.0),
+            ]
+        else:
+            fc_cands = [
+                (x_fc - 10.0 - bw_fc, y_fc_mag + 8.0),
+                (x_fc - 10.0 - bw_fc, y_fc_mag - badge_h - 8.0),
+                (x_fc + 10.0, y_fc_mag - badge_h - 8.0),
+            ]
+        fc_rect = _place_svg_box(
+            fc_cands, bw_fc, badge_h, pad_l + 6.0, pad_l + plot_w - 6.0, mag_top + 6.0, mag_bot - 6.0, mag_placed
         )
+        _emit_badge(fc_rect, fc_label, status_color, 11.0)
 
         # PM vertical span bar between -180° and ∠T(fc)
         parts.append(
@@ -717,11 +793,26 @@ def render_bode_svg(result: LoopStabilityResult) -> str:
         )
         parts.append(f'<circle cx="{x_fc:.1f}" cy="{y_fc_ph:.1f}" r="4.5" fill="{status_color}" stroke="#0b1220" stroke-width="1.5"/>')
         pm_label = f"相位裕度 PM = {result.phase_margin_deg:.1f}°"
-        y_pm_lbl = (y_m180 + y_fc_ph) / 2.0 + 4.0
-        parts.append(
-            f'<text x="{x_fc + dx:.1f}" y="{y_pm_lbl:.1f}" text-anchor="{anchor}" '
-            f'fill="{status_color}" font-size="11.5" font-weight="700">{html.escape(pm_label)}</text>'
+        bw_pm = _estimate_svg_text_width(pm_label, 11.0) + 14.0
+        y_pm_mid = (y_m180 + y_fc_ph) / 2.0 - badge_h / 2.0
+        # Left of the vertical PM bar sits below the descending phase curve and clear of right-side -180° label
+        if x_fc - 10.0 - bw_pm >= pad_l + 6.0:
+            pm_cands = [
+                (x_fc - 10.0 - bw_pm, y_pm_mid),
+                (x_fc + 10.0, y_pm_mid),
+                (x_fc - 10.0 - bw_pm, min(y_m180, y_fc_ph) - badge_h - 6.0),
+                (x_fc + 10.0, min(y_m180, y_fc_ph) - badge_h - 6.0),
+            ]
+        else:
+            pm_cands = [
+                (x_fc + 10.0, min(y_m180, y_fc_ph) - badge_h - 6.0),
+                (x_fc + 10.0, y_pm_mid),
+                (x_fc - 10.0 - bw_pm, y_pm_mid),
+            ]
+        pm_rect = _place_svg_box(
+            pm_cands, bw_pm, badge_h, pad_l + 6.0, pad_l + plot_w - 6.0, ph_top + 6.0, ph_bot - 6.0, ph_placed
         )
+        _emit_badge(pm_rect, pm_label, status_color, 11.0)
 
     # Annotate Gain Margin GM if -180° crossing exists
     if result.phase_crossover_hz is not None and result.gain_margin_db is not None:
@@ -732,12 +823,73 @@ def render_bode_svg(result: LoopStabilityResult) -> str:
             'stroke="#fb923c" stroke-width="2.6"/>'
         )
         parts.append(f'<circle cx="{x_gm:.1f}" cy="{y_gm_mag:.1f}" r="4" fill="#fb923c" stroke="#0b1220" stroke-width="1.2"/>')
-        gm_anchor = "end" if x_gm > pad_l + plot_w * 0.65 else "start"
-        gm_dx = -8 if gm_anchor == "end" else 8
-        parts.append(
-            f'<text x="{x_gm + gm_dx:.1f}" y="{y_gm_mag + 14:.1f}" text-anchor="{gm_anchor}" '
-            f'fill="#fb923c" font-size="11" font-weight="700">增益裕度 GM = {result.gain_margin_db:.1f} dB</text>'
+        gm_label = f"增益裕度 GM = {result.gain_margin_db:.1f} dB"
+        bw_gm = _estimate_svg_text_width(gm_label, 11.0) + 14.0
+        y_gm_mid = (y_0db + y_gm_mag) / 2.0 - badge_h / 2.0
+        y_gm_below = max(y_0db, y_gm_mag) + 6.0
+        y_gm_above = min(y_0db, y_gm_mag) - badge_h - 6.0
+        prefer_right = x_gm + 10.0 + bw_gm <= pad_l + plot_w - 6.0
+        x_side1 = (x_gm + 10.0) if prefer_right else (x_gm - 10.0 - bw_gm)
+        x_side2 = (x_gm - 10.0 - bw_gm) if prefer_right else (x_gm + 10.0)
+        gm_cands = [
+            (x_side1, y_gm_mid),
+            (x_side2, y_gm_mid),
+            (x_side1, y_gm_below),
+            (x_side2, y_gm_below),
+            (x_side1, y_gm_above),
+            (x_side2, y_gm_above),
+        ]
+        gm_rect = _place_svg_box(
+            gm_cands, bw_gm, badge_h, pad_l + 6.0, pad_l + plot_w - 6.0, mag_top + 6.0, mag_bot - 6.0, mag_placed
         )
+        _emit_badge(gm_rect, gm_label, "#fb923c", 11.0)
+
+    # Explicit 0 dB reference label (dodging placed fc/GM badges)
+    ref_0db = "0 dB 基准线"
+    ref_0db_w = _estimate_svg_text_width(ref_0db, 11.0) + 4.0
+    ref_h = 15.0
+    ref_0db_rect = _place_svg_box(
+        [
+            (pad_l + plot_w - 6.0 - ref_0db_w, y_0db - ref_h - 2.0),
+            (pad_l + plot_w - 6.0 - ref_0db_w, y_0db + 3.0),
+            (pad_l + 6.0, y_0db + 3.0),
+            (pad_l + 6.0, y_0db - ref_h - 2.0),
+        ],
+        ref_0db_w,
+        ref_h,
+        pad_l + 4.0,
+        pad_l + plot_w - 4.0,
+        mag_top + 4.0,
+        mag_bot - 4.0,
+        mag_placed,
+    )
+    parts.append(
+        f'<text x="{ref_0db_rect[0] + 2.0:.1f}" y="{ref_0db_rect[1] + 12.0:.1f}" '
+        f'fill="#fbbf24" font-size="11" font-weight="600">{ref_0db}</text>'
+    )
+
+    # Explicit -180° warning label (dodging placed PM badge)
+    ref_m180 = "-180° 警戒线"
+    ref_m180_w = _estimate_svg_text_width(ref_m180, 11.0) + 4.0
+    ref_m180_rect = _place_svg_box(
+        [
+            (pad_l + plot_w - 6.0 - ref_m180_w, y_m180 - ref_h - 2.0),
+            (pad_l + plot_w - 6.0 - ref_m180_w, y_m180 + 3.0),
+            (pad_l + 6.0, y_m180 - ref_h - 2.0),
+            (pad_l + 6.0, y_m180 + 3.0),
+        ],
+        ref_m180_w,
+        ref_h,
+        pad_l + 4.0,
+        pad_l + plot_w - 4.0,
+        ph_top + 4.0,
+        ph_bot - 4.0,
+        ph_placed,
+    )
+    parts.append(
+        f'<text x="{ref_m180_rect[0] + 2.0:.1f}" y="{ref_m180_rect[1] + 12.0:.1f}" '
+        f'fill="#f87171" font-size="11" font-weight="600">{ref_m180}</text>'
+    )
 
     parts.append("</svg>")
     return "\n".join(parts)
@@ -1057,9 +1209,30 @@ def analyze_loop_stability(
     return result
 
 
-def render_stability_html(project_name: str, result: LoopStabilityResult) -> str:
+def render_stability_html(
+    project_name: str,
+    result: LoopStabilityResult,
+    *,
+    project_path: str | None = None,
+) -> str:
     """Render a self-contained offline Chinese dark-theme HTML stability report (zero CDN)."""
     esc = html.escape
+    is_snap, display_name, friendly_source = _format_snapshot_display(project_name, project_path)
+    if is_snap:
+        if project_path and display_name != "嘉立创EDA当前打开工程":
+            project_meta_html = (
+                f"工程名称：<strong>{esc(display_name)}</strong> · "
+                f"工程来源：{esc(friendly_source)}"
+            )
+        else:
+            project_meta_html = f"工程来源：<strong>{esc(friendly_source)}</strong>"
+    elif project_path:
+        project_meta_html = (
+            f"工程名称：<strong>{esc(project_name)}</strong> · "
+            f"工程路径：<code>{esc(project_path)}</code>"
+        )
+    else:
+        project_meta_html = f"工程名称：<strong>{esc(project_name)}</strong>"
     status_meta = {
         "PASS": ("稳定通过 (PASS)", "#064e3b", "#6ee7b7"),
         "WARN": ("裕度偏低 (WARN)", "#78350f", "#fde68a"),
@@ -1096,7 +1269,7 @@ def render_stability_html(project_name: str, result: LoopStabilityResult) -> str
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>清平调 · 闭环稳定性与波特图分析报告 — {esc(project_name)}</title>
+<title>清平调 · 闭环稳定性与波特图分析报告 — {esc(display_name)}</title>
 <style>
   :root {{ --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; }}
   * {{ box-sizing:border-box; }}
@@ -1126,7 +1299,7 @@ def render_stability_html(project_name: str, result: LoopStabilityResult) -> str
   <header>
     <div>
       <h1>清平调 · 闭环稳定性与波特图分析报告</h1>
-      <div class="sub">工程名称：<strong>{esc(project_name)}</strong> · 目标芯片：<code>{esc(result.target_ic or '未指定')}</code>（{esc(result.target_ic_value or '—')}） · 环路断点：<code>{esc(result.break_node or '—')}</code></div>
+      <div class="sub">{project_meta_html} · 目标芯片：<code>{esc(result.target_ic or '未指定')}</code>（{esc(result.target_ic_value or '—')}） · 环路断点：<code>{esc(result.break_node or '—')}</code></div>
     </div>
     <div><span class="badge">{esc(st_label)}</span></div>
   </header>

@@ -133,13 +133,6 @@ def _render_multirail_pdn_svg(
 ) -> str:
     """Render an offline dark-theme Chinese SVG log-log overlay chart comparing multiple PDN rails."""
     w = 780
-    legend_rows = max(1, math.ceil(len(results) / 2)) if results else 1
-    legend_h = 22 * legend_rows + 14
-    h = 340 + legend_h
-    pad_l, pad_r, pad_t, pad_b = 76, 36, 46, 52 + legend_h
-    plot_w = w - pad_l - pad_r
-    plot_h = h - pad_t - pad_b
-
     valid = [r for r in results if r.frequencies_hz and r.impedance_ohm]
     if not valid:
         return (
@@ -148,6 +141,17 @@ def _render_multirail_pdn_svg(
             f'<text x="{w // 2}" y="160" fill="#94a3b8" font-size="14" text-anchor="middle">'
             f"未检测到可绘制的多轨 PDN 电源阻抗数据</text></svg>"
         )
+
+    legend_rows = max(1, math.ceil(len(valid) / 2))
+    legend_row_h = 24
+    pad_l, pad_r, pad_t = 76, 36, 46
+    plot_w = w - pad_l - pad_r
+    plot_h = 242
+    x_tick_y = pad_t + plot_h + 18
+    x_label_y = pad_t + plot_h + 36
+    legend_y0 = pad_t + plot_h + 62
+    pad_b = (legend_y0 - (pad_t + plot_h)) + (legend_rows - 1) * legend_row_h + 20
+    h = pad_t + plot_h + pad_b
 
     f_min = max(min(min(r.frequencies_hz) for r in valid), 1.0)
     f_max = max(max(max(r.frequencies_hz) for r in valid), f_min * 10.0)
@@ -180,7 +184,7 @@ def _render_multirail_pdn_svg(
                 f'stroke="#1e293b" stroke-width="1"/>'
             )
             grid_lines.append(
-                f'<text x="{xp:.1f}" y="{pad_t + plot_h + 18}" fill="#94a3b8" font-size="11" '
+                f'<text x="{xp:.1f}" y="{x_tick_y}" fill="#94a3b8" font-size="11" '
                 f'text-anchor="middle">{html.escape(_format_freq_zh(fv))}</text>'
             )
 
@@ -207,7 +211,6 @@ def _render_multirail_pdn_svg(
     curves: list[str] = []
     markers: list[str] = []
     legends: list[str] = []
-    legend_y0 = pad_t + plot_h + 44
     col_w = plot_w / 2.0
 
     for idx, res in enumerate(valid):
@@ -227,7 +230,7 @@ def _render_multirail_pdn_svg(
         )
 
         lx = pad_l + (idx % 2) * col_w
-        ly = legend_y0 + (idx // 2) * 22
+        ly = legend_y0 + (idx // 2) * legend_row_h
         legends.append(
             f'<line x1="{lx:.1f}" y1="{ly - 4:.1f}" x2="{lx + 18:.1f}" y2="{ly - 4:.1f}" '
             f'stroke="{color}" stroke-width="2.5"/>'
@@ -248,7 +251,7 @@ def _render_multirail_pdn_svg(
         f"{target_line}"
         f"{''.join(curves)}"
         f"{''.join(markers)}"
-        f'<text x="{pad_l + plot_w / 2:.1f}" y="{pad_t + plot_h + 34}" fill="#cbd5e1" font-size="11" '
+        f'<text x="{pad_l + plot_w / 2:.1f}" y="{x_label_y}" fill="#cbd5e1" font-size="11" '
         f'text-anchor="middle">频率 (Hz，对数坐标)</text>'
         f'<text x="18" y="{pad_t + plot_h / 2:.1f}" fill="#cbd5e1" font-size="12" '
         f'text-anchor="middle" transform="rotate(-90 18 {pad_t + plot_h / 2:.1f})">阻抗 |Z(f)| (Ω，对数坐标)</text>'

@@ -315,7 +315,14 @@ def stability_cmd(
     html_written: Path | None = None
     if html is not None:
         html.parent.mkdir(parents=True, exist_ok=True)
-        html.write_text(render_stability_html(project_title, result), encoding="utf-8")
+        html.write_text(
+            render_stability_html(
+                project_title,
+                result,
+                project_path=project_path.as_posix(),
+            ),
+            encoding="utf-8",
+        )
         html_written = html
 
     json_written: Path | None = None

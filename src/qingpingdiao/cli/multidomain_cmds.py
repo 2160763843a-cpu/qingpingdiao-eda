@@ -300,6 +300,7 @@ def multidomain_cmd(
             pdn=pdn,
             multi_pdn=multi_pdn,
             emi=emi,
+            project_path=project_path.as_posix(),
         )
         html.write_text(html_text, encoding="utf-8")
         html_written = html
