@@ -1,27 +1,77 @@
 """Shared high-level analysis pipeline helpers used by CLI, MCP server, and .eext bridge."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 
 from qingpingdiao.eda.epcb2_parser import PcbParasiticModel, find_project_pcb, parse_epcb2
 from qingpingdiao.eda.models import SchematicModel
 from qingpingdiao.spice.schemas import SimulationRequest, StimulusSpec
 
+_NEG_RAIL_SIGN_RE = re.compile(
+    r"(?:^|(?<![A-Z0-9]))-\s*\d|"
+    r"(?:\d+(?:\.\d+)?V\d*|V)-(?:$|[_\s])|"
+    r"(?:^|[_\-\+\s])(?:VEE|AVEE|DVEE|VNEG|NEG|MINUS)(?:$|[_\-\+\s\d])|"
+    r"(?:^|[_\s])N(?:\d+(?:\.\d+)?V|\dV\d)(?:$|[_\s])",
+    re.IGNORECASE,
+)
+
+_RAIL_XVY_RE = re.compile(r"(?<![0-9])(\d{1,2})V(\d)(?![0-9])")
+_RAIL_NUM_V_RE = re.compile(r"(?<![0-9.])(\d{1,2}(?:\.\d+)?)V(?:[AD])?(?=$|[_\-\+\s])")
+_RAIL_PREFIX_V_RE = re.compile(
+    r"(?:^|[_\-\+\s])(?:VEE|AVEE|V|N)(\d{1,2}(?:\.\d+)?)(?=$|[_\-\+\s])"
+)
+_RAIL_SIGNED_NUM_RE = re.compile(r"(?<![0-9.])[+-](\d{1,2}(?:\.\d+)?)(?=$|[_\s])")
+_KNOWN_PREFIX_VOLTAGES = frozenset(
+    {1.0, 1.2, 1.5, 1.8, 2.5, 3.3, 4.0, 5.0, 8.0, 9.0, 12.0, 15.0, 18.0, 24.0, 36.0, 48.0}
+)
+
 
 def infer_rail_voltage(net_name: str) -> float:
-    """Infer a realistic nominal DC supply voltage (V) from a power net name."""
+    """Infer a realistic nominal DC supply voltage (V) from a power net name.
+
+    Supports standard positive rails (1.2V, 1.8V, 2.5V, 3.3V, 4V, 5V, 8V, 9V,
+    12V, 15V, 24V, 48V, etc.) and negative rails (``5V-``, ``-5V``, ``-12V``,
+    ``VEE_15V``, ``AVEE``, ``N12V``, etc.).
+    """
     upper = net_name.strip().upper()
-    if any(tok in upper for tok in ("24V", "V24", "+24")):
-        return 24.0
-    if any(tok in upper for tok in ("12V", "V12", "+12")):
-        return 12.0
-    if any(tok in upper for tok in ("9V", "V9", "+9")):
-        return 9.0
-    if any(tok in upper for tok in ("3V3", "3.3V", "+3.3", "VDD_3V3", "V3V3")):
-        return 3.3
-    if any(tok in upper for tok in ("1V8", "1.8V", "+1.8")):
-        return 1.8
-    return 5.0
+    if not upper:
+        return 5.0
+
+    is_negative = bool(_NEG_RAIL_SIGN_RE.search(upper))
+    magnitude: float | None = None
+
+    m_xvy = _RAIL_XVY_RE.search(upper)
+    if m_xvy:
+        val = float(f"{m_xvy.group(1)}.{m_xvy.group(2)}")
+        if 0.5 <= val <= 60.0:
+            magnitude = val
+
+    if magnitude is None:
+        m_v = _RAIL_NUM_V_RE.search(upper)
+        if m_v:
+            val = float(m_v.group(1))
+            if 0.5 <= val <= 60.0:
+                magnitude = val
+
+    if magnitude is None:
+        m_pref = _RAIL_PREFIX_V_RE.search(upper)
+        if m_pref:
+            val = float(m_pref.group(1))
+            if val in _KNOWN_PREFIX_VOLTAGES:
+                magnitude = val
+
+    if magnitude is None:
+        m_signed = _RAIL_SIGNED_NUM_RE.search(upper)
+        if m_signed:
+            val = float(m_signed.group(1))
+            if 0.5 <= val <= 60.0:
+                magnitude = val
+
+    if magnitude is None:
+        magnitude = 5.0
+
+    return -magnitude if is_negative else magnitude
 
 
 def load_optional_pcb(target_path: Path) -> PcbParasiticModel | None:

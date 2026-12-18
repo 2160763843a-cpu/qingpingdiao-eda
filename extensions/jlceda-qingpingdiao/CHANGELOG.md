@@ -1,5 +1,15 @@
 # 更新日志（CHANGELOG）
 
+## 1.2.0 (2026-12-18)
+
+### 大板仿真收敛、BOM 离线补全、仿真缓存与画布一键写回
+- **电源域分区并行热-电结温仿真（`run_partitioned_thermal_audit`）**：大板全板 DC OP 未收敛时自动按电源轨提取独立模拟/功率子电路并 4 线程并行求解，支持正/负电源轨电压自动推断（`8V`、`15V`、`48V`、`5V-`、`-12V`、`VEE_15V`、`AVEE` 等），单轨含非线性器件未收敛时降级为无源/线性模型真实重算并绝不伪造结温；离线中文报告新增「电源域分区热收敛明细」表与「分区降级与收敛提示」横幅（385 器件 `XM_POWER_KIT` 大板 1.2s 内完成真实收敛并输出 `Tj = 92.0°C`）。
+- **MPN 料号解码补全 + 离线 BOM CSV 增强（`--bom` / `bom_csv_path`）**：新增风华精密电阻 `FRH`、合金分流毫欧 `mR`（不与兆欧 `M` 冲突）、一体成型功率电感 `FTC` 解码、0 欧跳线电阻安全处理（`1mΩ`）与 `CN*`/`CON*` 接插件非无源过滤；新增 `enrich_schematic_from_bom_csv` 支持中英文 UTF-8/GB18030 BOM CSV/TSV 离线补全，全链路接入 CLI (`inspect`/`audit`/`multidomain`/`sim`)、MCP 与 `.eext` 本地桥接。
+- **确定性磁盘 SPICE 仿真缓存（`SimulationCache`）**：基于 `ngspice` 版本、完整网表、外部 `.include`/`.lib` 文件哈希与仿真参数计算严格 SHA-256 缓存键，支持多线程原子写入与 LRU 容量清理（`QPD_SIM_CACHE=0` 可一键关闭），仅缓存真实收敛结果，大幅加速重复仿真与回归。
+- **嘉立创EDA专业版画布一键应用已验证改参**：原理图（`sch`）顶部菜单新增第 6 项 **「一键应用已验证改参」**（`applyVerifiedEco`），调用 `GET /api/latest-eco` 读取经真实 `ngspice` 验证 PASS 的改参提案（拒绝未验证提案），经用户弹窗确认后通过 `eda.sch_PrimitiveComponent.getAll` / `modify` 保留原有属性无损更新 `Value`（与可选立创料号），支持 `Ctrl+Z` 一键撤销。
+- **本地桥接可选令牌鉴权（`qpd serve-ext --token`）**：支持 `--token <secret>` 或 `--token auto` 启用 `X-QPD-Token` / `?token=` 常量时间鉴权，插件前端检测到 `auth_required` 时自动弹窗录入并缓存。
+- **架构模块化与工程质量升级**：将 `cli.py`、`analysis/multidomain.py`、`analysis/board_audit.py`、`analysis/report.py`、`eda/eprj3_topology_writer.py` 5 个超大文件拆分为清晰子包（零循环依赖、保留向后兼容导出）；全板体检与多域报告全面显式展示降级提示；CI 接入 `pytest-cov` 覆盖率统计与渐进式 `mypy` 静态类型检查，并完成 19 个历史版本号测试文件的语义化重命名。
+
 ## 1.1.1 (2026-12-18)
 
 ### 安全加固、可观测性与自动化发布

@@ -6,16 +6,19 @@ real ``qingpingdiao`` parsing and ``ngspice`` simulation engines—never mocked 
 """
 from __future__ import annotations
 
+import hmac
 import json
+import os
 import re
+import tempfile
 import threading
 import webbrowser
-from datetime import datetime
+from datetime import UTC, datetime
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from qingpingdiao import __version__
 from qingpingdiao.config import load_config
@@ -35,8 +38,11 @@ _ALLOWED_ORIGIN_DOMAINS = (
     "jlc-ext.com",
 )
 _ALLOWED_PROJECT_SUFFIXES = frozenset({".epro2", ".epru", ".eprj3", ".esch2"})
+_ALLOWED_BOM_SUFFIXES = frozenset({".csv", ".tsv"})
 _SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9_\-]+")
 _MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB JSON payload guard
+_LATEST_ECO_FILENAME = "latest_eco.json"
+_UNVERIFIED_ECO_ERROR = "拒绝未通过真实 ngspice 仿真验证的改参提案"
 
 
 def _is_allowed_host_header(raw_host: str | None) -> bool:
@@ -96,7 +102,7 @@ def _load_schematic(path: Path) -> SchematicModel:
 
 
 from qingpingdiao.pipelines import (
-    build_multidomain_op_request as _build_multidomain_op_request,
+    build_multidomain_op_request as _build_multidomain_op_request,  # noqa: F401
 )
 from qingpingdiao.pipelines import (
     infer_rail_voltage as _infer_rail_voltage,  # noqa: F401
@@ -139,8 +145,97 @@ def _resolve_safe_report_path(report_dir: Path, raw_filename: str) -> tuple[Path
     return candidate, HTTPStatus.OK
 
 
+def _normalize_eco_changes(raw_changes: Any) -> list[dict[str, str]]:
+    """Validate and normalize ECO parameter changes into a uniform schema."""
+    if not isinstance(raw_changes, list) or not raw_changes:
+        raise ValueError("改参提案缺少有效的器件修改项 (changes)")
+    normalized: list[dict[str, str]] = []
+    for idx, item in enumerate(raw_changes):
+        if not isinstance(item, dict):
+            raise TypeError(f"第 {idx + 1} 条改参记录必须为 JSON 对象")
+        designator = str(item.get("designator") or "").strip()
+        new_value = str(item.get("new_value") or "").strip()
+        if not designator or not new_value:
+            raise ValueError(f"第 {idx + 1} 条改参记录缺少 designator 或 new_value")
+        old_value = str(item.get("old_value") or "").strip()
+        lcsc_part = str(
+            item.get("lcsc_part") or item.get("supplier_part") or ""
+        ).strip()
+        reason = str(item.get("reason") or "").strip()
+        normalized.append(
+            {
+                "designator": designator,
+                "old_value": old_value,
+                "new_value": new_value,
+                "lcsc_part": lcsc_part,
+                "reason": reason,
+            }
+        )
+    return normalized
+
+
+def _validate_verified_eco_payload(payload: dict[str, Any]) -> dict[str, Any]:
+    """Ensure an ECO proposal passed real ngspice verification and has valid changes."""
+    if not isinstance(payload, dict):
+        raise TypeError("改参提案必须为 JSON 对象")
+    if payload.get("verified_pass") is not True:
+        raise ValueError(_UNVERIFIED_ECO_ERROR)
+    changes = _normalize_eco_changes(payload.get("changes"))
+    project_name = str(payload.get("project_name") or "").strip()
+    summary = str(payload.get("summary") or "").strip()
+    result: dict[str, Any] = {
+        "project_name": project_name,
+        "verified_pass": True,
+        "summary": summary,
+        "changes": changes,
+        "updated_at": str(
+            payload.get("updated_at") or datetime.now(UTC).isoformat()
+        ),
+    }
+    project_path = str(payload.get("project_path") or "").strip()
+    if project_path:
+        result["project_path"] = project_path
+    return result
+
+
+def save_verified_eco_proposal(report_dir: Path, payload: dict[str, Any]) -> Path:
+    """Atomically save a verified ECO proposal to ``report_dir / 'latest_eco.json'``.
+
+    Raises ``ValueError`` unless ``payload["verified_pass"] is True`` and
+    ``payload["changes"]`` is a non-empty list of valid parameter updates.
+    """
+    validated = _validate_verified_eco_payload(payload)
+    target_dir = Path(report_dir).resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_path = target_dir / _LATEST_ECO_FILENAME
+
+    tmp_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=target_dir,
+            prefix="latest_eco_",
+            suffix=".tmp",
+            delete=False,
+        ) as fh:
+            json.dump(validated, fh, ensure_ascii=False, indent=2)
+            fh.flush()
+            os.fsync(fh.fileno())
+            tmp_path = Path(fh.name)
+        os.replace(tmp_path, target_path)
+    except Exception:
+        if tmp_path is not None and tmp_path.exists():
+            try:
+                tmp_path.unlink()
+            except OSError:
+                pass
+        raise
+    return target_path
+
+
 class ExtBridgeServer(ThreadingHTTPServer):
-    """ThreadingHTTPServer holding report directory and latest-report state."""
+    """ThreadingHTTPServer holding report directory, optional auth token, and latest-report state."""
 
     allow_reuse_address = True
 
@@ -148,9 +243,12 @@ class ExtBridgeServer(ThreadingHTTPServer):
         self,
         server_address: tuple[str, int],
         report_dir: Path,
+        auth_token: str | None = None,
     ) -> None:
         self.report_dir = report_dir.resolve()
         self.report_dir.mkdir(parents=True, exist_ok=True)
+        cleaned_token = auth_token.strip() if isinstance(auth_token, str) else ""
+        self.auth_token: str | None = cleaned_token or None
         self._state_lock = threading.Lock()
         self._latest_report: Path | None = None
         super().__init__(server_address, _ExtBridgeRequestHandler)
@@ -173,7 +271,7 @@ class ExtBridgeServer(ThreadingHTTPServer):
 class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
     """HTTP request handler for the local JLCEDA Pro extension bridge."""
 
-    server: ExtBridgeServer  # type: ignore[assignment]
+    server: ExtBridgeServer
 
     def log_message(self, format: str, *args: Any) -> None:
         # Keep stdout clean during automated tests and CLI sessions.
@@ -185,7 +283,7 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
             self.send_header("Access-Control-Allow-Origin", raw_origin.strip())
         self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type, X-QPD-Token")
 
     def _reject_if_untrusted_client(self) -> bool:
         """Return True (and send 403) when ``Host`` or ``Origin`` fails loopback/origin policy."""
@@ -201,6 +299,27 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
             self._send_json(
                 HTTPStatus.FORBIDDEN,
                 {"ok": False, "error": f"拒绝来自未授权站点的跨域请求: {raw_origin!r}"},
+            )
+            return True
+        return False
+
+    def _reject_if_unauthorized(self) -> bool:
+        """Return True (and send 401) when ``auth_token`` is configured and request lacks a match."""
+        expected = self.server.auth_token
+        if not expected:
+            return False
+        supplied = (self.headers.get("X-QPD-Token") or "").strip()
+        if not supplied:
+            query_tokens = parse_qs(urlsplit(self.path).query).get("token")
+            if query_tokens:
+                supplied = query_tokens[0].strip()
+        if not supplied or not hmac.compare_digest(supplied, expected):
+            self._send_json(
+                HTTPStatus.UNAUTHORIZED,
+                {
+                    "ok": False,
+                    "error": "未授权访问：缺少或错误的访问令牌（请通过 X-QPD-Token 请求头或 token 参数提供）",
+                },
             )
             return True
         return False
@@ -265,8 +384,16 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
                     "service": "qingpingdiao",
                     "version": __version__,
                     "ngspice_ready": cfg.ngspice_path is not None,
+                    "auth_required": bool(self.server.auth_token),
                 },
             )
+            return
+
+        if self._reject_if_unauthorized():
+            return
+
+        if raw_path == "/api/latest-eco":
+            self._handle_latest_eco()
             return
 
         if raw_path == "/api/latest-report":
@@ -307,6 +434,8 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         if self._reject_if_untrusted_client():
             return
+        if self._reject_if_unauthorized():
+            return
         parsed_url = urlsplit(self.path)
         raw_path = parsed_url.path
         body, err = self._read_json_body()
@@ -314,7 +443,7 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": err or "无效请求"})
             return
         for key, vals in parse_qs(parsed_url.query).items():
-            if not vals or key in body:
+            if not vals or key == "token" or key in body:
                 continue
             val = vals[0]
             if key in {"open_in_browser", "run_eva", "run_sim"}:
@@ -331,6 +460,8 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
                 self._handle_stability(body)
             elif raw_path == "/api/diff":
                 self._handle_diff(body)
+            elif raw_path == "/api/propose-eco":
+                self._handle_propose_eco(body)
             else:
                 self._send_json(
                     HTTPStatus.NOT_FOUND,
@@ -338,7 +469,7 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
                 )
         except FileNotFoundError as exc:
             self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"工程文件不存在: {exc}"})
-        except ValueError as exc:
+        except (ValueError, TypeError) as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
         except Exception as exc:  # noqa: BLE001
             self._send_json(
@@ -349,8 +480,15 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
     def _maybe_open_report_in_browser(self, body: dict[str, Any], filename: str) -> None:
         if not bool(body.get("open_in_browser", False)):
             return
-        host, port = self.server.server_address[:2]
+        raw_host, port = self.server.server_address[:2]
+        host = (
+            raw_host.decode("utf-8", errors="replace")
+            if isinstance(raw_host, (bytes, bytearray))
+            else str(raw_host)
+        )
         url = f"http://{host}:{port}/reports/{filename}"
+        if self.server.auth_token:
+            url = f"{url}?token={quote(self.server.auth_token, safe='')}"
         try:
             webbrowser.open(url)
         except (OSError, webbrowser.Error):
@@ -384,10 +522,25 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
             return path
         raise ValueError(f"非法工程路径类型: {raw}")
 
+    def _optional_bom_path(self, body: dict[str, Any], key: str = "bom_csv_path") -> Path | None:
+        raw = str(body.get(key) or "").strip()
+        if not raw:
+            return None
+        if "\x00" in raw:
+            raise ValueError(f"非法 BOM 路径: {key}")
+        path = Path(raw)
+        if not path.exists():
+            raise FileNotFoundError(raw)
+        if not path.is_file() or path.suffix.lower() not in _ALLOWED_BOM_SUFFIXES:
+            allowed = ", ".join(sorted(_ALLOWED_BOM_SUFFIXES))
+            raise ValueError(f"不支持的 BOM 文件类型: {path.suffix or '(无后缀)'}（仅支持 {allowed}）")
+        return path
+
     def _handle_audit(self, body: dict[str, Any]) -> None:
         from qingpingdiao.analysis.board_audit import audit_board_project
 
         project_path = self._require_project_path(body, "project_path")
+        bom_path = self._optional_bom_path(body)
         max_modules = int(body.get("max_modules", 6))
         run_eva = bool(body.get("run_eva", True))
 
@@ -400,6 +553,7 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
             run_eva=run_eva,
             auto_fix=False,
             html_out=html_path,
+            bom_csv_path=bom_path,
         )
         self.server.record_latest_report(html_path)
         self._maybe_open_report_in_browser(body, filename)
@@ -412,33 +566,42 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
                 "report_url": f"/reports/{filename}",
             }
         )
+        if bom_path is not None:
+            payload["bom_csv_path"] = bom_path.as_posix()
         self._send_json(HTTPStatus.OK, payload)
 
     def _handle_multidomain(self, body: dict[str, Any]) -> None:
         from qingpingdiao.analysis.multidomain import (
-            analyze_junction_thermal,
             analyze_multirail_pdn,
             analyze_pdn_impedance,
             auto_analyze_switching_emi,
             render_multidomain_html,
-            run_multidomain_op_with_fallback,
+            run_partitioned_thermal_audit,
         )
 
         project_path = self._require_project_path(body, "project_path")
+        bom_path = self._optional_bom_path(body)
         ambient_temp_c = float(body.get("ambient_temp_c", 85.0))
         target_z_ohm = float(body.get("target_z_ohm", 0.5))
         explicit_rail = str(body.get("rail_net") or "").strip()
 
         model = _load_schematic(project_path)
+        bom_report = None
+        if bom_path is not None:
+            from qingpingdiao.eda.bom_enrichment import enrich_schematic_from_bom_csv
+
+            model, bom_report = enrich_schematic_from_bom_csv(model, bom_path)
         pcb_model = _load_optional_pcb(project_path)
         resolved = resolve_models(model)
-        op_req = _build_multidomain_op_request(model)
         sim_runner = NgspiceRunner()
-        sim_res, thermal_model = run_multidomain_op_with_fallback(
-            model, resolved, op_req, sim_runner
+        thermal = run_partitioned_thermal_audit(
+            model,
+            resolved,
+            sim_runner,
+            ambient_temp_c=ambient_temp_c,
         )
-
-        thermal = analyze_junction_thermal(thermal_model, sim_res, ambient_temp_c=ambient_temp_c)
+        sim_ok = thermal.status != "N/A"
+        sim_error = None if sim_ok else thermal.summary
 
         multi_pdn = None
         emi = None
@@ -491,23 +654,23 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
         self.server.record_latest_report(html_path)
         self._maybe_open_report_in_browser(body, filename)
 
-        self._send_json(
-            HTTPStatus.OK,
-            {
-                "ok": True,
-                "project_name": project_title,
-                "simulation_ok": sim_res.ok,
-                "simulation_error": sim_res.error,
-                "rail_net": selected_rail,
-                "pcb_found": pcb_model.pcb_path if pcb_model is not None else None,
-                "thermal": thermal.model_dump(mode="json"),
-                "pdn": pdn.model_dump(mode="json"),
-                "multi_pdn": multi_pdn.model_dump(mode="json") if multi_pdn is not None else None,
-                "emi": emi.model_dump(mode="json") if emi is not None else None,
-                "html_path": html_path.as_posix(),
-                "report_url": f"/reports/{filename}",
-            },
-        )
+        resp_payload: dict[str, Any] = {
+            "ok": True,
+            "project_name": project_title,
+            "simulation_ok": sim_ok,
+            "simulation_error": sim_error,
+            "rail_net": selected_rail,
+            "pcb_found": pcb_model.pcb_path if pcb_model is not None else None,
+            "thermal": thermal.model_dump(mode="json"),
+            "pdn": pdn.model_dump(mode="json"),
+            "multi_pdn": multi_pdn.model_dump(mode="json") if multi_pdn is not None else None,
+            "emi": emi.model_dump(mode="json") if emi is not None else None,
+            "html_path": html_path.as_posix(),
+            "report_url": f"/reports/{filename}",
+        }
+        if bom_report is not None:
+            resp_payload["bom_enrichment"] = bom_report.model_dump(mode="json")
+        self._send_json(HTTPStatus.OK, resp_payload)
 
     def _handle_stability(self, body: dict[str, Any]) -> None:
         from qingpingdiao.analysis.stability import (
@@ -575,11 +738,98 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
         )
         self._send_json(HTTPStatus.OK, payload)
 
+    def _handle_latest_eco(self) -> None:
+        eco_file = self.server.report_dir / _LATEST_ECO_FILENAME
+        if not eco_file.is_file():
+            self._send_json(
+                HTTPStatus.NOT_FOUND,
+                {
+                    "ok": False,
+                    "error": "尚无已验证的改参提案，请先运行 qpd tune 或 qpd run",
+                },
+            )
+            return
+        try:
+            raw_payload = json.loads(eco_file.read_text(encoding="utf-8"))
+            validated = _validate_verified_eco_payload(raw_payload)
+        except (OSError, json.JSONDecodeError) as exc:
+            self._send_json(
+                HTTPStatus.BAD_REQUEST,
+                {"ok": False, "error": f"已保存的改参提案文件损坏: {exc}"},
+            )
+            return
+        except (ValueError, TypeError) as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            return
+
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "project_name": validated["project_name"],
+                "verified_pass": True,
+                "summary": validated["summary"],
+                "changes": validated["changes"],
+            },
+        )
+
+    def _handle_propose_eco(self, body: dict[str, Any]) -> None:
+        project_path: Path | None = None
+        if str(body.get("project_path") or "").strip():
+            project_path = self._require_project_path(body, "project_path")
+
+        proposal: dict[str, Any]
+        raw_eco_path = str(body.get("eco_path") or "").strip()
+        if raw_eco_path:
+            if "\x00" in raw_eco_path:
+                raise ValueError("非法改参提案路径: eco_path")
+            eco_src = Path(raw_eco_path)
+            if not eco_src.exists():
+                raise FileNotFoundError(raw_eco_path)
+            if not eco_src.is_file() or eco_src.suffix.lower() != ".json":
+                raise ValueError("eco_path 必须是存在的 .json 改参提案文件")
+            try:
+                loaded = json.loads(eco_src.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError) as exc:
+                raise ValueError(f"解析 eco_path JSON 失败: {exc}") from exc
+            if not isinstance(loaded, dict):
+                raise ValueError("eco_path 内容必须为 JSON 对象")
+            proposal = dict(loaded)
+            if "verified_pass" in body and body.get("verified_pass") is not True:
+                proposal["verified_pass"] = body.get("verified_pass")
+            if not proposal.get("project_name") and body.get("project_name"):
+                proposal["project_name"] = body["project_name"]
+            if not proposal.get("summary") and body.get("summary"):
+                proposal["summary"] = body["summary"]
+        else:
+            proposal = dict(body)
+
+        if project_path is not None:
+            proposal.setdefault("project_path", project_path.as_posix())
+            if not str(proposal.get("project_name") or "").strip():
+                proposal["project_name"] = project_path.stem
+
+        with self.server._state_lock:
+            saved_path = save_verified_eco_proposal(self.server.report_dir, proposal)
+        validated = _validate_verified_eco_payload(proposal)
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "project_name": validated["project_name"],
+                "verified_pass": True,
+                "summary": validated["summary"],
+                "changes": validated["changes"],
+                "eco_file": saved_path.as_posix(),
+            },
+        )
+
 
 def create_ext_server(
     host: str = DEFAULT_EXT_HOST,
     port: int = DEFAULT_EXT_PORT,
     report_dir: Path | None = None,
+    auth_token: str | None = None,
 ) -> ExtBridgeServer:
     """Create (without starting) the local loopback HTTP bridge server for JLCEDA Pro."""
     clean_host = host.strip()
@@ -588,16 +838,26 @@ def create_ext_server(
             f"出于安全限制，清平调扩展桥接仅允许绑定本机回环地址 (127.0.0.1)，收到: {host!r}"
         )
     resolved_dir = Path(report_dir) if report_dir is not None else _default_report_dir()
-    return ExtBridgeServer((clean_host, int(port)), report_dir=resolved_dir)
+    return ExtBridgeServer(
+        (clean_host, int(port)),
+        report_dir=resolved_dir,
+        auth_token=auth_token,
+    )
 
 
 def serve_extension_bridge(
     host: str = DEFAULT_EXT_HOST,
     port: int = DEFAULT_EXT_PORT,
     report_dir: Path | None = None,
+    auth_token: str | None = None,
 ) -> None:
     """Start the local JLCEDA Pro extension bridge server and serve until interrupted."""
-    server = create_ext_server(host=host, port=port, report_dir=report_dir)
+    server = create_ext_server(
+        host=host,
+        port=port,
+        report_dir=report_dir,
+        auth_token=auth_token,
+    )
     try:
         server.serve_forever()
     except KeyboardInterrupt:
@@ -611,5 +871,6 @@ __all__ = [
     "DEFAULT_EXT_PORT",
     "ExtBridgeServer",
     "create_ext_server",
+    "save_verified_eco_proposal",
     "serve_extension_bridge",
 ]

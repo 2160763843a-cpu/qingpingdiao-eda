@@ -1,0 +1,28 @@
+"""Zero-config Full-Board Proactive Audit subpackage."""
+from __future__ import annotations
+
+from qingpingdiao.analysis.audit.discovery import discover_functional_modules
+from qingpingdiao.analysis.audit.html_report import render_board_audit_html
+from qingpingdiao.analysis.audit.runner import audit_board_project
+from qingpingdiao.analysis.audit.schemas import (
+    AuditRisk,
+    BoardAuditReport,
+    DiscoveredModule,
+    ModuleAuditResult,
+    ModuleCategory,
+    PcbAuditSummary,
+    RiskSeverity,
+)
+
+__all__ = [
+    "AuditRisk",
+    "BoardAuditReport",
+    "DiscoveredModule",
+    "ModuleAuditResult",
+    "ModuleCategory",
+    "PcbAuditSummary",
+    "RiskSeverity",
+    "audit_board_project",
+    "discover_functional_modules",
+    "render_board_audit_html",
+]

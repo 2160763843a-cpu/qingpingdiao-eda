@@ -313,6 +313,19 @@ def check_environment() -> dict[str, Any]:
     }
 
 
+def _apply_optional_bom(
+    model: SchematicModel,
+    bom_csv_path: str | None,
+) -> tuple[SchematicModel, dict[str, Any] | None]:
+    """Enrich ``model`` from an optional offline BOM CSV/TSV file."""
+    if not bom_csv_path or not bom_csv_path.strip():
+        return model, None
+    from qingpingdiao.eda.bom_enrichment import enrich_schematic_from_bom_csv
+
+    enriched, bom_report = enrich_schematic_from_bom_csv(model, bom_csv_path.strip())
+    return enriched, bom_report.model_dump(mode="json")
+
+
 @mcp.tool()
 def inspect_eprj3(
     path: str,
@@ -320,6 +333,7 @@ def inspect_eprj3(
     seed_designators: list[str] | None = None,
     seed_nets: list[str] | None = None,
     max_hops: int = 3,
+    bom_csv_path: str | None = None,
 ) -> dict[str, Any]:
     """Parse an offline .eprj3/.epro2 project or .esch2 schematic sheet and return structured topology.
 
@@ -327,6 +341,7 @@ def inspect_eprj3(
     (gracefully degrading when offline or when JLCEDA Pro CLI is unavailable).
     When ``seed_designators`` or ``seed_nets`` is provided, extracts the connected analog/power
     subcircuit up to ``max_hops`` before returning.
+    When ``bom_csv_path`` is provided, enriches missing component values and LCSC parts from BOM CSV/TSV.
     """
     model = _load_schematic(
         path,
@@ -334,7 +349,10 @@ def inspect_eprj3(
         seed_nets=seed_nets,
         max_hops=max_hops,
     )
+    model, bom_report = _apply_optional_bom(model, bom_csv_path)
     payload = model.model_dump(mode="json")
+    if bom_report is not None:
+        payload["bom_enrichment"] = bom_report
     if run_online_drc:
         eda_install = detect_eda_cli()
         if eda_install is None or eda_install.executable is None:
@@ -1005,6 +1023,7 @@ def audit_board(
     auto_fix: bool = False,
     html_out: str | None = None,
     json_out: str | None = None,
+    bom_csv_path: str | None = None,
 ) -> dict[str, Any]:
     """Run zero-config Full-Board Proactive Audit using real JLCEDA parsing and real ngspice simulations.
 
@@ -1021,6 +1040,7 @@ def audit_board(
         auto_fix=auto_fix,
         html_out=Path(html_out) if html_out else None,
         json_out=Path(json_out) if json_out else None,
+        bom_csv_path=Path(bom_csv_path) if bom_csv_path else None,
     )
     payload = report.model_dump(mode="json")
     payload["ok"] = True
@@ -1055,6 +1075,7 @@ def analyze_multidomain(
     seed_nets: list[str] | None = None,
     max_hops: int = 3,
     html_out: str | None = None,
+    bom_csv_path: str | None = None,
 ) -> dict[str, Any]:
     """Run real ngspice DC thermal audit (Tj), multi-rail PDN Z(f) scan, and auto switching-node EMI FFT.
 
@@ -1063,11 +1084,11 @@ def analyze_multidomain(
     ``auto_analyze_switching_emi``. Optionally renders an offline Chinese HTML+SVG report.
     """
     from qingpingdiao.analysis.multidomain import (
-        analyze_junction_thermal,
         analyze_multirail_pdn,
         analyze_pdn_impedance,
         auto_analyze_switching_emi,
         render_multidomain_html,
+        run_partitioned_thermal_audit,
     )
 
     target_path = Path(path)
@@ -1077,13 +1098,18 @@ def analyze_multidomain(
         seed_nets=seed_nets,
         max_hops=max_hops,
     )
+    model, bom_report = _apply_optional_bom(model, bom_csv_path)
     pcb_model = _load_optional_pcb(target_path)
     resolved = resolve_models(model)
-    op_req = _build_multidomain_op_request(model)
     sim_runner = NgspiceRunner()
-    sim_res = sim_runner.run_schematic(model, resolved, op_req)
-
-    thermal = analyze_junction_thermal(model, sim_res, ambient_temp_c=ambient_temp_c)
+    thermal = run_partitioned_thermal_audit(
+        model,
+        resolved,
+        sim_runner,
+        ambient_temp_c=ambient_temp_c,
+    )
+    sim_ok = thermal.status != "N/A"
+    sim_error = None if sim_ok else thermal.summary
 
     explicit_rail = (rail_net or "").strip()
     multi_pdn = None
@@ -1136,11 +1162,11 @@ def analyze_multidomain(
         )
         html_written.write_text(html_text, encoding="utf-8")
 
-    return {
+    result_payload: dict[str, Any] = {
         "ok": True,
         "project_name": model.project_name or target_path.stem,
-        "simulation_ok": sim_res.ok,
-        "simulation_error": sim_res.error,
+        "simulation_ok": sim_ok,
+        "simulation_error": sim_error,
         "rail_net": selected_rail,
         "pcb_found": pcb_model.pcb_path if pcb_model is not None else None,
         "thermal": thermal.model_dump(mode="json"),
@@ -1149,6 +1175,9 @@ def analyze_multidomain(
         "emi": emi.model_dump(mode="json") if emi is not None else None,
         "html_path": html_written.as_posix() if html_written is not None else None,
     }
+    if bom_report is not None:
+        result_payload["bom_enrichment"] = bom_report
+    return result_payload
 
 
 @mcp.tool()

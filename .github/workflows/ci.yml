@@ -47,12 +47,25 @@ jobs:
       - name: Run ruff lint check
         run: uv run ruff check src tests examples extensions
 
+      - name: Run mypy static type check
+        run: >-
+          uv run mypy
+          src/qingpingdiao/pipelines.py
+          src/qingpingdiao/eda/constants.py
+          src/qingpingdiao/eda/models.py
+          src/qingpingdiao/eda/bom_enrichment.py
+          src/qingpingdiao/eda/ext_server.py
+          src/qingpingdiao/spice/schemas.py
+          src/qingpingdiao/spice/cache.py
+          src/qingpingdiao/spice/subcircuit.py
+          src/qingpingdiao/spice/convergence.py
+
       - name: Run full pytest suite
         env:
           NO_COLOR: "1"
           TERM: "dumb"
           COLUMNS: "160"
-        run: uv run pytest -v
+        run: uv run pytest -v --cov=qingpingdiao --cov-report=term-missing --cov-report=xml
 
       - name: Run portable closed-loop example
         run: uv run python examples/rc_filter_closed_loop.py

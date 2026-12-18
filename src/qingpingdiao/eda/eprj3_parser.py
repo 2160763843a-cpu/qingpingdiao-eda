@@ -64,8 +64,8 @@ _DYNAMIC_ATTR_RE = re.compile(r"^=\{([^}]+)\}$")
 _SMD_RES_EIA_RE = re.compile(
     r"(?:"
     r"(?:0201|0402|0603|0805|1206|1210|2010|2512)W[0-9A-Z]{2}|"  # UNI-ROYAL e.g. 0603WAF5101T5E
-    r"(?:FRC|RC|RT|RL|RM|RS)[-_]?\d{2,4}[A-Z]{1,4}[-]?\d{2}|"   # Yageo/FH e.g. RT0603BRD0720KL
-    r"(?:FRC|RC|RS)[-_]?\d{2,4}[A-Z]"                           # FH e.g. RS-03K103FT, FRC0805J472
+    r"(?:FRC|FRH|RC|RT|RL|RM|RS)[-_]?\d{2,4}[A-Z]{1,4}[-]?\d{2}|"  # Yageo/FH e.g. RT0603BRD0720KL
+    r"(?:FRC|FRH|RC|RS)[-_]?\d{2,4}[A-Z]"  # FH e.g. RS-03K103FT, FRC0805J472, FRH0603B1001TS
     r")([0-9]+R[0-9]+|[0-9]{3,4})([KMG]?)[A-Z0-9]*$",
     re.IGNORECASE,
 )
@@ -95,8 +95,11 @@ _ALUM_CAP_DIRECT_UF_RE = re.compile(
 )
 # Official plaintext parameter extractor for DEVICE Value / LCSC Part Name
 _PLAINTEXT_RES_RE = re.compile(
-    r"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*(Meg|MEG|M|k|K|m)?\s*(?:Ω|ohms?|Ohm)\b",
-    re.IGNORECASE,
+    r"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*(Meg|MEG|meg|M|k|K|m)?\s*(?:Ω|[Oo][Hh][Mm][Ss]?)(?![A-Za-z0-9])",
+)
+# Alloy shunt resistor milliohm notation (case-sensitive lowercase 'm' to avoid colliding with 'M'=mega)
+_PLAINTEXT_RES_MILLIOHM_RE = re.compile(
+    r"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*m[Rr](?![A-Za-z0-9])",
 )
 _PLAINTEXT_CAP_RE = re.compile(
     r"(?<![A-Za-z0-9.])(\d+(?:\.\d+)?)\s*(p|n|u|µ|μ|m)?\s*F\b",
@@ -117,11 +120,21 @@ def extract_plaintext_passive_value(text: str, designator: str = "") -> float | 
     if not m_des:
         return None
     kind = m_des.group(1).upper()
-    pat = _PLAINTEXT_RES_RE if kind == "R" else (_PLAINTEXT_CAP_RE if kind == "C" else _PLAINTEXT_IND_RE)
-    m = pat.search(raw)
-    if not m:
-        return None
-    num_s, unit_s = m.group(1), (m.group(2) or "")
+    if kind == "R":
+        m = _PLAINTEXT_RES_RE.search(raw)
+        if m:
+            num_s, unit_s = m.group(1), (m.group(2) or "")
+        else:
+            m_mr = _PLAINTEXT_RES_MILLIOHM_RE.search(raw)
+            if not m_mr:
+                return None
+            num_s, unit_s = m_mr.group(1), "m"
+    else:
+        pat = _PLAINTEXT_CAP_RE if kind == "C" else _PLAINTEXT_IND_RE
+        m = pat.search(raw)
+        if not m:
+            return None
+        num_s, unit_s = m.group(1), (m.group(2) or "")
     try:
         val = parse_engineering_value(f"{num_s}{unit_s}")
     except ValueError:
@@ -133,9 +146,13 @@ def extract_plaintext_passive_value(text: str, designator: str = "") -> float | 
     if kind == "L" and 1e-12 <= val <= 10.0:
         return val
     return None
-_SMD_IND_MPN_RE = re.compile(
-    r"(?:[-_S])(\d+R\d+|\d{3})(?:[-_]?[A-Z]{1,3})?$",
-    re.IGNORECASE,
+
+
+_SMD_IND_MPN_RES = (
+    # Molded power inductor series FTC: FTC252012S100MBCA (10uH), FTC252012S4R7MBCA (4.7uH)
+    re.compile(r"^FTC\d{6}[A-Z]?(\d*R\d+|\d{3})[A-Z0-9]*$", re.IGNORECASE),
+    # Generic SMD power inductors: FXL0530-4R7-M, SWPA4018S100MT
+    re.compile(r"(?:[-_S])(\d+R\d+|\d{3})(?:[-_]?[A-Z]{1,4})?$", re.IGNORECASE),
 )
 
 
@@ -213,6 +230,14 @@ def decode_smd_mpn_value(mpn: str, designator: str = "") -> float | None:
             val = _decode_eia_code(code, 1.0)
             if val is not None and 0.0 < val <= 1e9:
                 return val
+        m_mr = _PLAINTEXT_RES_MILLIOHM_RE.search(token) or _PLAINTEXT_RES_MILLIOHM_RE.search(mpn.strip())
+        if m_mr:
+            try:
+                val = parse_engineering_value(f"{m_mr.group(1)}m")
+                if 0.0 < val <= 1e9:
+                    return val
+            except ValueError:
+                pass
         return None
 
     if kind == "C":
@@ -233,11 +258,12 @@ def decode_smd_mpn_value(mpn: str, designator: str = "") -> float | None:
         return None
 
     if kind == "L":
-        m_l = _SMD_IND_MPN_RE.search(token)
-        if m_l:
-            val = _decode_eia_code(m_l.group(1), 1e-6)  # EIA ind code is in uH
-            if val is not None and 1e-10 <= val <= 1.0:
-                return val
+        for pat in _SMD_IND_MPN_RES:
+            m_l = pat.search(token)
+            if m_l:
+                val = _decode_eia_code(m_l.group(1), 1e-6)  # EIA ind code is in uH
+                if val is not None and 1e-10 <= val <= 1.0:
+                    return val
         return None
 
     return None
@@ -297,9 +323,15 @@ def _parse_single_value_token(token: str) -> float:
 
     # Strip common unit words/symbols (ohms, Farads, Henries)
     s = re.sub(r"(?:ohms?|Ω)$", "", s, flags=re.IGNORECASE).strip()
-    # Strip trailing 'F' / 'H' / 'h', or lowercase 'f' when preceded by an SI prefix (e.g. "100nf")
+    # Strip trailing 'F' / 'H' / 'h', lowercase 'f' after SI prefix (e.g. "100nf"),
+    # or 'R'/'r' after an SI prefix (e.g. "5mR", "10kR", "10MR", "2MegR").
     if len(s) >= 2 and (
-        s[-1] in ("F", "H", "h") or (s[-1] == "f" and s[-2] in "pnuµμmkKMG")
+        s[-1] in ("F", "H", "h")
+        or (s[-1] == "f" and s[-2] in "pnuµμmkKMG")
+        or (
+            s[-1] in ("R", "r")
+            and (s[-2] in "pnuµμmkKMG" or s[:-1].endswith(("Meg", "MEG", "meg")))
+        )
     ):
         s = s[:-1].strip()
 

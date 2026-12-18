@@ -66,6 +66,7 @@ class SimulationRequest(BaseModel):
     mc_seed: int = 42
     timeout_s: int = 30
     include_parasitics: bool = True
+    use_cache: bool = True
 
 
 class ConvergenceAttempt(BaseModel):
@@ -103,3 +104,4 @@ class SimulationResult(BaseModel):
     skipped_unparsed: list[str] = Field(default_factory=list)
     raw_stdout: str = ""
     error: str | None = None
+    cache_hit: bool = False

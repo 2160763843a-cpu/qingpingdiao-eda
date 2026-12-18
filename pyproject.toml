@@ -1,6 +1,6 @@
 [project]
 name = "qingpingdiao"
-version = "1.1.1"
+version = "1.2.0"
 description = "清平调 (QingPingDiao) — 面向嘉立创EDA专业版的 AI 电路仿真、根因定位与参数/拓扑自动调优 Agent"
 readme = "README.md"
 requires-python = ">=3.11"
@@ -34,7 +34,10 @@ dependencies = [
 [project.optional-dependencies]
 dev = [
     "pytest>=8.0.0",
+    "pytest-cov>=5.0.0",
     "ruff>=0.6.0",
+    "mypy>=1.11.0",
+    "types-PyYAML>=6.0.12",
 ]
 
 [project.scripts]
@@ -61,3 +64,9 @@ addopts = "-q"
 [tool.ruff]
 line-length = 100
 target-version = "py311"
+
+[tool.mypy]
+python_version = "3.11"
+ignore_missing_imports = true
+warn_unused_ignores = true
+check_untyped_defs = true

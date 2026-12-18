@@ -28,9 +28,29 @@ interface EdaClientUrlResponse {
   json?: () => Promise<Record<string, unknown>>;
 }
 
+interface EdaSchComponent {
+  getState_PrimitiveId?: () => string;
+  getState_Designator?: () => string;
+  getState_OtherProperty?: () => Record<string, unknown> | undefined;
+  primitiveId?: string;
+  designator?: string;
+  otherProperty?: Record<string, unknown>;
+}
+
 interface EdaApi {
   dmt_Project?: {
     getCurrentProjectInfo?: () => Promise<EdaProjectInfo | undefined>;
+  };
+  sch_PrimitiveComponent?: {
+    getAll?: (
+      componentType?: string,
+      allSchematicPages?: boolean,
+    ) => Promise<EdaSchComponent[]>;
+    get?: (primitiveId: string) => Promise<EdaSchComponent | undefined>;
+    modify?: (
+      primitiveId: string,
+      property: Record<string, unknown>,
+    ) => Promise<EdaSchComponent | boolean | undefined>;
   };
   sys_Message?: {
     showToastMessage?: (
@@ -49,6 +69,13 @@ interface EdaApi {
       otherProperty?: Record<string, unknown>,
       callback?: (value: string | null) => void,
     ) => Promise<string | null> | void;
+    showConfirmationMessage?: (
+      content: string,
+      title?: string,
+      mainButtonTitle?: string,
+      buttonTitle?: string,
+      callback?: (mainButtonClicked: boolean) => void,
+    ) => Promise<boolean> | void;
   };
   sys_IFrame?: {
     openIFrame?: (
@@ -72,6 +99,18 @@ interface EdaApi {
 declare const eda: EdaApi | undefined;
 
 const BRIDGE_BASE_URL = "http://127.0.0.1:49630";
+const MIN_BACKEND_VERSION = "1.1.0";
+const REPO_GUIDE_URL = "https://github.com/2160763843a-cpu/qingpingdiao-eda";
+
+let cachedAuthToken: string | null = null;
+
+interface EcoChangeItem {
+  designator: string;
+  old_value?: string;
+  new_value: string;
+  lcsc_part?: string;
+  reason?: string;
+}
 
 interface BridgeResponse {
   ok?: boolean;
@@ -81,7 +120,34 @@ interface BridgeResponse {
   project_name?: string;
   version?: string;
   ngspice_ready?: boolean;
+  auth_required?: boolean;
+  verified_pass?: boolean;
+  summary?: string;
+  changes?: EcoChangeItem[];
   [key: string]: unknown;
+}
+
+function isVersionOlder(current: string, minimum: string): boolean {
+  const parse = (v: string): number[] =>
+    String(v || "0.0.0")
+      .replace(/^v/i, "")
+      .split(".")
+      .map((n) => parseInt(n, 10) || 0);
+  const a = parse(current);
+  const b = parse(minimum);
+  for (let i = 0; i < 3; i += 1) {
+    if ((a[i] || 0) < (b[i] || 0)) return true;
+    if ((a[i] || 0) > (b[i] || 0)) return false;
+  }
+  return false;
+}
+
+function appendAuthToken(url: string): string {
+  if (!cachedAuthToken || /[?&]token=/.test(url)) {
+    return url;
+  }
+  const sep = url.includes("?") ? "&" : "?";
+  return `${url}${sep}token=${encodeURIComponent(cachedAuthToken)}`;
 }
 
 function showToast(
@@ -129,37 +195,105 @@ async function promptInput(
   return null;
 }
 
+async function confirmAction(title: string, message: string): Promise<boolean> {
+  if (typeof eda !== "undefined" && eda?.sys_Dialog?.showConfirmationMessage) {
+    try {
+      return await new Promise<boolean>((resolve) => {
+        let settled = false;
+        const done = (ok: boolean | undefined): void => {
+          if (!settled) {
+            settled = true;
+            resolve(Boolean(ok));
+          }
+        };
+        const maybePromise = eda.sys_Dialog?.showConfirmationMessage?.(
+          message,
+          title,
+          "确认应用",
+          "取消",
+          (mainButtonClicked) => done(mainButtonClicked),
+        );
+        if (maybePromise && typeof (maybePromise as Promise<boolean>).then === "function") {
+          (maybePromise as Promise<boolean>).then(done).catch(() => done(false));
+        }
+      });
+    } catch {
+      // 回退到文本输入确认
+    }
+  }
+  const typed = await promptInput(
+    title,
+    `${message}\n\n请输入 YES 确认写回原理图：`,
+    "",
+  );
+  return Boolean(typed && typed.trim().toUpperCase() === "YES");
+}
+
 async function requestBridge(
   endpoint: string,
   method: "GET" | "POST" = "GET",
   payload?: Record<string, unknown>,
 ): Promise<BridgeResponse> {
-  const url = `${BRIDGE_BASE_URL}${endpoint}`;
+  let url = `${BRIDGE_BASE_URL}${endpoint}`;
+  if (payload && typeof payload === "object") {
+    const qs = Object.entries(payload)
+      .filter(([, v]) => v !== null && v !== undefined && typeof v !== "object")
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
+      .join("&");
+    if (qs) {
+      url += (url.includes("?") ? "&" : "?") + qs;
+    }
+  }
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (endpoint !== "/health" && cachedAuthToken) {
+    headers["X-QPD-Token"] = cachedAuthToken;
+    url = appendAuthToken(url);
+  }
   const bodyStr = payload ? JSON.stringify(payload) : undefined;
 
   if (typeof fetch === "function") {
-    const resp = await fetch(url, {
-      method,
-      headers: { "Content-Type": "application/json" },
-      body: method === "POST" ? bodyStr : undefined,
-    });
-    const data = (await resp.json()) as BridgeResponse;
-    if (!resp.ok && data.ok !== false) {
-      data.ok = false;
-      data.error = data.error || `本地桥接服务返回 HTTP ${resp.status}`;
+    try {
+      const resp = await fetch(url, {
+        method,
+        headers,
+        body: method === "POST" ? bodyStr : undefined,
+      });
+      if (resp.status === 401) {
+        cachedAuthToken = null;
+      }
+      const data = (await resp.json()) as BridgeResponse;
+      if (!resp.ok && data.ok !== false) {
+        data.ok = false;
+        data.error = data.error || `本地桥接服务返回 HTTP ${resp.status}`;
+      }
+      return data;
+    } catch {
+      // 回退到嘉立创EDA官方请求接口
     }
-    return data;
   }
 
   if (typeof eda !== "undefined" && eda?.sys_ClientUrl?.request) {
-    const resp = await eda.sys_ClientUrl.request(url, method, payload, {
-      headers: { "Content-Type": "application/json" },
-    });
-    if (resp && typeof resp.json === "function") {
-      return (await resp.json()) as BridgeResponse;
+    const resp = await eda.sys_ClientUrl.request(
+      url,
+      method,
+      method === "POST" ? bodyStr : undefined,
+      { headers },
+    );
+    if (resp && resp.status === 401) {
+      cachedAuthToken = null;
     }
-    if (resp && typeof resp.text === "function") {
-      return JSON.parse(await resp.text()) as BridgeResponse;
+    let data: BridgeResponse | null = null;
+    if (resp && typeof resp.json === "function") {
+      data = (await resp.json()) as BridgeResponse;
+    } else if (resp && typeof resp.text === "function") {
+      data = JSON.parse(await resp.text()) as BridgeResponse;
+    }
+    if (data) {
+      if (resp && resp.ok === false && data.ok !== false) {
+        data.ok = false;
+        data.error = data.error || `本地桥接服务返回 HTTP ${resp.status ?? "错误"}`;
+      }
+      return data;
     }
   }
 
@@ -173,15 +307,34 @@ async function ensureBridgeReady(): Promise<boolean> {
       showToast("清平调本地桥接状态异常，请检查 qpd serve-ext 终端日志。", "error", 5);
       return false;
     }
+    if (health.version && isVersionOlder(health.version, MIN_BACKEND_VERSION)) {
+      showToast(
+        `检测到本地后端版本 v${health.version} 低于推荐版本 v${MIN_BACKEND_VERSION}，请运行 pip install -U qingpingdiao（或 git pull && uv sync）并重启 qpd serve-ext。`,
+        "warn",
+        7,
+      );
+    }
     if (health.ngspice_ready === false) {
       showToast("已连接清平调服务，但未检测到 ngspice，请先运行 qpd doctor。", "warn", 5);
+    }
+    if (health.auth_required === true && !cachedAuthToken) {
+      const token = await promptInput(
+        "清平调 · 访问令牌验证",
+        "检测到本地桥接已启用 --token 鉴权，请输入终端显示的访问令牌：",
+        "",
+      );
+      if (!token) {
+        showToast("已取消访问令牌输入，无法调用受保护的本地桥接服务。", "warn", 4);
+        return false;
+      }
+      cachedAuthToken = token;
     }
     return true;
   } catch {
     showToast(
-      "未连接到清平调本地桥接服务（127.0.0.1:49630），请先在终端运行：qpd serve-ext",
+      `未连接到清平调本地桥接服务（127.0.0.1:49630）。请先在终端运行：pip install qingpingdiao && qpd serve-ext（详见 ${REPO_GUIDE_URL}）`,
       "error",
-      6,
+      8,
     );
     return false;
   }
@@ -210,9 +363,10 @@ async function resolveCurrentProjectPath(promptTitle: string): Promise<string | 
 }
 
 async function openReportView(reportUrl: string, title: string): Promise<void> {
-  const fullUrl = reportUrl.startsWith("http")
+  const rawUrl = reportUrl.startsWith("http")
     ? reportUrl
     : `${BRIDGE_BASE_URL}${reportUrl}`;
+  const fullUrl = appendAuthToken(rawUrl);
 
   try {
     if (typeof eda !== "undefined" && eda?.sys_IFrame?.openIFrame) {
@@ -367,5 +521,139 @@ export async function openLatestReport(): Promise<void> {
     await openReportView(res.report_url, "最新清平调中文报告");
   } catch (err) {
     showToast(`获取最新报告失败：${String(err)}`, "error", 5);
+  }
+}
+
+export async function applyVerifiedEco(): Promise<void> {
+  if (
+    typeof eda === "undefined" ||
+    !eda?.sch_PrimitiveComponent?.getAll ||
+    !eda?.sch_PrimitiveComponent?.modify
+  ) {
+    showToast(
+      "当前未打开原理图页面或环境不支持在线写回接口，请先打开原理图页，或使用离线命令 qpd apply-eco 写回工程。",
+      "warn",
+      6,
+    );
+    return;
+  }
+
+  if (!(await ensureBridgeReady())) {
+    return;
+  }
+
+  let res: BridgeResponse;
+  try {
+    res = await requestBridge("/api/latest-eco", "GET");
+  } catch (err) {
+    showToast(`获取已验证改参提案失败：${String(err)}`, "error", 6);
+    return;
+  }
+
+  const changes = Array.isArray(res.changes) ? res.changes : [];
+  if (!res.ok || res.verified_pass !== true || changes.length === 0) {
+    showToast(
+      res.error
+        ? `${res.error}（请先运行 qpd tune 或 qpd run 生成已验证改参提案）`
+        : "尚无已通过真实 ngspice 验证的改参提案，请先在终端运行 qpd tune 或 qpd run。",
+      "warn",
+      6,
+    );
+    return;
+  }
+
+  const lines = changes.map((c) => {
+    const des = String(c.designator || "").trim();
+    const oldVal = String(c.old_value || "(原值)").trim() || "(原值)";
+    const newVal = String(c.new_value || "").trim();
+    const lcsc = c.lcsc_part ? ` [立创料号: ${String(c.lcsc_part).trim()}]` : "";
+    return `• ${des}: ${oldVal} -> ${newVal}${lcsc}`;
+  });
+  const intro = res.summary
+    ? `即将应用已通过真实 ngspice 仿真验证的改参提案（${res.summary}）：`
+    : "即将把以下已通过真实 ngspice 仿真验证的改参写回当前原理图：";
+  const confirmText = `${intro}\n\n${lines.join("\n")}\n\n写回后可使用 Ctrl+Z 撤销，确认继续吗？`;
+
+  const confirmed = await confirmAction("清平调 · 一键应用已验证改参", confirmText);
+  if (!confirmed) {
+    showToast("已取消应用已验证改参提案", "info", 3);
+    return;
+  }
+
+  try {
+    const allComps = (await eda.sch_PrimitiveComponent.getAll()) || [];
+    const byDesignator = new Map<string, EdaSchComponent[]>();
+    for (const comp of allComps) {
+      if (!comp) continue;
+      const rawDes =
+        typeof comp.getState_Designator === "function"
+          ? comp.getState_Designator()
+          : comp.designator;
+      const key = String(rawDes || "").trim().toUpperCase();
+      if (!key) continue;
+      const bucket = byDesignator.get(key) || [];
+      bucket.push(comp);
+      byDesignator.set(key, bucket);
+    }
+
+    let updatedCount = 0;
+    const skipped: string[] = [];
+
+    for (const change of changes) {
+      const des = String(change.designator || "").trim();
+      const key = des.toUpperCase();
+      const matched = byDesignator.get(key);
+      if (!matched || matched.length === 0) {
+        skipped.push(des || "(空位号)");
+        continue;
+      }
+
+      for (const comp of matched) {
+        const pid =
+          typeof comp.getState_PrimitiveId === "function"
+            ? comp.getState_PrimitiveId()
+            : comp.primitiveId;
+        if (!pid) {
+          skipped.push(des);
+          continue;
+        }
+
+        let snapshot: Record<string, unknown> = {};
+        if (typeof comp.getState_OtherProperty === "function") {
+          snapshot = { ...(comp.getState_OtherProperty() || {}) };
+        } else if (typeof eda.sch_PrimitiveComponent.get === "function") {
+          const fresh = await eda.sch_PrimitiveComponent.get(pid);
+          if (fresh && typeof fresh.getState_OtherProperty === "function") {
+            snapshot = { ...(fresh.getState_OtherProperty() || {}) };
+          } else if (fresh?.otherProperty && typeof fresh.otherProperty === "object") {
+            snapshot = { ...fresh.otherProperty };
+          }
+        } else if (comp.otherProperty && typeof comp.otherProperty === "object") {
+          snapshot = { ...comp.otherProperty };
+        }
+
+        const merged: Record<string, unknown> = {
+          ...snapshot,
+          Value: String(change.new_value).trim(),
+        };
+        const lcscPart = String(change.lcsc_part || "").trim();
+        if (lcscPart) {
+          merged["Supplier Part"] = lcscPart;
+          merged["LCSC Part"] = lcscPart;
+        }
+
+        await eda.sch_PrimitiveComponent.modify(pid, { otherProperty: merged });
+        updatedCount += 1;
+      }
+    }
+
+    const skippedText = skipped.length > 0 ? `；未匹配跳过：${skipped.join(", ")}` : "";
+    showToast(
+      `已写回 ${updatedCount} 个器件参数${skippedText}。按 Ctrl+Z 可撤销修改，建议重新运行「一键全板体检」复验仿真。`,
+      updatedCount > 0 ? "success" : "warn",
+      7,
+    );
+  } catch (err) {
+    showToast(`写回原理图器件失败：${String(err)}`, "error", 6);
   }
 }

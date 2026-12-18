@@ -10,6 +10,11 @@ from pathlib import Path
 
 from qingpingdiao.eda.eprj3_parser import format_spice_value, parse_engineering_value
 from qingpingdiao.eda.models import SchematicComponent, SchematicModel
+from qingpingdiao.spice.cache import (
+    SimulationCache,
+    build_cache_key,
+    extract_include_file_hashes,
+)
 from qingpingdiao.spice.convergence import (
     CONVERGENCE_STRATEGIES,
     detect_convergence_failure,
@@ -44,6 +49,9 @@ _OP_PRINT_LINE_RE = re.compile(
     r"^\s*([a-zA-Z0-9_@#().\[\]\-]+)\s*=\s*([+-]?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)\s*$"
 )
 _PASSIVE_PREFIXES = frozenset({"R", "C", "L"})
+_NON_PASSIVE_PREFIXES = frozenset({"CN", "CON", "CONN", "LED", "LD", "RL", "RY", "RT", "RN"})
+_CONNECTOR_PREFIXES = frozenset({"CN", "CON", "CONN"})
+_DESIGNATOR_ALPHA_RE = re.compile(r"^([A-Za-z]+)")
 _DEFAULT_WRDATA_FILE = "qpd_sim_out.txt"
 _ADAPTIVE_OPTIONS_LINE = (
     ".options gmin=1e-10 abstol=1e-10 reltol=0.005 gminsteps=20 srcsteps=20"
@@ -190,6 +198,12 @@ def _normalize_override_value(raw: str) -> str:
         except ValueError:
             pass
     return ""
+
+
+def _designator_alpha_prefix(designator: str) -> str:
+    """Return the uppercase leading alphabetic prefix of a component designator."""
+    match = _DESIGNATOR_ALPHA_RE.match(designator.strip())
+    return match.group(1).upper() if match else ""
 
 
 def _infer_prefix(designator: str, resolved: ResolvedModel | None) -> str:
@@ -796,14 +810,23 @@ def _ensure_control_block(netlist: str, request: SimulationRequest) -> tuple[str
 class NgspiceRunner:
     """Build SPICE netlists and execute simulations via ``ngspice`` with self-healing."""
 
-    def __init__(self, executable: Path | None = None) -> None:
+    def __init__(
+        self,
+        executable: Path | None = None,
+        cache: SimulationCache | None = None,
+    ) -> None:
         info = find_ngspice(executable)
         self._info = info
         self.executable: Path | None = info.executable if info.ready else executable
+        self.cache: SimulationCache = cache if cache is not None else SimulationCache()
 
     @property
     def ready(self) -> bool:
         return self._info.ready and self.executable is not None
+
+    @property
+    def ngspice_version(self) -> str:
+        return self._info.version or ""
 
     def _require_executable(self) -> Path:
         if self.executable is None or not self.executable.is_file():
@@ -853,6 +876,14 @@ class NgspiceRunner:
                 lines.append(f"* INTERFACE connector {comp.designator} ({comp.value or comp.footprint})")
                 continue
 
+            des_alpha = _designator_alpha_prefix(comp.designator)
+            is_non_passive_prefix = des_alpha in _NON_PASSIVE_PREFIXES
+            if des_alpha in _CONNECTOR_PREFIXES and (
+                rm is None or (rm.confidence == "passive_native" and not rm.subckt_or_model_card.strip())
+            ):
+                lines.append(f"* INTERFACE connector {comp.designator} ({comp.value or comp.footprint})")
+                continue
+
             nodes = _order_component_pins(comp, rm)
             if not nodes:
                 continue
@@ -867,7 +898,7 @@ class NgspiceRunner:
                     seen_cards.add(card_text)
                     model_cards.append(card_text)
 
-            is_passive = (
+            is_passive = not is_non_passive_prefix and (
                 (rm is not None and rm.confidence == "passive_native")
                 or (rm is None and prefix in _PASSIVE_PREFIXES)
             )
@@ -894,6 +925,14 @@ class NgspiceRunner:
                         raw_lbl = comp.value or comp.manufacturer_part or "empty"
                         lines.append(f"* SKIPPED UNPARSED passive {comp.designator} ({raw_lbl})")
                     continue
+                if prefix == "R":
+                    try:
+                        parsed_ohms = parse_engineering_value(val_str)
+                    except ValueError:
+                        parsed_ohms = None
+                    if parsed_ohms is not None and parsed_ohms == 0.0:
+                        val_str = "1m"
+                        lines.append(f"* 0R jumper (1m ohm) - {comp.designator}")
                 if len(nodes) == 2 and prefix in _PASSIVE_PREFIXES:
                     p_cfg = ParasiticConfig(enabled=request.include_parasitics)
                     fp = comp.footprint or comp.attributes.get("Footprint", "")
@@ -919,7 +958,7 @@ class NgspiceRunner:
                     lines.append(f"{inst_name} {nodes[0]} {nodes[1]} {val_str}")
                 else:
                     lines.append(f"* SKIPPED 1-pin passive {comp.designator} ({comp.value})")
-            elif rm is not None and rm.model_name:
+            elif rm is not None and rm.model_name and rm.confidence != "passive_native":
                 if ".subckt" in rm.subckt_or_model_card.lower():
                     if not inst_name.upper().startswith("X"):
                         inst_name = f"X_{des_clean}"
@@ -1041,6 +1080,29 @@ class NgspiceRunner:
         is_ac = base_type == "ac"
 
         prepared_netlist, wr_file = _ensure_control_block(netlist, request)
+        cache_allowed = (
+            request.use_cache
+            and request.sim_type != "monte_carlo"
+            and self.cache.enabled
+        )
+        cache_key: str | None = None
+        if cache_allowed:
+            include_hashes = extract_include_file_hashes(prepared_netlist)
+            cache_key = build_cache_key(
+                prepared_netlist,
+                request,
+                self.ngspice_version,
+                include_hashes,
+            )
+            cached_res = self.cache.get(cache_key)
+            if cached_res is not None:
+                return cached_res
+
+        def _store_if_ok(res: SimulationResult) -> SimulationResult:
+            if cache_allowed and cache_key is not None and res.ok:
+                self.cache.put(cache_key, res)
+            return res
+
         attempts: list[ConvergenceAttempt] = []
         last_stdout = ""
         last_error = ""
@@ -1200,7 +1262,7 @@ class NgspiceRunner:
             if singular_hit:
                 saw_singular = True
             if sim_res is not None:
-                return sim_res
+                return _store_if_ok(sim_res)
             if hard_syntax:
                 aborted_non_convergence = True
                 break
@@ -1217,7 +1279,7 @@ class NgspiceRunner:
                     [_ADAPTIVE_OPTIONS_LINE, "dc_shunt=1G"],
                 )
                 if sim_res is not None:
-                    return sim_res
+                    return _store_if_ok(sim_res)
             else:
                 adaptive_netlist = _inject_adaptive_convergence(prepared_netlist, add_dc_shunt=False)
                 sim_res, singular_hit, _ = _execute_attempt(
@@ -1227,7 +1289,7 @@ class NgspiceRunner:
                     [_ADAPTIVE_OPTIONS_LINE],
                 )
                 if sim_res is not None:
-                    return sim_res
+                    return _store_if_ok(sim_res)
                 if singular_hit:
                     shunt_netlist = _inject_adaptive_convergence(prepared_netlist, add_dc_shunt=True)
                     sim_res, _, _ = _execute_attempt(
@@ -1237,7 +1299,7 @@ class NgspiceRunner:
                         [_ADAPTIVE_OPTIONS_LINE, "dc_shunt=1G"],
                     )
                     if sim_res is not None:
-                        return sim_res
+                        return _store_if_ok(sim_res)
 
         return SimulationResult(
             ok=False,
@@ -1282,6 +1344,7 @@ class NgspiceRunner:
         nominal_result: SimulationResult | None = None
         all_attempts: list[ConvergenceAttempt] = []
         all_ok = True
+        all_cache_hit = bool(temps)
         first_error: str | None = None
 
         for temp in temps:
@@ -1293,6 +1356,7 @@ class NgspiceRunner:
                 temperature_c=temp,
             )
             sub_res = self.run_netlist(netlist, request)
+            all_cache_hit = all_cache_hit and sub_res.cache_hit
             all_attempts.extend(sub_res.convergence_attempts)
             corner_key = f"T={temp:g}C"
             if sub_res.ok:
@@ -1324,6 +1388,7 @@ class NgspiceRunner:
             skipped_unparsed=list(base.skipped_unparsed) if base else [],
             raw_stdout=base.raw_stdout if base else "",
             error=first_error,
+            cache_hit=all_cache_hit and all_ok and base is not None,
         )
 
     def _run_monte_carlo(
@@ -1341,6 +1406,8 @@ class NgspiceRunner:
         # Identify perturbable passive R/C/L components with known nominal values
         passive_nominals: list[tuple[str, float]] = []
         for comp in schematic.components:
+            if _designator_alpha_prefix(comp.designator) in _NON_PASSIVE_PREFIXES:
+                continue
             rm = resolved_map.get(comp.designator.upper())
             prefix = _infer_prefix(comp.designator, rm)
             if prefix not in _PASSIVE_PREFIXES:

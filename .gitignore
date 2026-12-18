@@ -10,6 +10,9 @@ build/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+.coverage
+.coverage.*
+coverage.xml
 
 # Local tools & binaries (provisioned via `qpd setup-ngspice`)
 .tools/

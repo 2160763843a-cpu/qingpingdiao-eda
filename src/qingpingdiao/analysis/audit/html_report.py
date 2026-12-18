@@ -1,0 +1,248 @@
+"""Self-contained offline Chinese HTML renderer for Full-Board Proactive Audit reports."""
+from __future__ import annotations
+
+import html
+
+from qingpingdiao.analysis.audit.schemas import BoardAuditReport
+
+
+def render_board_audit_html(report: BoardAuditReport) -> str:
+    """Render a sleek, self-contained offline Chinese HTML Full-Board Audit Report."""
+    esc = html.escape
+    sev_colors = {
+        "CRITICAL": ("#dc2626", "#fee2e2"),
+        "HIGH": ("#ea580c", "#ffedd5"),
+        "MEDIUM": ("#d97706", "#fef3c7"),
+        "WARN": ("#ca8a04", "#fef9c3"),
+        "INFO": ("#2563eb", "#dbeafe"),
+        "PASS": ("#16a34a", "#dcfce7"),
+    }
+    sev_labels = {
+        "CRITICAL": "致命 CRITICAL",
+        "HIGH": "高危 HIGH",
+        "MEDIUM": "中危 MEDIUM",
+        "WARN": "告警 WARN",
+        "INFO": "提示 INFO",
+        "PASS": "通过 PASS",
+    }
+    cat_labels = {
+        "opamp_stage": "运放放大/滤波级",
+        "power_rail": "电源稳压轨",
+        "voltage_divider": "分压/采样网络",
+        "rc_filter": "RC 滤波/吸收级",
+    }
+    ac_labels = {
+        "cutoff_hz": ("截止频率 fc", "Hz"),
+        "peaking_db": ("增益尖峰", "dB"),
+    }
+
+    def _badge(sev: str) -> str:
+        fg, bg = sev_colors.get(sev, ("#475569", "#f1f5f9"))
+        lbl = sev_labels.get(sev, sev)
+        return (
+            f'<span style="display:inline-block;padding:2px 8px;border-radius:999px;'
+            f'font-size:12px;font-weight:700;white-space:nowrap;color:{fg};background:{bg};">{esc(lbl)}</span>'
+        )
+
+    crit_n = report.risk_counts.get("CRITICAL", 0)
+    high_n = report.risk_counts.get("HIGH", 0)
+    med_n = report.risk_counts.get("MEDIUM", 0) + report.risk_counts.get("WARN", 0)
+    sim_ok = sum(1 for m in report.modules if m.status != "SIM_SKIPPED")
+
+    # Risk leaderboard rows
+    risk_rows: list[str] = []
+    if report.risks:
+        for r in report.risks:
+            cmd_html = f'<code class="cmd">{esc(r.action_command)}</code>' if r.action_command else "—"
+            risk_rows.append(
+                f"<tr>"
+                f"<td>{_badge(r.severity)}</td>"
+                f"<td><strong>{esc(r.title)}</strong><div class='sub'>{esc(r.module_name)} · {esc(r.code)}</div></td>"
+                f"<td>{esc(r.measured_detail)}</td>"
+                f"<td>{esc(r.root_cause)}</td>"
+                f"<td>{cmd_html}</td>"
+                f"</tr>"
+            )
+    else:
+        risk_rows.append(
+            f"<tr><td>{_badge('PASS')}</td><td colspan='4'>已仿真子模块与整板静态检查均未发现电气风险或 ERC 缺陷。</td></tr>"
+        )
+
+    # Module cards
+    module_cards: list[str] = []
+    for m_res in report.modules:
+        mod = m_res.module
+        status_badge = _badge(
+            "PASS" if m_res.status == "PASS" else ("INFO" if m_res.status == "SIM_SKIPPED" else "HIGH")
+        )
+        cat_zh = cat_labels.get(mod.category, mod.category)
+        dc_items = "".join(
+            f"<li><code>V({esc(k)})</code> = <strong>{v:.4g} V</strong></li>"
+            for k, v in list(m_res.dc_voltages.items())[:10]
+        )
+        ac_items = "".join(
+            f"<li>{esc(ac_labels[k][0])} (<code>{esc(k)}</code>) = <strong>{v:.4g} {ac_labels[k][1]}</strong></li>"
+            if k in ac_labels
+            else f"<li><code>{esc(k)}</code> = <strong>{v:.4g}</strong></li>"
+            for k, v in m_res.ac_metrics.items()
+        )
+        soa_fail = sum(1 for s in m_res.soa_checks if s.status == "FAIL")
+        soa_warn = sum(1 for s in m_res.soa_checks if s.status == "WARN")
+        eva_str = (
+            f"最大漂移 {m_res.eva_max_drift_pct:.2f}%（共 {len(m_res.eva_corners)} 组极限 Corner）"
+            if m_res.eva_max_drift_pct is not None
+            else "暂无"
+        )
+        svg_block = (
+            f'<div class="svg-box">{m_res.svg_topology}</div>'
+            if m_res.svg_topology
+            else ""
+        )
+        skip_block = (
+            f'<p class="warn-note">跳过仿真 (SIM_SKIPPED)：{esc(m_res.sim_skip_reason)}</p>'
+            if m_res.status == "SIM_SKIPPED"
+            else ""
+        )
+        module_cards.append(
+            f"""
+            <div class="card">
+              <div class="card-head">
+                <div>
+                  <h3>{esc(mod.name)}</h3>
+                  <div class="sub">{esc(mod.module_id)} · {esc(cat_zh)} · {mod.component_count} 个器件 · {mod.net_count} 条网络</div>
+                </div>
+                <div>{status_badge}</div>
+              </div>
+              <p>{esc(mod.summary)}</p>
+              {skip_block}
+              <div class="grid-2">
+                <div>
+                  <h4>真实 ngspice 直流工作点 (.op)</h4>
+                  <ul class="kv">{dc_items or '<li>未记录到直流节点电压</li>'}</ul>
+                </div>
+                <div>
+                  <h4>AC / SOA / EVA 综合校核</h4>
+                  <ul class="kv">
+                    {ac_items}
+                    <li>SOA 降额校核：<strong>{len(m_res.soa_checks)} 项</strong>（不达标={soa_fail}，告警={soa_warn}）</li>
+                    <li>EVA 最坏边界漂移：<strong>{esc(eva_str)}</strong></li>
+                  </ul>
+                </div>
+              </div>
+              {svg_block}
+            </div>
+            """
+        )
+
+    pcb_kpi = (
+        f'<div class="kpi"><div class="kpi-val">{report.pcb_summary.track_count} / {report.pcb_summary.via_count}</div>'
+        f'<div class="kpi-lbl">PCB 走线 / 过孔</div></div>'
+        if report.pcb_summary
+        else ""
+    )
+
+    mode_badge = (
+        '<span class="mode-ro">只读安全体检（未修改原工程）</span>'
+        if report.read_only
+        else '<span class="mode-rw">已开启自动修复模式</span>'
+    )
+
+    degradation_block = ""
+    if report.degradation_notes:
+        deg_items = "".join(f"<li>{esc(note)}</li>" for note in report.degradation_notes)
+        degradation_block = (
+            '<section class="degrade-box" role="alert">\n'
+            '  <div class="degrade-title">分析降级说明</div>\n'
+            f'  <ul class="degrade-list">{deg_items}</ul>\n'
+            "</section>"
+        )
+
+    return f"""<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>清平调 · 全板主动体检报告 — {esc(report.project_name)}</title>
+<style>
+  :root {{ --bg:#0f172a; --card:#1e293b; --border:#334155; --text:#e2e8f0; --muted:#94a3b8; --accent:#38bdf8; }}
+  * {{ box-sizing:border-box; }}
+  body {{ margin:0; padding:28px; font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei","Noto Sans SC","Segoe UI",Roboto,sans-serif; background:var(--bg); color:var(--text); line-height:1.55; }}
+  .wrap {{ max-width:1280px; margin:0 auto; }}
+  header {{ display:flex; justify-content:space-between; align-items:flex-start; flex-wrap:wrap; gap:16px; border-bottom:1px solid var(--border); padding-bottom:18px; margin-bottom:24px; }}
+  h1 {{ margin:0 0 6px 0; font-size:26px; color:#f8fafc; }}
+  h2 {{ margin:28px 0 12px 0; font-size:19px; color:#f8fafc; border-left:4px solid var(--accent); padding-left:10px; }}
+  h3 {{ margin:0; font-size:16px; color:#f8fafc; }}
+  h4 {{ margin:10px 0 6px 0; font-size:13px; letter-spacing:0.03em; color:var(--accent); }}
+  .sub {{ font-size:12px; color:var(--muted); }}
+  .mode-ro {{ background:#064e3b; color:#6ee7b7; padding:6px 12px; border-radius:8px; font-size:12px; font-weight:700; }}
+  .mode-rw {{ background:#7c2d12; color:#fdba74; padding:6px 12px; border-radius:8px; font-size:12px; font-weight:700; }}
+  .kpis {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(160px,1fr)); gap:14px; margin-bottom:24px; }}
+  .kpi {{ background:var(--card); border:1px solid var(--border); border-radius:12px; padding:16px; }}
+  .kpi-val {{ font-size:24px; font-weight:800; color:#f8fafc; }}
+  .kpi-lbl {{ font-size:12px; color:var(--muted); margin-top:4px; }}
+  .degrade-box {{ background:#1e293b; border:1px solid #b45309; border-left:4px solid #f59e0b; border-radius:10px; padding:14px 16px; margin-bottom:20px; }}
+  .degrade-title {{ font-size:14px; font-weight:700; color:#fbbf24; margin:0 0 8px 0; }}
+  .degrade-list {{ margin:0; padding-left:20px; font-size:13px; color:#fde68a; }}
+  .degrade-list li {{ margin-bottom:4px; }}
+  table {{ width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--border); border-radius:12px; overflow:hidden; }}
+  th, td {{ padding:12px 14px; text-align:left; border-bottom:1px solid var(--border); vertical-align:top; font-size:13px; }}
+  th {{ background:#0b1220; color:#cbd5e1; font-size:12px; letter-spacing:0.03em; }}
+  code {{ font-family:ui-monospace,SFMono-Regular,Consolas,monospace; background:#0b1220; padding:2px 6px; border-radius:4px; color:#7dd3fc; font-size:12px; }}
+  code.cmd {{ display:inline-block; word-break:break-all; color:#a7f3d0; }}
+  .card {{ background:var(--card); border:1px solid var(--border); border-radius:12px; padding:18px; margin-bottom:16px; }}
+  .card-head {{ display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:8px; }}
+  .grid-2 {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:16px; }}
+  ul.kv {{ margin:0; padding-left:18px; font-size:13px; }}
+  .svg-box {{ margin-top:14px; background:#0b1220; border:1px solid var(--border); border-radius:8px; padding:10px; overflow-x:auto; }}
+  .warn-note {{ background:#1e3a8a; color:#bfdbfe; padding:8px 12px; border-radius:8px; font-size:13px; }}
+  footer {{ margin-top:32px; padding-top:14px; border-top:1px solid var(--border); font-size:12px; color:var(--muted); }}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div>
+      <h1>清平调 · 全板主动体检报告</h1>
+      <div class="sub">工程名称：<strong>{esc(report.project_name)}</strong> · 工程路径：<code>{esc(report.project_path)}</code></div>
+    </div>
+    <div>{mode_badge}</div>
+  </header>
+
+  <section class="kpis">
+    <div class="kpi"><div class="kpi-val">{report.total_components}</div><div class="kpi-lbl">器件总数</div></div>
+    <div class="kpi"><div class="kpi-val">{report.total_nets}</div><div class="kpi-lbl">电气网络</div></div>
+    <div class="kpi"><div class="kpi-val">{len(report.modules)}（{sim_ok} 个仿真成功）</div><div class="kpi-lbl">自动识别功能模块</div></div>
+    <div class="kpi"><div class="kpi-val" style="color:#f87171;">{crit_n}</div><div class="kpi-lbl">致命风险 (CRITICAL)</div></div>
+    <div class="kpi"><div class="kpi-val" style="color:#fb923c;">{high_n}</div><div class="kpi-lbl">高危风险 (HIGH)</div></div>
+    <div class="kpi"><div class="kpi-val" style="color:#facc15;">{med_n}</div><div class="kpi-lbl">中危 / 告警</div></div>
+    {pcb_kpi}
+  </section>
+
+  {degradation_block}
+
+  <h2>1. 风险排行榜（按严重程度排序）</h2>
+  <table>
+    <thead>
+      <tr>
+        <th style="width:120px;">风险等级</th>
+        <th style="width:240px;">风险项 / 所属模块</th>
+        <th style="width:220px;">实测数据（ngspice）</th>
+        <th>根因诊断</th>
+        <th style="width:260px;">一键修复命令</th>
+      </tr>
+    </thead>
+    <tbody>
+      {''.join(risk_rows)}
+    </tbody>
+  </table>
+
+  <h2>2. 自动识别的功能子模块（共 {len(report.modules)} 个）</h2>
+  {''.join(module_cards) or '<div class="card"><p>当前工程未自动识别出独立的模拟/电源子电路模块。</p></div>'}
+
+  <footer>
+    由 清平调 (QingPingDiao) 离线生成 · 100% 真实嘉立创EDA工程解析 + ngspice-47 物理仿真（零预设/模拟结果）。
+  </footer>
+</div>
+</body>
+</html>
+"""

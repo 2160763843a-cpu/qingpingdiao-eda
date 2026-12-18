@@ -213,3 +213,40 @@ def test_mcp_and_tool_registry_audit_board(tmp_path: Path) -> None:
     parsed = json.loads(compact_json)
     assert parsed["ok"] is True
     assert "risks" in parsed
+
+
+def test_audit_degradation_notes_on_pcb_and_svg_fallback(
+    monkeypatch, tmp_path: Path
+) -> None:
+    """PCB parse failure and topology SVG render failure surface Chinese degradation notes in HTML."""
+    from qingpingdiao.analysis.audit import runner as audit_runner
+
+    def _boom_pcb(_path: Path) -> None:
+        raise RuntimeError("corrupt epcb2 header")
+
+    def _boom_svg(*_args, **_kwargs) -> str:
+        raise ValueError("svg canvas overflow")
+
+    monkeypatch.setattr(audit_runner, "parse_epcb2", _boom_pcb)
+    monkeypatch.setattr(audit_runner, "render_subcircuit_topology_svg", _boom_svg)
+
+    html_file = tmp_path / "degraded_audit.html"
+    report = audit_board_project(
+        CASE5_EPRJ3,
+        max_modules=2,
+        run_eva=False,
+        html_out=html_file,
+    )
+
+    assert report.pcb_summary is None
+    assert len(report.degradation_notes) >= 2
+    assert any("伴随 PCB" in note and "corrupt epcb2 header" in note for note in report.degradation_notes)
+    assert any("拓扑 SVG 渲染失败" in note and "svg canvas overflow" in note for note in report.degradation_notes)
+    # Deduplicated
+    assert len(report.degradation_notes) == len(set(report.degradation_notes))
+
+    html_text = html_file.read_text(encoding="utf-8")
+    assert "分析降级说明" in html_text
+    assert "corrupt epcb2 header" in html_text
+    assert "svg canvas overflow" in html_text
+
