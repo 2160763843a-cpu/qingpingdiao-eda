@@ -28,8 +28,50 @@ DEFAULT_EXT_HOST = "127.0.0.1"
 DEFAULT_EXT_PORT = 49630
 
 _ALLOWED_LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_ALLOWED_ORIGIN_DOMAINS = (
+    "lceda.cn",
+    "oshwhub.com",
+    "easyeda.com",
+    "jlc-ext.com",
+)
+_ALLOWED_PROJECT_SUFFIXES = frozenset({".epro2", ".epru", ".eprj3", ".esch2"})
 _SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9_\-]+")
 _MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB JSON payload guard
+
+
+def _is_allowed_host_header(raw_host: str | None) -> bool:
+    """Allow only loopback ``Host`` headers to mitigate DNS rebinding."""
+    if not raw_host or not raw_host.strip():
+        return True
+    try:
+        hostname = urlsplit(f"//{raw_host.strip()}").hostname
+    except ValueError:
+        return False
+    return bool(hostname and hostname.lower() in _ALLOWED_LOOPBACK_HOSTS)
+
+
+def _is_allowed_origin(raw_origin: str | None) -> bool:
+    """Allow missing/desktop-sandbox origins, loopback, and official JLCEDA web origins.
+
+    Rejects arbitrary third-party ``http(s)://`` web pages from calling the local bridge.
+    """
+    if not raw_origin or not raw_origin.strip():
+        return True
+    origin = raw_origin.strip()
+    if origin.lower() == "null":
+        return True
+    try:
+        parsed = urlsplit(origin)
+    except ValueError:
+        return False
+    scheme = parsed.scheme.lower()
+    if scheme not in {"http", "https"}:
+        # Desktop Electron / WebView clients (e.g. file://, app://, custom scheme).
+        return True
+    hostname = (parsed.hostname or "").lower()
+    if hostname in _ALLOWED_LOOPBACK_HOSTS:
+        return True
+    return any(hostname == d or hostname.endswith(f".{d}") for d in _ALLOWED_ORIGIN_DOMAINS)
 
 
 def _default_report_dir() -> Path:
@@ -138,9 +180,30 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
         return
 
     def _send_cors_headers(self) -> None:
-        self.send_header("Access-Control-Allow-Origin", "*")
+        raw_origin = self.headers.get("Origin")
+        if raw_origin and _is_allowed_origin(raw_origin):
+            self.send_header("Access-Control-Allow-Origin", raw_origin.strip())
+        self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
         self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
+    def _reject_if_untrusted_client(self) -> bool:
+        """Return True (and send 403) when ``Host`` or ``Origin`` fails loopback/origin policy."""
+        raw_host = self.headers.get("Host")
+        if not _is_allowed_host_header(raw_host):
+            self._send_json(
+                HTTPStatus.FORBIDDEN,
+                {"ok": False, "error": f"非法 Host 请求头，仅允许本机回环访问: {raw_host!r}"},
+            )
+            return True
+        raw_origin = self.headers.get("Origin")
+        if not _is_allowed_origin(raw_origin):
+            self._send_json(
+                HTTPStatus.FORBIDDEN,
+                {"ok": False, "error": f"拒绝来自未授权站点的跨域请求: {raw_origin!r}"},
+            )
+            return True
+        return False
 
     def _send_json(self, status: int, payload: dict[str, Any]) -> None:
         body = json.dumps(payload, ensure_ascii=False).encode("utf-8")
@@ -181,12 +244,16 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
         return parsed, None
 
     def do_OPTIONS(self) -> None:
+        if self._reject_if_untrusted_client():
+            return
         self.send_response(HTTPStatus.NO_CONTENT)
         self._send_cors_headers()
         self.send_header("Content-Length", "0")
         self.end_headers()
 
     def do_GET(self) -> None:
+        if self._reject_if_untrusted_client():
+            return
         raw_path = urlsplit(self.path).path
 
         if raw_path == "/health":
@@ -238,6 +305,8 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"未知接口路径: {raw_path}"})
 
     def do_POST(self) -> None:
+        if self._reject_if_untrusted_client():
+            return
         parsed_url = urlsplit(self.path)
         raw_path = parsed_url.path
         body, err = self._read_json_body()
@@ -291,10 +360,29 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
         raw = str(body.get(key) or "").strip()
         if not raw:
             raise ValueError(f"缺少必填参数: {key}")
+        if "\x00" in raw:
+            raise ValueError(f"非法工程路径: {key}")
         path = Path(raw)
         if not path.exists():
             raise FileNotFoundError(raw)
-        return path
+        if path.is_file():
+            if path.suffix.lower() not in _ALLOWED_PROJECT_SUFFIXES:
+                allowed = ", ".join(sorted(_ALLOWED_PROJECT_SUFFIXES))
+                raise ValueError(f"不支持的工程文件类型: {path.suffix or '(无后缀)'}（仅支持 {allowed}）")
+            return path
+        if path.is_dir():
+            has_marker = (
+                (path / "project.json").is_file()
+                or (path / "SHEET").is_dir()
+                or any(
+                    p.is_file() and p.suffix.lower() in _ALLOWED_PROJECT_SUFFIXES
+                    for p in path.iterdir()
+                )
+            )
+            if not has_marker:
+                raise ValueError(f"目录不包含有效的嘉立创EDA工程文件: {raw}")
+            return path
+        raise ValueError(f"非法工程路径类型: {raw}")
 
     def _handle_audit(self, body: dict[str, Any]) -> None:
         from qingpingdiao.analysis.board_audit import audit_board_project

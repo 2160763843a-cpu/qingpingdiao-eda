@@ -1,5 +1,12 @@
 # 更新日志（CHANGELOG）
 
+## 1.1.1 (2026-12-18)
+
+### 安全加固、可观测性与自动化发布
+- **本地桥接安全加固（`qpd serve-ext`）**：新增 `Host` 头回环白名单（防范 DNS 重绑定）、`Origin` 来源校验（拦截未授权第三方 `http(s)://` 网页跨域调用，保留嘉立创官方域名与桌面端无 `Origin` / `null` 沙箱请求，取消 `Access-Control-Allow-Origin: *` 泛放行），以及 `project_path` 文件后缀/工程目录白名单（仅允许 `.epro2` / `.epru` / `.eprj3` / `.esch2` 或合法工程目录）。
+- **静默降级日志补齐**：为全板体检 SVG 渲染、伴随 PCB 解析与改版对比 SVG 渲染中的异常降级分支补充 `logging.warning`，便于排查问题。
+- **自动化发布流水线**：新增 `.github/workflows/release.yml`，推送 `v*` 标签后自动构建 Python 包、打包 `.eext`、创建 GitHub Release，并通过 PyPI Trusted Publisher 发布的任务同步上线。
+
 ## 1.1.0 (2026-12-17)
 
 ### 正确性红线与后端版本同步

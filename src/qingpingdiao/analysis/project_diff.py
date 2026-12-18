@@ -11,12 +11,15 @@
 from __future__ import annotations
 
 import html
+import logging
 import math
 import re
 from pathlib import Path
 from typing import Literal
 
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 
 from qingpingdiao.analysis.board_audit import (
     BoardAuditReport,
@@ -817,7 +820,8 @@ def _render_diff_topology_svg(
             eco_updates=eco_updates or None,
             target_nodes=target_nodes or None,
         )
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("改版对比拓扑 SVG 渲染失败，已降级跳过: %s", exc)
         return ""
 
 

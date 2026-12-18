@@ -215,3 +215,65 @@ def test_build_eext_creates_valid_package(tmp_path: Path) -> None:
         for item in items:
             fn_name = item["registerFn"]
             assert fn_name in js_code
+
+
+def test_untrusted_origin_and_host_rejected(live_ext_server: tuple[str, int, Path]) -> None:
+    host, port, _ = live_ext_server
+
+    # 1. Third-party web Origin must be blocked on GET/POST/OPTIONS with no ACAO reflection
+    for method, path in (("GET", "/health"), ("POST", "/api/audit"), ("OPTIONS", "/api/audit")):
+        conn = http.client.HTTPConnection(host, port, timeout=10)
+        try:
+            conn.request(method, path, headers={"Origin": "https://evil.example"})
+            resp = conn.getresponse()
+            resp.read()
+            assert resp.status == 403, f"Expected 403 for {method} {path}, got {resp.status}"
+            assert resp.getheader("Access-Control-Allow-Origin") is None
+        finally:
+            conn.close()
+
+    # 2. DNS rebinding Host header must be blocked
+    conn = http.client.HTTPConnection(host, port, timeout=10)
+    try:
+        conn.putrequest("GET", "/health", skip_host=True)
+        conn.putheader("Host", "rebind.evil.example:49630")
+        conn.endheaders()
+        resp = conn.getresponse()
+        resp.read()
+        assert resp.status == 403
+    finally:
+        conn.close()
+
+    # 3. Official JLCEDA Origin and desktop sandbox Origin ('null') are accepted & reflected
+    for allowed_origin in ("https://pro.lceda.cn", "http://127.0.0.1:49630", "null"):
+        conn = http.client.HTTPConnection(host, port, timeout=10)
+        try:
+            conn.request("GET", "/health", headers={"Origin": allowed_origin})
+            resp = conn.getresponse()
+            resp.read()
+            assert resp.status == 200, f"Expected 200 for Origin={allowed_origin}"
+            assert resp.getheader("Access-Control-Allow-Origin") == allowed_origin
+        finally:
+            conn.close()
+
+
+def test_project_path_suffix_validation(
+    live_ext_server: tuple[str, int, Path],
+    tmp_path: Path,
+) -> None:
+    host, port, _ = live_ext_server
+    bogus_file = tmp_path / "notes.txt"
+    bogus_file.write_text("not a project", encoding="utf-8")
+    empty_dir = tmp_path / "empty_dir"
+    empty_dir.mkdir()
+
+    for bad_target in (bogus_file, empty_dir):
+        status, data = _request_json(
+            host,
+            port,
+            "POST",
+            "/api/audit",
+            {"project_path": str(bad_target)},
+        )
+        assert status == 400
+        assert data["ok"] is False

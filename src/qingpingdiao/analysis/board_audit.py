@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import html
 import inspect
+import logging
 import math
 import os
 import re
@@ -17,6 +18,8 @@ from pathlib import Path
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+
+logger = logging.getLogger(__name__)
 
 from qingpingdiao.analysis.metrics import (
     extract_ac_cutoff_hz,
@@ -773,7 +776,8 @@ def _render_module_svg_safe(
             kwargs["title"] = module_name
         svg = render_subcircuit_topology_svg(sub_sch, **kwargs)
         return str(svg) if isinstance(svg, str) and "<svg" in svg else ""
-    except Exception:  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("子电路 %r 拓扑 SVG 渲染失败，已降级跳过: %s", module_name, exc)
         return ""
 
 
@@ -1339,7 +1343,8 @@ def _load_project_and_pcb(project_path: Path) -> tuple[SchematicModel, PcbParasi
     if pcb_path is not None and pcb_path.is_file():
         try:
             pcb_model = parse_epcb2(pcb_path)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("伴随 PCB 文件 %s 解析失败，已降级为仅原理图模式: %s", pcb_path, exc)
             pcb_model = None
     return sch, pcb_model, pcb_path.as_posix() if (pcb_path and pcb_model is not None) else None
 
