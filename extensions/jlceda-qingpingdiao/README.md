@@ -19,7 +19,7 @@
 ## 二、核心功能演示截图
 
 ### 1. 嘉立创EDA专业版顶部「清平调」原生菜单
-导入扩展后，在开始页、原理图与 PCB 编辑器顶部菜单栏直接出现 **「清平调」** 菜单，提供全板体检、多域热/PDN/EMI 分析、环路稳定性波特图、工程改版对比、打开最新报告，以及原理图画布专属的 **「一键应用已验证改参」** 功能：
+导入扩展后，在开始页、原理图与 PCB 编辑器顶部菜单栏直接出现 **「清平调」** 菜单，自动读取当前已打开工程（无需手动输入路径），提供全板体检、多域热/PDN/EMI 分析、环路稳定性波特图，以及原理图画布专属的 **「一键应用改参并对比」**（写回参数并自动弹出改版前后仿真对比报告）：
 
 ![嘉立创EDA专业版顶部清平调菜单](./images/menu_demo.png)
 
@@ -49,12 +49,10 @@
 
 | 菜单项 | 说明 | 对应本地桥接接口 |
 | --- | --- | --- |
-| **一键全板体检** | 自动扫描原理图模拟/电源子模块，执行真实 DC/AC/SOA/EVA 仿真并生成中文体检报告 | `POST /api/audit` |
-| **多域热/PDN/EMI分析** | 计算器件结温 Tj、全电源轨 PDN 阻抗 Z(f) 与开关节点 EMI 频谱 | `POST /api/multidomain` |
-| **环路稳定性波特图** | 自动识别运放/LDO 反馈环路并计算开环波特图、相位裕度（PM）与增益裕度（GM） | `POST /api/stability` |
-| **工程改版对比** | 对比改版前后两份 `.eprj3`/`.epro2`/`.esch2` 的器件、网络、PCB 及仿真指标变化 | `POST /api/diff` |
-| **打开最新中文报告** | 快速重新打开最近一次生成的离线中文 HTML 报告 | `GET /api/latest-report` |
-| **一键应用已验证改参**（原理图专属） | 读取经真实 `ngspice` 验证 PASS 的改参提案，弹窗确认后通过 `eda.sch_PrimitiveComponent.modify` 无损回写原理图器件值（支持 `Ctrl+Z` 撤销） | `GET /api/latest-eco` |
+| **一键全板体检** | 自动读取当前打开工程，扫描模拟/电源子模块执行真实 DC/AC/SOA/EVA 仿真并在浏览器打开中文体检报告 | `POST /api/upload-project` + `POST /api/audit` |
+| **多域热/PDN/EMI分析** | 自动读取当前打开工程，按电源域分区计算结温 Tj、全轨 PDN 阻抗 Z(f) 与开关节点 EMI 频谱 | `POST /api/upload-project` + `POST /api/multidomain` |
+| **环路稳定性波特图** | 自动识别运放/LDO 反馈环路并计算开环波特图、相位裕度（PM）与增益裕度（GM） | `POST /api/upload-project` + `POST /api/stability` |
+| **一键应用改参并对比**（原理图专属） | 读取经真实 `ngspice` 验证 PASS 的改参提案，确认后先采集改前快照、通过 `eda.sch_PrimitiveComponent.modify` 无损回写原理图（支持 `Ctrl+Z` 撤销），再自动采集改后快照并弹出改版前后真实仿真对比报告 | `GET /api/latest-eco` + `POST /api/diff` |
 
 ---
 

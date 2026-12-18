@@ -134,7 +134,7 @@ function arrayBufferToBase64(buffer) {
   return btoa(binary);
 }
 
-async function uploadActiveProjectSnapshot() {
+async function uploadActiveProjectSnapshot(tag = '') {
   if (
     typeof eda === 'undefined' ||
     !eda ||
@@ -173,6 +173,9 @@ async function uploadActiveProjectSnapshot() {
   }
   if (!/\.(epro2|epru|esch2)$/i.test(filename)) {
     filename = `${filename}.epro2`;
+  }
+  if (tag) {
+    filename = filename.replace(/(\.(?:epro2|epru|esch2))$/i, `_${tag}$1`);
   }
 
   let uploadUrl = `${BRIDGE_BASE_URL}/api/upload-project?filename=${encodeURIComponent(filename)}`;
@@ -370,15 +373,7 @@ async function resolveCurrentProjectPath(promptTitle) {
 async function openReportView(reportUrl, title) {
   const rawUrl = reportUrl.startsWith('http') ? reportUrl : `${BRIDGE_BASE_URL}${reportUrl}`;
   const fullUrl = appendAuthToken(rawUrl);
-  try {
-    if (typeof eda !== 'undefined' && eda && eda.sys_Window && typeof eda.sys_Window.open === 'function') {
-      eda.sys_Window.open(fullUrl, '_blank');
-    } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
-      window.open(fullUrl, '_blank');
-    }
-  } catch {
-    // 忽略弹窗拦截，桥接端已自动调用系统浏览器打开
-  }
+  // 浏览器打开已统一由本地桥接服务 (open_in_browser: true) 触发，前端不再二次 window.open 避免重复打开两份报告
   showToast(`${title}已生成并在浏览器打开：${fullUrl}`, 'success', 5);
 }
 
@@ -571,15 +566,18 @@ async function applyVerifiedEco() {
   const intro = res.summary
     ? `即将应用已通过真实 ngspice 仿真验证的改参提案（${res.summary}）：`
     : '即将把以下已通过真实 ngspice 仿真验证的改参写回当前原理图：';
-  const confirmText = `${intro}${mismatchWarn}\n${lines.join('\n')}\n\n写回后可使用 Ctrl+Z 撤销，确认继续吗？`;
+  const confirmText = `${intro}${mismatchWarn}\n${lines.join('\n')}\n\n确认后将自动写回原理图并在浏览器打开改版前后对比报告（按 Ctrl+Z 可撤销修改），继续吗？`;
 
-  const confirmed = await confirmAction('清平调 · 一键应用已验证改参', confirmText);
+  const confirmed = await confirmAction('清平调 · 一键应用改参并对比', confirmText);
   if (!confirmed) {
-    showToast('已取消应用已验证改参提案', 'info', 3);
+    showToast('已取消应用改参提案', 'info', 3);
     return;
   }
 
   try {
+    // 1. 写回前先采集改版前快照（用于自动生成改版前后对比报告）
+    const beforeSnapshotPath = await uploadActiveProjectSnapshot('before');
+
     let updatedCount = 0;
     const remaining = new Map();
     for (const change of changes) {
@@ -700,8 +698,44 @@ async function applyVerifiedEco() {
       (c) => String((c && c.designator) || '').trim() || '(空位号)'
     );
     const skippedText = skipped.length > 0 ? `；未匹配跳过：${skipped.join(', ')}` : '';
+
+    if (updatedCount > 0 && beforeSnapshotPath) {
+      showToast(
+        `已写回 ${updatedCount} 个器件参数${skippedText}，正在生成改版前后真实仿真对比报告...`,
+        'info',
+        5
+      );
+      try {
+        if (
+          eda.sch_Document &&
+          typeof eda.sch_Document.waitForAllDocsConsistent === 'function'
+        ) {
+          await eda.sch_Document.waitForAllDocsConsistent();
+        }
+        const afterSnapshotPath = await uploadActiveProjectSnapshot('after');
+        if (afterSnapshotPath) {
+          const diffRes = await requestBridge('/api/diff', 'POST', {
+            before_path: beforeSnapshotPath,
+            after_path: afterSnapshotPath,
+            run_sim: true,
+            open_in_browser: true,
+          });
+          if (diffRes && diffRes.ok && diffRes.report_url) {
+            showToast(
+              `已写回 ${updatedCount} 个器件参数并打开改版前后对比报告${skippedText}（按 Ctrl+Z 可撤销修改）。`,
+              'success',
+              7
+            );
+            return;
+          }
+        }
+      } catch {
+        // 对比报告生成异常不影响已完成的画布改参
+      }
+    }
+
     showToast(
-      `已写回 ${updatedCount} 个器件参数${skippedText}。按 Ctrl+Z 可撤销修改，建议重新运行「一键全板体检」复验仿真。`,
+      `已写回 ${updatedCount} 个器件参数${skippedText}。按 Ctrl+Z 可撤销修改。`,
       updatedCount > 0 ? 'success' : 'warn',
       7
     );
@@ -715,8 +749,6 @@ const _qpdExports = {
   runBoardAudit,
   runMultidomainAnalysis,
   runStabilityAnalysis,
-  runProjectDiff,
-  openLatestReport,
   applyVerifiedEco,
 };
 if (typeof exports === 'object' && exports !== null) {

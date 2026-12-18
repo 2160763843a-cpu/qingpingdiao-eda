@@ -218,9 +218,7 @@ def test_build_eext_creates_valid_package(tmp_path: Path) -> None:
             "一键全板体检",
             "多域热/PDN/EMI分析",
             "环路稳定性波特图",
-            "工程改版对比",
-            "打开最新中文报告",
-            "一键应用已验证改参",
+            "一键应用改参并对比",
         ]
         assert items[-1]["id"] == "qpd_sch_apply_eco"
         assert items[-1]["registerFn"] == "applyVerifiedEco"
@@ -583,7 +581,11 @@ def test_eext_bundle_includes_smart_name_and_multipage_writeback(tmp_path: Path)
     assert "modifyPayload.name" in js_code
     assert "uploadActiveProjectSnapshot" in js_code
     assert "getProjectFile" in js_code
-    assert "open_in_browser: true" in js_code
+    assert "uploadActiveProjectSnapshot('before')" in js_code
+    assert "uploadActiveProjectSnapshot('after')" in js_code
+    assert "/api/diff" in js_code
+    assert "window.open(" not in js_code
+    assert "sys_Window.open(" not in js_code
 
 
 def test_upload_project_snapshot_and_latest_report_open_browser(

@@ -52,16 +52,6 @@
             "id": "qpd_home_stability",
             "title": "环路稳定性波特图",
             "registerFn": "runStabilityAnalysis"
-          },
-          {
-            "id": "qpd_home_diff",
-            "title": "工程改版对比",
-            "registerFn": "runProjectDiff"
-          },
-          {
-            "id": "qpd_home_latest_report",
-            "title": "打开最新中文报告",
-            "registerFn": "openLatestReport"
           }
         ]
       }
@@ -88,18 +78,8 @@
             "registerFn": "runStabilityAnalysis"
           },
           {
-            "id": "qpd_sch_diff",
-            "title": "工程改版对比",
-            "registerFn": "runProjectDiff"
-          },
-          {
-            "id": "qpd_sch_latest_report",
-            "title": "打开最新中文报告",
-            "registerFn": "openLatestReport"
-          },
-          {
             "id": "qpd_sch_apply_eco",
-            "title": "一键应用已验证改参",
+            "title": "一键应用改参并对比",
             "registerFn": "applyVerifiedEco"
           }
         ]
@@ -125,16 +105,6 @@
             "id": "qpd_pcb_stability",
             "title": "环路稳定性波特图",
             "registerFn": "runStabilityAnalysis"
-          },
-          {
-            "id": "qpd_pcb_diff",
-            "title": "工程改版对比",
-            "registerFn": "runProjectDiff"
-          },
-          {
-            "id": "qpd_pcb_latest_report",
-            "title": "打开最新中文报告",
-            "registerFn": "openLatestReport"
           }
         ]
       }
