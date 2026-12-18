@@ -733,11 +733,11 @@ def _parse_single_sheet(
             has_page_canvas = True
             page_canvas_y_up = _parse_y_axis_direction(body) is True
         elif rtype == "WIRE" and isinstance(body, dict):
-            ydir = _parse_y_axis_direction(body)
-            if ydir is True:
-                saw_page_up = True
-            elif ydir is False:
-                saw_page_down = True
+            # WIRE is a coordinate-less grouping wrapper; real JLCEDA Pro .epro2/.epru
+            # exports often leave stale ``"yAxisDirection": "up"`` on WIRE records even
+            # after converting CANVAS/COMPONENT/LINE/SYMBOL geometry to Y-DOWN. Never
+            # let WIRE override the sheet coordinate axis.
+            pass
         elif rtype == "ATTR" and isinstance(body, dict) and body.get("parentId"):
             parent_id = str(body["parentId"])
             key = body.get("key")

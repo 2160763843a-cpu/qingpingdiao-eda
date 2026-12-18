@@ -332,7 +332,7 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
   th, td {{ padding:12px 14px; text-align:left; border-bottom:1px solid var(--border); vertical-align:top; font-size:13px; }}
   th {{ background:#0b1220; color:#cbd5e1; font-size:12px; letter-spacing:0.03em; }}
   code {{ font-family:ui-monospace,SFMono-Regular,Consolas,monospace; background:#0b1220; padding:2px 6px; border-radius:4px; color:#7dd3fc; font-size:12px; }}
-  code.cmd {{ display:inline-block; word-break:break-all; color:#a7f3d0; }}
+  code.cmd {{ display:inline-block; max-width:100%; white-space:pre-wrap; overflow-wrap:break-word; word-break:normal; line-height:1.45; color:#a7f3d0; }}
   .card {{ background:var(--card); border:1px solid var(--border); border-radius:12px; padding:18px; margin-bottom:16px; }}
   .card-head {{ display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:8px; }}
   .grid-2 {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:16px; }}
@@ -355,7 +355,7 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
   <section class="kpis">
     <div class="kpi"><div class="kpi-val">{report.total_components}</div><div class="kpi-lbl">器件总数</div></div>
     <div class="kpi"><div class="kpi-val">{report.total_nets}</div><div class="kpi-lbl">电气网络</div></div>
-    <div class="kpi"><div class="kpi-val">{len(report.modules)}（{sim_ok} 个仿真成功）</div><div class="kpi-lbl">自动识别功能模块</div></div>
+    <div class="kpi"><div class="kpi-val">{sim_ok} / {len(report.modules)}</div><div class="kpi-lbl">功能模块（仿真成功 / 识别）</div></div>
     <div class="kpi"><div class="kpi-val" style="color:#f87171;">{crit_n}</div><div class="kpi-lbl">致命风险 (CRITICAL)</div></div>
     <div class="kpi"><div class="kpi-val" style="color:#fb923c;">{high_n}</div><div class="kpi-lbl">高危风险 (HIGH)</div></div>
     <div class="kpi"><div class="kpi-val" style="color:#facc15;">{med_n}</div><div class="kpi-lbl">中危 / 告警</div></div>
@@ -372,7 +372,7 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
         <th style="width:240px;">风险项 / 所属模块</th>
         <th style="width:220px;">实测数据（ngspice）</th>
         <th>根因诊断</th>
-        <th style="width:260px;">一键修复命令</th>
+        <th style="width:290px;">一键修复命令</th>
       </tr>
     </thead>
     <tbody>

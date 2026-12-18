@@ -84,6 +84,9 @@ def _is_allowed_origin(raw_origin: str | None) -> bool:
 
 
 def _default_report_dir() -> Path:
+    env_dir = os.environ.get("QPD_EXT_REPORT_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir).expanduser()
     return Path.home() / ".qingpingdiao" / "ext_reports"
 
 
@@ -201,28 +204,19 @@ def _validate_verified_eco_payload(payload: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
-def save_verified_eco_proposal(report_dir: Path, payload: dict[str, Any]) -> Path:
-    """Atomically save a verified ECO proposal to ``report_dir / 'latest_eco.json'``.
-
-    Raises ``ValueError`` unless ``payload["verified_pass"] is True`` and
-    ``payload["changes"]`` is a non-empty list of valid parameter updates.
-    """
-    validated = _validate_verified_eco_payload(payload)
-    target_dir = Path(report_dir).resolve()
-    target_dir.mkdir(parents=True, exist_ok=True)
-    target_path = target_dir / _LATEST_ECO_FILENAME
-
+def _write_json_atomic(target_path: Path, payload: dict[str, Any], prefix: str) -> None:
+    target_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path: Path | None = None
     try:
         with tempfile.NamedTemporaryFile(
             mode="w",
             encoding="utf-8",
-            dir=target_dir,
-            prefix="latest_eco_",
+            dir=target_path.parent,
+            prefix=prefix,
             suffix=".tmp",
             delete=False,
         ) as fh:
-            json.dump(validated, fh, ensure_ascii=False, indent=2)
+            json.dump(payload, fh, ensure_ascii=False, indent=2)
             fh.flush()
             os.fsync(fh.fileno())
             tmp_path = Path(fh.name)
@@ -234,6 +228,28 @@ def save_verified_eco_proposal(report_dir: Path, payload: dict[str, Any]) -> Pat
             except OSError:
                 pass
         raise
+
+
+def save_verified_eco_proposal(report_dir: Path, payload: dict[str, Any]) -> Path:
+    """Atomically save a verified ECO proposal to ``report_dir / 'latest_eco.json'``.
+
+    Also mirrors the proposal under ``report_dir / 'eco_proposals' / '<project>.json'``
+    when ``project_name`` is present so multi-project lookups can match by project.
+
+    Raises ``ValueError`` unless ``payload["verified_pass"] is True`` and
+    ``payload["changes"]`` is a non-empty list of valid parameter updates.
+    """
+    validated = _validate_verified_eco_payload(payload)
+    target_dir = Path(report_dir).resolve()
+    target_dir.mkdir(parents=True, exist_ok=True)
+    target_path = target_dir / _LATEST_ECO_FILENAME
+    _write_json_atomic(target_path, validated, prefix="latest_eco_")
+
+    proj_name = str(validated.get("project_name") or "").strip()
+    if proj_name:
+        proj_key = _sanitize_stem(proj_name).lower()
+        per_proj_path = target_dir / "eco_proposals" / f"{proj_key}.json"
+        _write_json_atomic(per_proj_path, validated, prefix=f"eco_{proj_key}_")
     return target_path
 
 
@@ -885,7 +901,14 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
         self._send_json(HTTPStatus.OK, payload)
 
     def _handle_latest_eco(self) -> None:
+        qs = parse_qs(urlsplit(self.path).query)
+        req_proj = (qs.get("project_name") or [""])[0].strip()
         eco_file = self.server.report_dir / _LATEST_ECO_FILENAME
+        if req_proj:
+            proj_key = _sanitize_stem(req_proj).lower()
+            per_proj_file = self.server.report_dir / "eco_proposals" / f"{proj_key}.json"
+            if per_proj_file.is_file():
+                eco_file = per_proj_file
         if not eco_file.is_file():
             self._send_json(
                 HTTPStatus.NOT_FOUND,

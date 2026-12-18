@@ -653,3 +653,45 @@ def test_upload_project_snapshot_and_latest_report_open_browser(
     assert lr_status == 200 and lr_data["ok"] is True
     assert len(opened_urls) == 1
     assert opened_urls[0].endswith(lr_data["report_url"])
+
+
+def test_per_project_eco_lookup_and_env_report_dir(
+    live_ext_server: tuple[str, int, Path],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from qingpingdiao.eda.ext_server import _default_report_dir
+
+    custom_dir = tmp_path / "env_isolated_reports"
+    monkeypatch.setenv("QPD_EXT_REPORT_DIR", str(custom_dir))
+    assert _default_report_dir() == custom_dir
+
+    host, port, _ = live_ext_server
+    # Save project A proposal, then overwrite latest_eco.json with project B
+    for proj, des, val in (("case2_opamp_filter", "R1", "1.8k"), ("other_board", "R9", "4.7k")):
+        st, data = _request_json(
+            host,
+            port,
+            "POST",
+            "/api/propose-eco",
+            {
+                "project_name": proj,
+                "verified_pass": True,
+                "summary": f"{proj} verified",
+                "changes": [{"designator": des, "old_value": "10k", "new_value": val}],
+            },
+        )
+        assert st == 200 and data["ok"] is True
+
+    # Default lookup returns latest (other_board), while ?project_name= returns case2_opamp_filter
+    st_latest, d_latest = _request_json(host, port, "GET", "/api/latest-eco")
+    assert st_latest == 200 and d_latest["project_name"] == "other_board"
+
+    st_proj, d_proj = _request_json(
+        host, port, "GET", "/api/latest-eco?project_name=case2_opamp_filter"
+    )
+    assert st_proj == 200
+    assert d_proj["project_name"] == "case2_opamp_filter"
+    assert d_proj["changes"][0]["designator"] == "R1"
+    assert d_proj["changes"][0]["new_value"] == "1.8k"
+

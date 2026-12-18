@@ -18,8 +18,8 @@ def _render_pdn_svg(
     has_anti_resonance: bool,
 ) -> str:
     """Render an offline dark-theme Chinese SVG log-log PDN impedance chart."""
-    w, h = 760, 360
-    pad_l, pad_r, pad_t, pad_b = 76, 36, 46, 56
+    w, h = 784, 360
+    pad_l, pad_r, pad_t, pad_b = 100, 36, 46, 56
     plot_w = w - pad_l - pad_r
     plot_h = h - pad_t - pad_b
 
@@ -132,7 +132,7 @@ def _render_multirail_pdn_svg(
     target_z_ohm: float,
 ) -> str:
     """Render an offline dark-theme Chinese SVG log-log overlay chart comparing multiple PDN rails."""
-    w = 780
+    w = 804
     valid = [r for r in results if r.frequencies_hz and r.impedance_ohm]
     if not valid:
         return (
@@ -144,7 +144,7 @@ def _render_multirail_pdn_svg(
 
     legend_rows = max(1, math.ceil(len(valid) / 2))
     legend_row_h = 24
-    pad_l, pad_r, pad_t = 76, 36, 46
+    pad_l, pad_r, pad_t = 100, 36, 46
     plot_w = w - pad_l - pad_r
     plot_h = 242
     x_tick_y = pad_t + plot_h + 18

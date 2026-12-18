@@ -27,10 +27,11 @@ def _rec(head: dict, body: dict | None = None) -> str:
 
 
 def _export_esch2_to_ydown_epro2(esch2_path: Path, out_epro2: Path, title: str) -> None:
-    """Simulate JLCEDA Pro's Y-UP .esch2 -> Y-DOWN .epro2 conversion.
+    """Simulate real JLCEDA Pro 4.1.126 Y-UP .esch2 -> Y-DOWN .epro2 conversion.
 
-    JLCEDA Pro negates Y coordinates on records that carry ``"yAxisDirection": "up"``
-    and strips ``yAxisDirection`` when serializing to a Y-DOWN ``.epru`` stream.
+    Real JLCEDA Pro negates Y coordinates and strips ``yAxisDirection`` on geometry
+    records (``CANVAS``, ``PIN``, ``COMPONENT``, ``LINE``, ``ATTR``, ``POLY``, etc.),
+    while leaving stale ``"yAxisDirection": "up"`` on coordinate-less ``WIRE`` wrappers.
     """
     epru_lines: list[str] = []
     for raw in esch2_path.read_text(encoding="utf-8").splitlines():
@@ -38,11 +39,16 @@ def _export_esch2_to_ydown_epro2(esch2_path: Path, out_epro2: Path, title: str) 
             continue
         sep = raw.find("||")
         hs = raw[:sep]
+        head = json.loads(hs)
         rest = raw[sep + 2 :]
         has_pipe = rest.endswith("|")
         bs = rest[:-1] if has_pipe else rest
         body = json.loads(bs) if bs else None
-        if isinstance(body, dict) and body.get("yAxisDirection") == "up":
+        if (
+            head.get("type") != "WIRE"
+            and isinstance(body, dict)
+            and body.get("yAxisDirection") == "up"
+        ):
             converted = dict(body)
             converted.pop("yAxisDirection", None)
             for yk in ("y", "startY", "endY", "dotY1", "dotY2"):
@@ -214,8 +220,44 @@ class TestSheetAndEpro2AxisParsing:
         assert u1 is not None
         assert {p.pin_name: p.net_name for p in u1.pins} == {"IN+": "NFILT", "IN-": "VOUT"}
 
-        # Part B: Standalone .esch2 with no SCH_PAGE CANVAS but WIRE carrying yAxisDirection='up'
-        wire_up_lines = [
+        # Part B: Y-DOWN .epro2 with stale WIRE yAxisDirection='up' MUST stay Y-DOWN
+        # (real JLCEDA Pro 4.1.126 leaves yAxisDirection='up' on coordinate-less WIRE wrappers),
+        # while a sheet whose geometry records (COMPONENT/LINE) carry yAxisDirection='up' stays Y-UP.
+        stale_wire_ydown_lines = [
+            _rec({"type": "DOCHEAD", "ticket": 1}, {"docType": "SYMBOL", "uuid": "sym_op_d"}),
+            _rec({"type": "META", "ticket": 2}, {"title": "LM358", "docType": 2}),
+            _rec({"type": "CANVAS", "ticket": 3, "id": "CANVAS"}, {"originX": 0, "originY": 0}),
+            _rec({"type": "PIN", "ticket": 4, "id": "p_in_p"}, {"x": -30, "y": -10, "rotation": 0}),
+            _rec({"type": "ATTR", "ticket": 5, "id": "a1"}, {"parentId": "p_in_p", "key": "Pin Number", "value": "3"}),
+            _rec({"type": "ATTR", "ticket": 6, "id": "a2"}, {"parentId": "p_in_p", "key": "Pin Name", "value": "IN+"}),
+            _rec({"type": "PIN", "ticket": 7, "id": "p_in_m"}, {"x": -30, "y": 10, "rotation": 0}),
+            _rec({"type": "ATTR", "ticket": 8, "id": "a3"}, {"parentId": "p_in_m", "key": "Pin Number", "value": "2"}),
+            _rec({"type": "ATTR", "ticket": 9, "id": "a4"}, {"parentId": "p_in_m", "key": "Pin Name", "value": "IN-"}),
+            _rec({"type": "DOCHEAD", "ticket": 1}, {"docType": "SCH_PAGE", "uuid": "pg_yd"}),
+            _rec({"type": "META", "ticket": 2}, {"title": "P1"}),
+            _rec({"type": "COMPONENT", "ticket": 10, "id": "c_u1"}, {"x": 500, "y": -400, "rotation": 0, "isMirror": False}),
+            _rec({"type": "ATTR", "ticket": 11, "id": "ua1"}, {"parentId": "c_u1", "key": "Symbol", "value": "sym_op_d"}),
+            _rec({"type": "ATTR", "ticket": 12, "id": "ua2"}, {"parentId": "c_u1", "key": "Designator", "value": "U1"}),
+            _rec({"type": "ATTR", "ticket": 13, "id": "ua3"}, {"parentId": "c_u1", "key": "Name", "value": "LM358"}),
+            _rec({"type": "WIRE", "ticket": 14, "id": "w1"}, {"zIndex": 1, "yAxisDirection": "up"}),
+            _rec({"type": "LINE", "ticket": 15, "id": "l1"}, {"lineGroup": "w1", "startX": 470, "startY": -410, "endX": 440, "endY": -410}),
+            _rec({"type": "ATTR", "ticket": 16, "id": "wa1"}, {"parentId": "w1", "key": "NET", "value": "NFILT"}),
+            _rec({"type": "WIRE", "ticket": 17, "id": "w2"}, {"zIndex": 2, "yAxisDirection": "up"}),
+            _rec({"type": "LINE", "ticket": 18, "id": "l2"}, {"lineGroup": "w2", "startX": 470, "startY": -390, "endX": 440, "endY": -390}),
+            _rec({"type": "ATTR", "ticket": 19, "id": "wa2"}, {"parentId": "w2", "key": "NET", "value": "VOUT"}),
+        ]
+        stale_epro2 = tmp_path / "stale_wire_ydown.epro2"
+        with zipfile.ZipFile(stale_epro2, "w") as zf:
+            zf.writestr("project2.json", json.dumps({"title": "StaleWireYDown"}))
+            zf.writestr("StaleWireYDown.epru", "\n".join(stale_wire_ydown_lines) + "\n")
+
+        sch_stale, _ = parse_epro2_project(stale_epro2)
+        u1_stale = sch_stale.get_component("U1")
+        assert u1_stale is not None
+        assert {p.pin_name: p.net_name for p in u1_stale.pins} == {"IN+": "NFILT", "IN-": "VOUT"}
+
+        # Geometry-bearing COMPONENT/LINE with yAxisDirection='up' still enables Y-UP page
+        geom_up_lines = [
             _rec({"type": "DOCHEAD", "ticket": 1}, {"docType": "SYMBOL", "uuid": "sym_r"}),
             _rec({"type": "META", "ticket": 2}, {"title": "RES", "docType": 2}),
             _rec({"type": "CANVAS", "ticket": 3, "id": "CANVAS"}, {"originX": 0, "originY": 0, "yAxisDirection": "up"}),
@@ -225,26 +267,23 @@ class TestSheetAndEpro2AxisParsing:
             _rec({"type": "ATTR", "ticket": 7, "id": "a2"}, {"parentId": "p2", "key": "Pin Number", "value": "2"}),
             _rec({"type": "DOCHEAD", "ticket": 1}, {"docType": "SCH_PAGE", "uuid": "pg_up"}),
             _rec({"type": "META", "ticket": 2}, {"title": "P1"}),
-            _rec({"type": "COMPONENT", "ticket": 10, "id": "c_r1"}, {"x": 100, "y": 100, "rotation": 270, "isMirror": False}),
+            _rec({"type": "COMPONENT", "ticket": 10, "id": "c_r1"}, {"x": 100, "y": 100, "rotation": 270, "isMirror": False, "yAxisDirection": "up"}),
             _rec({"type": "ATTR", "ticket": 11, "id": "ra1"}, {"parentId": "c_r1", "key": "Symbol", "value": "sym_r"}),
             _rec({"type": "ATTR", "ticket": 12, "id": "ra2"}, {"parentId": "c_r1", "key": "Designator", "value": "R1"}),
             _rec({"type": "ATTR", "ticket": 13, "id": "ra3"}, {"parentId": "c_r1", "key": "Name", "value": "10k"}),
-            _rec({"type": "WIRE", "ticket": 14, "id": "w_top"}, {"zIndex": 1, "yAxisDirection": "up"}),
-            _rec({"type": "LINE", "ticket": 15, "id": "l1"}, {"lineGroup": "w_top", "startX": 100, "startY": 120, "endX": 140, "endY": 120}),
+            _rec({"type": "LINE", "ticket": 15, "id": "l1"}, {"lineGroup": "w_top", "startX": 100, "startY": 120, "endX": 140, "endY": 120, "yAxisDirection": "up"}),
             _rec({"type": "ATTR", "ticket": 16, "id": "wa1"}, {"parentId": "w_top", "key": "NET", "value": "TOP_UP"}),
-            _rec({"type": "WIRE", "ticket": 17, "id": "w_bot"}, {"zIndex": 2, "yAxisDirection": "up"}),
-            _rec({"type": "LINE", "ticket": 18, "id": "l2"}, {"lineGroup": "w_bot", "startX": 100, "startY": 80, "endX": 140, "endY": 80}),
+            _rec({"type": "LINE", "ticket": 18, "id": "l2"}, {"lineGroup": "w_bot", "startX": 100, "startY": 80, "endX": 140, "endY": 80, "yAxisDirection": "up"}),
             _rec({"type": "ATTR", "ticket": 19, "id": "wa2"}, {"parentId": "w_bot", "key": "NET", "value": "GND"}),
         ]
-        esch2_path = tmp_path / "wire_up.esch2"
-        esch2_path.write_text("\n".join(wire_up_lines) + "\n", encoding="utf-8")
-        # Also test inside an .epro2 archive (where default_page_y_up=False must be overridden by WIRE yAxisDirection='up')
-        epro2_wire_up = tmp_path / "wire_up.epro2"
-        with zipfile.ZipFile(epro2_wire_up, "w") as zf:
-            zf.writestr("project2.json", json.dumps({"title": "WireUp"}))
-            zf.writestr("WireUp.epru", "\n".join(wire_up_lines) + "\n")
+        esch2_path = tmp_path / "geom_up.esch2"
+        esch2_path.write_text("\n".join(geom_up_lines) + "\n", encoding="utf-8")
+        epro2_geom_up = tmp_path / "geom_up.epro2"
+        with zipfile.ZipFile(epro2_geom_up, "w") as zf:
+            zf.writestr("project2.json", json.dumps({"title": "GeomUp"}))
+            zf.writestr("GeomUp.epru", "\n".join(geom_up_lines) + "\n")
 
-        for model in (parse_esch2_sheet(esch2_path), parse_epro2_project(epro2_wire_up)[0]):
+        for model in (parse_esch2_sheet(esch2_path), parse_epro2_project(epro2_geom_up)[0]):
             r1 = model.get_component("R1")
             assert r1 is not None
             assert {p.pin_number: p.net_name for p in r1.pins} == {"1": "TOP_UP", "2": "GND"}

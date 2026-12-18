@@ -500,3 +500,51 @@ def test_ext_server_multidomain_and_stability_wire_snapshot_project_path(tmp_pat
         server.server_close()
         thread.join(timeout=5.0)
 
+
+def test_pdn_svg_y_axis_left_margin_and_audit_kpi_cmd_polish() -> None:
+    """PDN SVGs reserve >= 96px left margin to avoid Y-axis title/tick overlap; audit KPI & cmd wrap cleanly."""
+    from qingpingdiao.analysis.multidomain.pdn_svg import _render_pdn_svg
+
+    single_svg = _render_pdn_svg(
+        rail_net="VCC",
+        freqs_hz=[1e3, 1e5, 1e8],
+        z_ohm=[0.05, 0.25, 125.664],
+        target_z_ohm=0.5,
+        f_peak_hz=1e8,
+        z_peak_ohm=125.664,
+        has_anti_resonance=False,
+    )
+    multi_svg = _render_multirail_pdn_svg([_make_pdn_result("VCC", 0)], 0.5)
+
+    for svg_text in (single_svg, multi_svg):
+        root = ET.fromstring(svg_text)
+        rects = [el for el in root if el.tag.endswith("rect") and el.attrib.get("fill") == "#0f172a"]
+        assert rects
+        pad_l = float(rects[0].attrib["x"])
+        assert pad_l >= 96.0
+
+    report = BoardAuditReport(
+        project_name="case2_opamp_filter",
+        project_path="D:/boards/case2_opamp_filter.eprj3",
+        total_components=6,
+        total_nets=6,
+        risks=[
+            AuditRisk(
+                risk_id="R1",
+                severity="HIGH",
+                code="AC_PEAKING_INSTABILITY",
+                module_id="M1",
+                module_name="运放放大/滤波级 (U1 LM358)",
+                title="高频 AC 增益尖峰超标",
+                measured_detail="4.41 dB",
+                root_cause="Q 值过高",
+                action_command='qpd tune "case2_opamp_filter.epro2" --seed U1 --node VOUT --tunable R1 --tunable R2',
+            )
+        ],
+    )
+    html_doc = render_board_audit_html(report)
+    assert "word-break:normal" in html_doc
+    assert "word-break:break-all" not in html_doc
+    assert "功能模块（仿真成功 / 识别）" in html_doc
+
+

@@ -195,6 +195,14 @@ def tune(
         )
     console.print(metric_table)
 
+    pre_apply_values: dict[str, tuple[str, str]] = {}
+    for des in opt_res.tuned_values:
+        pre_comp = model.get_component(des)
+        pre_apply_values[des] = (
+            pre_comp.value if pre_comp else "",
+            (pre_comp.supplier_part or "") if pre_comp else "",
+        )
+
     eco_changes_payload: list[dict[str, str]] = []
     if apply and opt_res.tuned_values:
         eco_rep = apply_parameter_updates(path, opt_res.tuned_values, backup=True)
@@ -213,15 +221,16 @@ def tune(
         )
 
     if opt_res.ok and opt_res.tuned_values:
+        applied_old_map = {ch["designator"]: ch["old_value"] for ch in eco_changes_payload}
         verified_changes = []
         for des, new_val in opt_res.tuned_values.items():
-            comp = model.get_component(des)
+            old_val_pre, lcsc_part = pre_apply_values.get(des, ("", ""))
             verified_changes.append(
                 {
                     "designator": des,
-                    "old_value": comp.value if comp else "",
+                    "old_value": applied_old_map.get(des, old_val_pre),
                     "new_value": new_val,
-                    "lcsc_part": (comp.supplier_part or "") if comp else "",
+                    "lcsc_part": lcsc_part,
                     "reason": f"{series_upper} 自动调优至 {out_node} fc={target_fc:g}Hz",
                 }
             )
