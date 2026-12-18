@@ -565,3 +565,19 @@ def test_propose_and_latest_eco_endpoints(
     tamper_status, tamper_data = _request_json(host, port, "GET", "/api/latest-eco")
     assert tamper_status == 400
     assert tamper_data["ok"] is False
+
+
+def test_eext_bundle_includes_smart_name_and_multipage_writeback(tmp_path: Path) -> None:
+    spec = importlib.util.spec_from_file_location("build_eext_live", BUILD_EEXT_PY)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    out_eext = tmp_path / "jlceda-qingpingdiao-check.eext"
+    module.build_eext(ext_dir=EXT_DIR, output_path=out_eext)
+    with zipfile.ZipFile(out_eext, "r") as zf:
+        js_code = zf.read("dist/index.js").decode("utf-8")
+    assert "getState_Name" in js_code
+    assert "getAllSchematicPagesInfo" in js_code
+    assert "getCurrentSchematicPageInfo" in js_code
+    assert "modifyPayload.name" in js_code

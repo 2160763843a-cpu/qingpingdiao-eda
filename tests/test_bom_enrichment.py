@@ -339,3 +339,14 @@ def test_bom_enrichment_non_destructive_default_vs_overwrite(tmp_path: Path) -> 
     # Caller schematic remains untouched
     assert sch.get_component("R1").value == "10k"  # type: ignore[union-attr]
     assert sch.get_component("R2").value == "?"  # type: ignore[union-attr]
+
+
+def test_underscored_designators_lcsc_suffix_and_power_inductors() -> None:
+    """Real-machine TinyBot32 / FOC patterns: R_CC1, C_PWR_IN, _C15850 suffix, RS-03000FT, MPIH, APS."""
+    assert decode_smd_mpn_value("0402WGF5101TCE", "R_CC1") == pytest.approx(5100.0)
+    assert decode_smd_mpn_value("FRC0402F1801TS", "R_ISET") == pytest.approx(1800.0)
+    assert decode_smd_mpn_value("RS-03000FT", "R10") == pytest.approx(0.0)
+    assert decode_smd_mpn_value("CL21A106KAYNNNE_C15850", "C_PWR_IN") == pytest.approx(10e-6)
+    assert decode_smd_mpn_value("CL05B104KO5NNNC", "C_MIC") == pytest.approx(100e-9)
+    assert decode_smd_mpn_value("MPIH252010-4R7M-LF", "L7") == pytest.approx(4.7e-6)
+    assert decode_smd_mpn_value("APS0420M2R2A", "L_PWR") == pytest.approx(2.2e-6)

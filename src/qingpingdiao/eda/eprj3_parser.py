@@ -43,8 +43,8 @@ _POWER_NET_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Passive R/C/L designators that must carry a valid engineering value
-_RCL_DESIGNATOR_RE = re.compile(r"^([RCL])\d+", re.IGNORECASE)
+# Passive R/C/L designators that must carry a valid engineering value (including R_CC1, C_PWR_IN, L_PWR)
+_RCL_DESIGNATOR_RE = re.compile(r"^([RCL])(?:\d+|_[A-Za-z0-9_]+)", re.IGNORECASE)
 
 # Placeholders that indicate an unset component value
 _PLACEHOLDER_VALUES: frozenset[str] = frozenset(
@@ -65,7 +65,8 @@ _SMD_RES_EIA_RE = re.compile(
     r"(?:"
     r"(?:0201|0402|0603|0805|1206|1210|2010|2512)W[0-9A-Z]{2}|"  # UNI-ROYAL e.g. 0603WAF5101T5E
     r"(?:FRC|FRH|RC|RT|RL|RM|RS)[-_]?\d{2,4}[A-Z]{1,4}[-]?\d{2}|"  # Yageo/FH e.g. RT0603BRD0720KL
-    r"(?:FRC|FRH|RC|RS)[-_]?\d{2,4}[A-Z]"  # FH e.g. RS-03K103FT, FRC0805J472, FRH0603B1001TS
+    r"(?:FRC|FRH|RC|RS)[-_]?\d{2,4}[A-Z]|"  # FH e.g. RS-03K103FT, FRC0805J472, FRH0603B1001TS
+    r"RS[-_]?\d{2}(?=0{3,4}[A-Z])"  # FH 0-ohm jumper e.g. RS-03000FT
     r")([0-9]+R[0-9]+|[0-9]{3,4})([KMG]?)[A-Z0-9]*$",
     re.IGNORECASE,
 )
@@ -151,6 +152,8 @@ def extract_plaintext_passive_value(text: str, designator: str = "") -> float | 
 _SMD_IND_MPN_RES = (
     # Molded power inductor series FTC: FTC252012S100MBCA (10uH), FTC252012S4R7MBCA (4.7uH)
     re.compile(r"^FTC\d{6}[A-Z]?(\d*R\d+|\d{3})[A-Z0-9]*$", re.IGNORECASE),
+    # Molded power inductor series MPIH / APS: MPIH252010-4R7M-LF (4.7uH), APS0420M2R2A (2.2uH)
+    re.compile(r"^(?:MPIH|APS)\d{4,6}[-_A-Z]?(\d*R\d+|\d{3})[A-Z0-9-]*$", re.IGNORECASE),
     # Generic SMD power inductors: FXL0530-4R7-M, SWPA4018S100MT
     re.compile(r"(?:[-_S])(\d+R\d+|\d{3})(?:[-_]?[A-Z]{1,4})?$", re.IGNORECASE),
 )
@@ -207,6 +210,8 @@ def decode_smd_mpn_value(mpn: str, designator: str = "") -> float | None:
     token = (mpn or "").strip().split()[0] if mpn and mpn.strip() else ""
     if not token:
         return None
+    # Strip appended LCSC part suffixes like CL21A106KAYNNNE_C15850
+    token = re.sub(r"_C\d+$", "", token, flags=re.IGNORECASE)
     m_des = _RCL_DESIGNATOR_RE.match((designator or "").strip())
     if not m_des:
         return None
@@ -228,7 +233,7 @@ def decode_smd_mpn_value(mpn: str, designator: str = "") -> float | None:
                 except ValueError:
                     pass
             val = _decode_eia_code(code, 1.0)
-            if val is not None and 0.0 < val <= 1e9:
+            if val is not None and 0.0 <= val <= 1e9:
                 return val
         m_mr = _PLAINTEXT_RES_MILLIOHM_RE.search(token) or _PLAINTEXT_RES_MILLIOHM_RE.search(mpn.strip())
         if m_mr:

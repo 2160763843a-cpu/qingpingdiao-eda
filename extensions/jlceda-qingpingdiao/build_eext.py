@@ -442,71 +442,125 @@ async function applyVerifiedEco() {
   }
 
   try {
-    const allComps = (await eda.sch_PrimitiveComponent.getAll()) || [];
-    const byDesignator = new Map();
-    for (const comp of allComps) {
-      if (!comp) continue;
-      const rawDes =
-        typeof comp.getState_Designator === 'function'
-          ? comp.getState_Designator()
-          : comp.designator;
-      const key = String(rawDes || '').trim().toUpperCase();
-      if (!key) continue;
-      const bucket = byDesignator.get(key) || [];
-      bucket.push(comp);
-      byDesignator.set(key, bucket);
-    }
-
     let updatedCount = 0;
-    const skipped = [];
-
+    const remaining = new Map();
     for (const change of changes) {
       const des = String((change && change.designator) || '').trim();
-      const key = des.toUpperCase();
-      const matched = byDesignator.get(key);
-      if (!matched || matched.length === 0) {
-        skipped.push(des || '(空位号)');
-        continue;
+      if (!des) continue;
+      remaining.set(des.toUpperCase(), change);
+    }
+
+    const applyOnActivePage = async () => {
+      const allComps = (await eda.sch_PrimitiveComponent.getAll()) || [];
+      const byDesignator = new Map();
+      for (const comp of allComps) {
+        if (!comp) continue;
+        const rawDes =
+          typeof comp.getState_Designator === 'function'
+            ? comp.getState_Designator()
+            : comp.designator;
+        const key = String(rawDes || '').trim().toUpperCase();
+        if (!key || !remaining.has(key)) continue;
+        const bucket = byDesignator.get(key) || [];
+        bucket.push(comp);
+        byDesignator.set(key, bucket);
       }
 
-      for (const comp of matched) {
-        const pid =
-          typeof comp.getState_PrimitiveId === 'function'
-            ? comp.getState_PrimitiveId()
-            : comp.primitiveId;
-        if (!pid) {
-          skipped.push(des);
-          continue;
-        }
+      for (const [key, matched] of byDesignator.entries()) {
+        const change = remaining.get(key);
+        if (!change) continue;
+        const newVal = String(change.new_value).trim();
+        let anyUpdated = false;
 
-        let snapshot = {};
-        if (typeof comp.getState_OtherProperty === 'function') {
-          snapshot = Object.assign({}, comp.getState_OtherProperty() || {});
-        } else if (typeof eda.sch_PrimitiveComponent.get === 'function') {
-          const fresh = await eda.sch_PrimitiveComponent.get(pid);
-          if (fresh && typeof fresh.getState_OtherProperty === 'function') {
-            snapshot = Object.assign({}, fresh.getState_OtherProperty() || {});
-          } else if (fresh && fresh.otherProperty && typeof fresh.otherProperty === 'object') {
-            snapshot = Object.assign({}, fresh.otherProperty);
+        for (const comp of matched) {
+          const pid =
+            typeof comp.getState_PrimitiveId === 'function'
+              ? comp.getState_PrimitiveId()
+              : comp.primitiveId;
+          if (!pid) continue;
+
+          let snapshot = {};
+          if (typeof comp.getState_OtherProperty === 'function') {
+            snapshot = Object.assign({}, comp.getState_OtherProperty() || {});
+          } else if (typeof eda.sch_PrimitiveComponent.get === 'function') {
+            const fresh = await eda.sch_PrimitiveComponent.get(pid);
+            if (fresh && typeof fresh.getState_OtherProperty === 'function') {
+              snapshot = Object.assign({}, fresh.getState_OtherProperty() || {});
+            } else if (fresh && fresh.otherProperty && typeof fresh.otherProperty === 'object') {
+              snapshot = Object.assign({}, fresh.otherProperty);
+            }
+          } else if (comp.otherProperty && typeof comp.otherProperty === 'object') {
+            snapshot = Object.assign({}, comp.otherProperty);
           }
-        } else if (comp.otherProperty && typeof comp.otherProperty === 'object') {
-          snapshot = Object.assign({}, comp.otherProperty);
-        }
 
-        const merged = Object.assign({}, snapshot, {
-          Value: String(change.new_value).trim(),
-        });
-        const lcscPart = String((change && change.lcsc_part) || '').trim();
-        if (lcscPart) {
-          merged['Supplier Part'] = lcscPart;
-          merged['LCSC Part'] = lcscPart;
-        }
+          const merged = Object.assign({}, snapshot, { Value: newVal });
+          const lcscPart = String((change && change.lcsc_part) || '').trim();
+          if (lcscPart) {
+            merged['Supplier Part'] = lcscPart;
+            merged['LCSC Part'] = lcscPart;
+          }
 
-        await eda.sch_PrimitiveComponent.modify(pid, { otherProperty: merged });
-        updatedCount += 1;
+          const modifyPayload = { otherProperty: merged };
+          const rawName =
+            typeof comp.getState_Name === 'function' ? comp.getState_Name() : comp.name;
+          const curName = String(rawName || '').trim();
+          if (curName && !curName.startsWith('={') && !curName.startsWith('=')) {
+            modifyPayload.name = newVal;
+          } else if (curName && curName.startsWith('={') && curName.toLowerCase() !== '={value}') {
+            modifyPayload.name = '={Value}';
+          }
+
+          await eda.sch_PrimitiveComponent.modify(pid, modifyPayload);
+          updatedCount += 1;
+          anyUpdated = true;
+        }
+        if (anyUpdated) {
+          remaining.delete(key);
+        }
+      }
+    };
+
+    await applyOnActivePage();
+
+    if (
+      remaining.size > 0 &&
+      eda.dmt_Schematic &&
+      typeof eda.dmt_Schematic.getAllSchematicPagesInfo === 'function' &&
+      eda.dmt_EditorControl &&
+      typeof eda.dmt_EditorControl.openDocument === 'function'
+    ) {
+      let originPageUuid = null;
+      try {
+        if (typeof eda.dmt_Schematic.getCurrentSchematicPageInfo === 'function') {
+          const curPg = await eda.dmt_Schematic.getCurrentSchematicPageInfo();
+          originPageUuid = (curPg && curPg.uuid) || null;
+        }
+      } catch {
+        originPageUuid = null;
+      }
+      const pages = (await eda.dmt_Schematic.getAllSchematicPagesInfo()) || [];
+      for (const pg of pages) {
+        if (remaining.size === 0) break;
+        const pgUuid = pg && pg.uuid;
+        if (!pgUuid || pgUuid === originPageUuid) continue;
+        const tabId = await eda.dmt_EditorControl.openDocument(pgUuid);
+        if (tabId && typeof eda.dmt_EditorControl.waitForDocumentReady === 'function') {
+          await eda.dmt_EditorControl.waitForDocumentReady(tabId, 15000);
+        }
+        await applyOnActivePage();
+      }
+      if (originPageUuid) {
+        try {
+          await eda.dmt_EditorControl.openDocument(originPageUuid);
+        } catch {
+          // 忽略恢复原图页失败
+        }
       }
     }
 
+    const skipped = Array.from(remaining.values()).map(
+      (c) => String((c && c.designator) || '').trim() || '(空位号)'
+    );
     const skippedText = skipped.length > 0 ? `；未匹配跳过：${skipped.join(', ')}` : '';
     showToast(
       `已写回 ${updatedCount} 个器件参数${skippedText}。按 Ctrl+Z 可撤销修改，建议重新运行「一键全板体检」复验仿真。`,
