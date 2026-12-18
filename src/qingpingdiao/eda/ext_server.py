@@ -6,6 +6,7 @@ real ``qingpingdiao`` parsing and ``ngspice`` simulation engines—never mocked 
 """
 from __future__ import annotations
 
+import base64
 import hmac
 import json
 import os
@@ -38,9 +39,11 @@ _ALLOWED_ORIGIN_DOMAINS = (
     "jlc-ext.com",
 )
 _ALLOWED_PROJECT_SUFFIXES = frozenset({".epro2", ".epru", ".eprj3", ".esch2"})
+_ALLOWED_UPLOAD_SUFFIXES = frozenset({".epro2", ".epru", ".esch2"})
 _ALLOWED_BOM_SUFFIXES = frozenset({".csv", ".tsv"})
 _SAFE_STEM_RE = re.compile(r"[^A-Za-z0-9_\-]+")
 _MAX_BODY_BYTES = 2 * 1024 * 1024  # 2 MiB JSON payload guard
+_MAX_UPLOAD_BYTES = 50 * 1024 * 1024  # 50 MiB live project snapshot upload guard
 _LATEST_ECO_FILENAME = "latest_eco.json"
 _UNVERIFIED_ECO_ERROR = "拒绝未通过真实 ngspice 仿真验证的改参提案"
 
@@ -341,17 +344,65 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(html_bytes)
 
-    def _read_json_body(self) -> tuple[dict[str, Any] | None, str | None]:
+    def _read_request_body(self, max_bytes: int) -> bytes:
+        """Read HTTP request body supporting both ``Content-Length`` and ``Transfer-Encoding: chunked``.
+
+        JLCEDA Pro's ``eda.sys_ClientUrl.request`` transmits POST payloads using
+        HTTP/1.1 chunked transfer encoding without a ``Content-Length`` header.
+        """
+        te = (self.headers.get("Transfer-Encoding") or "").lower()
+        if "chunked" in te:
+            chunks: list[bytes] = []
+            total = 0
+            while True:
+                size_line = self.rfile.readline(65536)
+                if not size_line:
+                    break
+                size_token = size_line.split(b";", 1)[0].strip()
+                if not size_token:
+                    continue
+                try:
+                    chunk_size = int(size_token, 16)
+                except ValueError as exc:
+                    raise ValueError("分块传输头格式非法") from exc
+                if chunk_size < 0:
+                    raise ValueError("分块大小非法")
+                if chunk_size == 0:
+                    # Drain trailing CRLF / trailer headers until blank line
+                    while True:
+                        trailer = self.rfile.readline(65536)
+                        if not trailer or trailer in (b"\r\n", b"\n"):
+                            break
+                    break
+                total += chunk_size
+                if total > max_bytes:
+                    raise ValueError("请求体大小超出允许范围")
+                chunk = self.rfile.read(chunk_size)
+                if len(chunk) < chunk_size:
+                    raise ValueError("分块传输数据不完整")
+                chunks.append(chunk)
+                # Consume trailing CRLF after each chunk
+                self.rfile.readline(4)
+            return b"".join(chunks)
+
         raw_len = self.headers.get("Content-Length")
         if not raw_len:
-            return {}, None
+            return b""
         try:
             length = int(raw_len)
-        except ValueError:
-            return None, "请求头 Content-Length 非法"
-        if length < 0 or length > _MAX_BODY_BYTES:
-            return None, "请求体大小超出允许范围"
-        raw = self.rfile.read(length)
+        except ValueError as exc:
+            raise ValueError("请求头 Content-Length 非法") from exc
+        if length < 0 or length > max_bytes:
+            raise ValueError("请求体大小超出允许范围")
+        if length == 0:
+            return b""
+        return self.rfile.read(length)
+
+    def _read_json_body(self) -> tuple[dict[str, Any] | None, str | None]:
+        try:
+            raw = self._read_request_body(_MAX_BODY_BYTES)
+        except ValueError as exc:
+            return None, str(exc)
         if not raw:
             return {}, None
         try:
@@ -404,6 +455,10 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
                     {"ok": False, "error": "尚无已生成的中文分析报告"},
                 )
                 return
+            qs = parse_qs(urlsplit(self.path).query)
+            open_vals = qs.get("open_in_browser") or []
+            if open_vals and open_vals[0].lower() in {"1", "true", "yes"}:
+                self._maybe_open_report_in_browser({"open_in_browser": True}, latest.name)
             self._send_json(
                 HTTPStatus.OK,
                 {
@@ -438,6 +493,19 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
             return
         parsed_url = urlsplit(self.path)
         raw_path = parsed_url.path
+
+        if raw_path == "/api/upload-project":
+            try:
+                self._handle_upload_project(parsed_url.query)
+            except (ValueError, TypeError) as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": str(exc)})
+            except Exception as exc:  # noqa: BLE001
+                self._send_json(
+                    HTTPStatus.INTERNAL_SERVER_ERROR,
+                    {"ok": False, "error": f"工程快照保存失败: {exc}"},
+                )
+            return
+
         body, err = self._read_json_body()
         if err is not None or body is None:
             self._send_json(HTTPStatus.BAD_REQUEST, {"ok": False, "error": err or "无效请求"})
@@ -476,6 +544,79 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
                 HTTPStatus.INTERNAL_SERVER_ERROR,
                 {"ok": False, "error": f"分析执行失败: {exc}"},
             )
+
+    def _handle_upload_project(self, query_str: str) -> None:
+        """Accept an exported ``.epro2`` / ``.epru`` / ``.esch2`` snapshot from JLCEDA Pro."""
+        raw_bytes = self._read_request_body(_MAX_UPLOAD_BYTES)
+        if not raw_bytes:
+            raise ValueError("上传的工程快照为空")
+
+        content_type = (self.headers.get("Content-Type") or "").lower()
+        qs = parse_qs(query_str)
+        raw_filename = (qs.get("filename") or [""])[0].strip()
+
+        if "application/json" in content_type:
+            try:
+                payload = json.loads(raw_bytes.decode("utf-8"))
+            except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                raise ValueError(f"JSON 快照解析失败: {exc}") from exc
+            if not isinstance(payload, dict):
+                raise ValueError("JSON 快照必须为对象")
+            raw_filename = str(payload.get("filename") or raw_filename or "current_project.epro2").strip()
+            b64 = str(payload.get("content_base64") or "").strip()
+            if not b64:
+                raise ValueError("缺少必填字段: content_base64")
+            try:
+                file_bytes = base64.b64decode(b64, validate=True)
+            except Exception as exc:
+                raise ValueError(f"Base64 工程数据解码失败: {exc}") from exc
+        else:
+            file_bytes = raw_bytes
+            if not raw_filename:
+                raw_filename = "current_project.epro2"
+
+        if not file_bytes:
+            raise ValueError("上传的工程快照为空")
+
+        safe_name = Path(unquote(raw_filename)).name
+        suffix = Path(safe_name).suffix.lower() or ".epro2"
+        if suffix not in _ALLOWED_UPLOAD_SUFFIXES:
+            allowed = ", ".join(sorted(_ALLOWED_UPLOAD_SUFFIXES))
+            raise ValueError(f"不支持的快照文件类型: {suffix}（仅支持 {allowed}）")
+
+        stem = _sanitize_stem(Path(safe_name).stem)
+        snap_dir = self.server.report_dir / "_snapshots"
+        snap_dir.mkdir(parents=True, exist_ok=True)
+        dest_path = (snap_dir / f"{stem}{suffix}").resolve()
+
+        tmp_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb",
+                dir=snap_dir,
+                prefix=f"{stem}_",
+                suffix=".tmp",
+                delete=False,
+            ) as fh:
+                fh.write(file_bytes)
+                fh.flush()
+                os.fsync(fh.fileno())
+                tmp_path = Path(fh.name)
+            os.replace(tmp_path, dest_path)
+        except Exception:
+            if tmp_path is not None and tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+            raise
+
+        self._send_json(
+            HTTPStatus.OK,
+            {
+                "ok": True,
+                "filename": dest_path.name,
+                "project_path": dest_path.as_posix(),
+                "size": len(file_bytes),
+            },
+        )
 
     def _maybe_open_report_in_browser(self, body: dict[str, Any], filename: str) -> None:
         if not bool(body.get("open_in_browser", False)):

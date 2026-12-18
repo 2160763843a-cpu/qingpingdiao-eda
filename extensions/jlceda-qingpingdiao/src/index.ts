@@ -67,6 +67,12 @@ interface EdaApi {
       property: Record<string, unknown>,
     ) => Promise<EdaSchComponent | boolean | undefined>;
   };
+  sys_FileManager?: {
+    getProjectFile?: () => Promise<File | undefined>;
+  };
+  sys_Window?: {
+    open?: (url: string, target?: "_blank" | "_self") => void;
+  };
   sys_Message?: {
     showToastMessage?: (
       message: string,
@@ -229,7 +235,11 @@ async function confirmAction(title: string, message: string): Promise<boolean> {
           (mainButtonClicked) => done(mainButtonClicked),
         );
         if (maybePromise && typeof (maybePromise as Promise<boolean>).then === "function") {
-          (maybePromise as Promise<boolean>).then(done).catch(() => done(false));
+          (maybePromise as Promise<boolean>)
+            .then((val) => {
+              if (typeof val === "boolean") done(val);
+            })
+            .catch(() => done(false));
         }
       });
     } catch {
@@ -252,40 +262,20 @@ async function requestBridge(
   let url = `${BRIDGE_BASE_URL}${endpoint}`;
   if (payload && typeof payload === "object") {
     const qs = Object.entries(payload)
-      .filter(([, v]) => v !== null && v !== undefined && typeof v !== "object")
+      .filter(([, v]) => v !== null && v !== undefined && typeof v !== "object" && String(v).length <= 1024)
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
       .join("&");
     if (qs) {
       url += (url.includes("?") ? "&" : "?") + qs;
     }
   }
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const headers: Record<string, string> =
+    method === "POST" ? { "Content-Type": "application/json" } : {};
   if (endpoint !== "/health" && cachedAuthToken) {
     headers["X-QPD-Token"] = cachedAuthToken;
     url = appendAuthToken(url);
   }
-  const bodyStr = payload ? JSON.stringify(payload) : undefined;
-
-  if (typeof fetch === "function") {
-    try {
-      const resp = await fetch(url, {
-        method,
-        headers,
-        body: method === "POST" ? bodyStr : undefined,
-      });
-      if (resp.status === 401) {
-        cachedAuthToken = null;
-      }
-      const data = (await resp.json()) as BridgeResponse;
-      if (!resp.ok && data.ok !== false) {
-        data.ok = false;
-        data.error = data.error || `本地桥接服务返回 HTTP ${resp.status}`;
-      }
-      return data;
-    } catch {
-      // 回退到嘉立创EDA官方请求接口
-    }
-  }
+  const bodyStr = method === "POST" && payload ? JSON.stringify(payload) : undefined;
 
   if (typeof eda !== "undefined" && eda?.sys_ClientUrl?.request) {
     const resp = await eda.sys_ClientUrl.request(
@@ -310,6 +300,23 @@ async function requestBridge(
       }
       return data;
     }
+  }
+
+  if (typeof fetch === "function") {
+    const resp = await fetch(url, {
+      method,
+      headers,
+      body: method === "POST" ? bodyStr : undefined,
+    });
+    if (resp.status === 401) {
+      cachedAuthToken = null;
+    }
+    const data = (await resp.json()) as BridgeResponse;
+    if (!resp.ok && data.ok !== false) {
+      data.ok = false;
+      data.error = data.error || `本地桥接服务返回 HTTP ${resp.status}`;
+    }
+    return data;
   }
 
   throw new Error("当前环境不支持 HTTP 请求接口");
@@ -355,6 +362,112 @@ async function ensureBridgeReady(): Promise<boolean> {
   }
 }
 
+function arrayBufferToBase64(buffer: ArrayBuffer): string {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = "";
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const sub = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode(...Array.from(sub));
+  }
+  return btoa(binary);
+}
+
+async function uploadActiveProjectSnapshot(): Promise<string> {
+  if (typeof eda === "undefined" || !eda?.sys_FileManager?.getProjectFile) {
+    return "";
+  }
+  let projFile: File | undefined;
+  try {
+    projFile = await eda.sys_FileManager.getProjectFile();
+  } catch {
+    return "";
+  }
+  if (!projFile || typeof projFile.arrayBuffer !== "function") {
+    return "";
+  }
+  const buffer = await projFile.arrayBuffer();
+  if (!buffer || buffer.byteLength === 0) {
+    return "";
+  }
+
+  let filename = String(projFile.name || "").trim();
+  if (!filename) {
+    try {
+      const info = await eda.dmt_Project?.getCurrentProjectInfo?.();
+      const base = String(info?.friendlyName || info?.name || "current_project")
+        .replace(/^\/+/, "")
+        .trim();
+      filename = `${base || "current_project"}.epro2`;
+    } catch {
+      filename = "current_project.epro2";
+    }
+  }
+  if (!/\.(epro2|epru|esch2)$/i.test(filename)) {
+    filename = `${filename}.epro2`;
+  }
+
+  let uploadUrl = `${BRIDGE_BASE_URL}/api/upload-project?filename=${encodeURIComponent(filename)}`;
+  const binHeaders: Record<string, string> = { "Content-Type": "application/octet-stream" };
+  if (cachedAuthToken) {
+    binHeaders["X-QPD-Token"] = cachedAuthToken;
+    uploadUrl = appendAuthToken(uploadUrl);
+  }
+
+  if (typeof eda !== "undefined" && eda?.sys_ClientUrl?.request) {
+    try {
+      const blobBody =
+        typeof Blob === "function"
+          ? new Blob([buffer], { type: "application/octet-stream" })
+          : projFile;
+      const resp = await eda.sys_ClientUrl.request(uploadUrl, "POST", blobBody as unknown as string, {
+        headers: binHeaders,
+      });
+      let data: BridgeResponse | null = null;
+      if (resp && typeof resp.json === "function") {
+        data = (await resp.json()) as BridgeResponse;
+      } else if (resp && typeof resp.text === "function") {
+        data = JSON.parse(await resp.text()) as BridgeResponse;
+      }
+      if (data?.ok && typeof data.project_path === "string") {
+        return data.project_path;
+      }
+    } catch {
+      // 回退到其他传输方式
+    }
+  }
+
+  if (typeof fetch === "function") {
+    try {
+      const resp = await fetch(uploadUrl, {
+        method: "POST",
+        headers: binHeaders,
+        body: new Uint8Array(buffer),
+      });
+      const data = (await resp.json()) as BridgeResponse;
+      if (resp.ok && data?.ok && typeof data.project_path === "string") {
+        return data.project_path;
+      }
+    } catch {
+      // 回退到 Base64 JSON 上传
+    }
+  }
+
+  try {
+    const b64 = arrayBufferToBase64(buffer);
+    const data = await requestBridge("/api/upload-project", "POST", {
+      filename,
+      content_base64: b64,
+    });
+    if (data?.ok && typeof data.project_path === "string") {
+      return data.project_path;
+    }
+  } catch {
+    // 忽略上传回退失败
+  }
+  return "";
+}
+
 async function resolveCurrentProjectPath(promptTitle: string): Promise<string | null> {
   let detected = "";
   try {
@@ -370,9 +483,14 @@ async function resolveCurrentProjectPath(promptTitle: string): Promise<string | 
     return detected;
   }
 
+  const uploadedPath = await uploadActiveProjectSnapshot();
+  if (uploadedPath) {
+    return uploadedPath;
+  }
+
   return await promptInput(
     promptTitle,
-    "请输入本地工程文件路径（支持 .eprj3 / .epro2 / .esch2）：",
+    "未检测到当前已打开工程，请输入本地工程文件路径（支持 .eprj3 / .epro2 / .esch2）：",
     "",
   );
 }
@@ -384,23 +502,15 @@ async function openReportView(reportUrl: string, title: string): Promise<void> {
   const fullUrl = appendAuthToken(rawUrl);
 
   try {
-    if (typeof eda !== "undefined" && eda?.sys_IFrame?.openIFrame) {
-      await eda.sys_IFrame.openIFrame(fullUrl, 1180, 760, "qpd-report-frame", {
-        maximizeButton: true,
-        minimizeButton: true,
-        grayscaleMask: false,
-      });
-      showToast(`${title}已在内置窗口打开：${fullUrl}`, "success", 4);
-      return;
+    if (typeof eda !== "undefined" && eda?.sys_Window?.open) {
+      eda.sys_Window.open(fullUrl, "_blank");
+    } else if (typeof window !== "undefined" && typeof window.open === "function") {
+      window.open(fullUrl, "_blank");
     }
   } catch {
-    // 若内置 IFrame 不支持外部本地 URL，则回退到浏览器打开
+    // 忽略弹窗拦截，桥接端已自动调用系统浏览器打开
   }
-
-  if (typeof window !== "undefined" && typeof window.open === "function") {
-    window.open(fullUrl, "_blank");
-  }
-  showToast(`${title}已生成，报告地址：${fullUrl}`, "success", 5);
+  showToast(`${title}已生成并在浏览器打开：${fullUrl}`, "success", 5);
 }
 
 export function activate(): void {
@@ -528,7 +638,7 @@ export async function openLatestReport(): Promise<void> {
     return;
   }
   try {
-    const res = await requestBridge("/api/latest-report", "GET");
+    const res = await requestBridge("/api/latest-report", "GET", { open_in_browser: true });
     if (!res.ok || !res.report_url) {
       showToast(res.error || "尚无已生成的中文分析报告，请先运行任意分析。", "warn", 4);
       return;
@@ -540,6 +650,7 @@ export async function openLatestReport(): Promise<void> {
 }
 
 export async function applyVerifiedEco(): Promise<void> {
+  showToast("正在读取最新已验证改参提案...", "info", 2);
   if (
     typeof eda === "undefined" ||
     !eda?.sch_PrimitiveComponent?.getAll ||
@@ -577,6 +688,20 @@ export async function applyVerifiedEco(): Promise<void> {
     return;
   }
 
+  let mismatchWarn = "";
+  try {
+    const curInfo = await eda.dmt_Project?.getCurrentProjectInfo?.();
+    const curName = String(curInfo?.friendlyName || curInfo?.name || "")
+      .replace(/^\/+/, "")
+      .trim();
+    const ecoProj = String(res.project_name || "").trim();
+    if (curName && ecoProj && curName.toLowerCase() !== ecoProj.toLowerCase()) {
+      mismatchWarn = `\n⚠ 注意：当前打开工程为「${curName}」，而改参提案来自「${ecoProj}」，请确认是否继续！\n`;
+    }
+  } catch {
+    mismatchWarn = "";
+  }
+
   const lines = changes.map((c) => {
     const des = String(c.designator || "").trim();
     const oldVal = String(c.old_value || "(原值)").trim() || "(原值)";
@@ -587,7 +712,7 @@ export async function applyVerifiedEco(): Promise<void> {
   const intro = res.summary
     ? `即将应用已通过真实 ngspice 仿真验证的改参提案（${res.summary}）：`
     : "即将把以下已通过真实 ngspice 仿真验证的改参写回当前原理图：";
-  const confirmText = `${intro}\n\n${lines.join("\n")}\n\n写回后可使用 Ctrl+Z 撤销，确认继续吗？`;
+  const confirmText = `${intro}${mismatchWarn}\n${lines.join("\n")}\n\n写回后可使用 Ctrl+Z 撤销，确认继续吗？`;
 
   const confirmed = await confirmAction("清平调 · 一键应用已验证改参", confirmText);
   if (!confirmed) {

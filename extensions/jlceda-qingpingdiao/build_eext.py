@@ -104,7 +104,11 @@ async function confirmAction(title, message) {
           (mainButtonClicked) => done(mainButtonClicked)
         );
         if (maybePromise && typeof maybePromise.then === 'function') {
-          maybePromise.then(done).catch(() => done(false));
+          maybePromise
+            .then((val) => {
+              if (typeof val === 'boolean') done(val);
+            })
+            .catch(() => done(false));
         }
       });
     } catch {
@@ -119,45 +123,138 @@ async function confirmAction(title, message) {
   return Boolean(typed && typed.trim().toUpperCase() === 'YES');
 }
 
+function arrayBufferToBase64(buffer) {
+  const bytes = new Uint8Array(buffer);
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const sub = bytes.subarray(i, Math.min(i + chunkSize, bytes.length));
+    binary += String.fromCharCode.apply(null, Array.from(sub));
+  }
+  return btoa(binary);
+}
+
+async function uploadActiveProjectSnapshot() {
+  if (
+    typeof eda === 'undefined' ||
+    !eda ||
+    !eda.sys_FileManager ||
+    typeof eda.sys_FileManager.getProjectFile !== 'function'
+  ) {
+    return '';
+  }
+  let projFile = null;
+  try {
+    projFile = await eda.sys_FileManager.getProjectFile();
+  } catch {
+    return '';
+  }
+  if (!projFile || typeof projFile.arrayBuffer !== 'function') {
+    return '';
+  }
+  const buffer = await projFile.arrayBuffer();
+  if (!buffer || buffer.byteLength === 0) {
+    return '';
+  }
+
+  let filename = String(projFile.name || '').trim();
+  if (!filename) {
+    try {
+      const info = eda.dmt_Project && eda.dmt_Project.getCurrentProjectInfo
+        ? await eda.dmt_Project.getCurrentProjectInfo()
+        : null;
+      const base = String((info && (info.friendlyName || info.name)) || 'current_project')
+        .replace(/^\/+/, '')
+        .trim();
+      filename = `${base || 'current_project'}.epro2`;
+    } catch {
+      filename = 'current_project.epro2';
+    }
+  }
+  if (!/\.(epro2|epru|esch2)$/i.test(filename)) {
+    filename = `${filename}.epro2`;
+  }
+
+  let uploadUrl = `${BRIDGE_BASE_URL}/api/upload-project?filename=${encodeURIComponent(filename)}`;
+  const binHeaders = { 'Content-Type': 'application/octet-stream' };
+  if (cachedAuthToken) {
+    binHeaders['X-QPD-Token'] = cachedAuthToken;
+    uploadUrl = appendAuthToken(uploadUrl);
+  }
+
+  // 优先走嘉立创EDA官方请求接口（扩展沙箱中原生 fetch 会被禁用，sys_ClientUrl 支持 Blob 分块流式上传）
+  if (typeof eda !== 'undefined' && eda && eda.sys_ClientUrl && eda.sys_ClientUrl.request) {
+    try {
+      const blobBody = typeof Blob === 'function'
+        ? new Blob([buffer], { type: 'application/octet-stream' })
+        : projFile;
+      const resp = await eda.sys_ClientUrl.request(uploadUrl, 'POST', blobBody, {
+        headers: binHeaders,
+      });
+      let data = null;
+      if (resp && typeof resp.json === 'function') {
+        data = await resp.json();
+      } else if (resp && typeof resp.text === 'function') {
+        data = JSON.parse(await resp.text());
+      }
+      if (data && data.ok && data.project_path) {
+        return String(data.project_path);
+      }
+    } catch {
+      // 回退到其他传输方式
+    }
+  }
+
+  if (typeof fetch === 'function') {
+    try {
+      const resp = await fetch(uploadUrl, {
+        method: 'POST',
+        headers: binHeaders,
+        body: new Uint8Array(buffer),
+      });
+      const data = await resp.json();
+      if (resp.ok && data && data.ok && data.project_path) {
+        return String(data.project_path);
+      }
+    } catch {
+      // 回退到 Base64 JSON 上传
+    }
+  }
+
+  try {
+    const b64 = arrayBufferToBase64(buffer);
+    const data = await requestBridge('/api/upload-project', 'POST', {
+      filename,
+      content_base64: b64,
+    });
+    if (data && data.ok && data.project_path) {
+      return String(data.project_path);
+    }
+  } catch {
+    // 忽略上传回退失败
+  }
+  return '';
+}
+
 async function requestBridge(endpoint, method = 'GET', payload) {
   let url = `${BRIDGE_BASE_URL}${endpoint}`;
   if (payload && typeof payload === 'object') {
     const qs = Object.entries(payload)
-      .filter(([, v]) => v !== null && v !== undefined && typeof v !== 'object')
+      .filter(([, v]) => v !== null && v !== undefined && typeof v !== 'object' && String(v).length <= 1024)
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`)
       .join('&');
     if (qs) {
       url += (url.includes('?') ? '&' : '?') + qs;
     }
   }
-  const headers = { 'Content-Type': 'application/json' };
+  const headers = method === 'POST' ? { 'Content-Type': 'application/json' } : {};
   if (endpoint !== '/health' && cachedAuthToken) {
     headers['X-QPD-Token'] = cachedAuthToken;
     url = appendAuthToken(url);
   }
-  const bodyStr = payload ? JSON.stringify(payload) : undefined;
+  const bodyStr = method === 'POST' && payload ? JSON.stringify(payload) : undefined;
 
-  if (typeof fetch === 'function') {
-    try {
-      const resp = await fetch(url, {
-        method,
-        headers,
-        body: method === 'POST' ? bodyStr : undefined,
-      });
-      if (resp.status === 401) {
-        cachedAuthToken = null;
-      }
-      const data = await resp.json();
-      if (!resp.ok && data.ok !== false) {
-        data.ok = false;
-        data.error = data.error || `本地桥接服务返回 HTTP ${resp.status}`;
-      }
-      return data;
-    } catch {
-      // 回退到嘉立创EDA官方请求接口
-    }
-  }
-
+  // 优先走嘉立创EDA官方请求接口（扩展沙箱内原生 fetch 被禁用）
   if (typeof eda !== 'undefined' && eda && eda.sys_ClientUrl && eda.sys_ClientUrl.request) {
     const resp = await eda.sys_ClientUrl.request(
       url,
@@ -181,6 +278,23 @@ async function requestBridge(endpoint, method = 'GET', payload) {
       }
       return data;
     }
+  }
+
+  if (typeof fetch === 'function') {
+    const resp = await fetch(url, {
+      method,
+      headers,
+      body: method === 'POST' ? bodyStr : undefined,
+    });
+    if (resp.status === 401) {
+      cachedAuthToken = null;
+    }
+    const data = await resp.json();
+    if (!resp.ok && data.ok !== false) {
+      data.ok = false;
+      data.error = data.error || `本地桥接服务返回 HTTP ${resp.status}`;
+    }
+    return data;
   }
 
   throw new Error('当前环境不支持 HTTP 请求接口');
@@ -239,9 +353,16 @@ async function resolveCurrentProjectPath(promptTitle) {
   if (detected) {
     return detected;
   }
+
+  // 自动读取当前嘉立创EDA已打开的工程快照（无需手动输入路径）
+  const uploadedPath = await uploadActiveProjectSnapshot();
+  if (uploadedPath) {
+    return uploadedPath;
+  }
+
   return await promptInput(
     promptTitle,
-    '请输入本地工程文件路径（支持 .eprj3 / .epro2 / .esch2）：',
+    '未检测到当前已打开工程，请输入本地工程文件路径（支持 .eprj3 / .epro2 / .esch2）：',
     ''
   );
 }
@@ -249,12 +370,14 @@ async function resolveCurrentProjectPath(promptTitle) {
 async function openReportView(reportUrl, title) {
   const rawUrl = reportUrl.startsWith('http') ? reportUrl : `${BRIDGE_BASE_URL}${reportUrl}`;
   const fullUrl = appendAuthToken(rawUrl);
-  if (typeof window !== 'undefined' && typeof window.open === 'function') {
-    try {
+  try {
+    if (typeof eda !== 'undefined' && eda && eda.sys_Window && typeof eda.sys_Window.open === 'function') {
+      eda.sys_Window.open(fullUrl, '_blank');
+    } else if (typeof window !== 'undefined' && typeof window.open === 'function') {
       window.open(fullUrl, '_blank');
-    } catch {
-      // 忽略弹窗拦截，桥接端已自动调用系统浏览器打开
     }
+  } catch {
+    // 忽略弹窗拦截，桥接端已自动调用系统浏览器打开
   }
   showToast(`${title}已生成并在浏览器打开：${fullUrl}`, 'success', 5);
 }
@@ -374,7 +497,7 @@ async function runProjectDiff() {
 async function openLatestReport() {
   if (!(await ensureBridgeReady())) return;
   try {
-    const res = await requestBridge('/api/latest-report', 'GET');
+    const res = await requestBridge('/api/latest-report', 'GET', { open_in_browser: true });
     if (!res.ok || !res.report_url) {
       showToast(res.error || '尚无已生成的中文分析报告，请先运行任意分析。', 'warn', 4);
       return;
@@ -386,6 +509,7 @@ async function openLatestReport() {
 }
 
 async function applyVerifiedEco() {
+  showToast('正在读取最新已验证改参提案...', 'info', 2);
   if (
     typeof eda === 'undefined' ||
     !eda ||
@@ -423,6 +547,20 @@ async function applyVerifiedEco() {
     return;
   }
 
+  let mismatchWarn = '';
+  try {
+    const curInfo = eda.dmt_Project && eda.dmt_Project.getCurrentProjectInfo
+      ? await eda.dmt_Project.getCurrentProjectInfo()
+      : null;
+    const curName = String((curInfo && (curInfo.friendlyName || curInfo.name)) || '').replace(/^\/+/, '').trim();
+    const ecoProj = String(res.project_name || '').trim();
+    if (curName && ecoProj && curName.toLowerCase() !== ecoProj.toLowerCase()) {
+      mismatchWarn = `\n⚠ 注意：当前打开工程为「${curName}」，而改参提案来自「${ecoProj}」，请确认是否继续！\n`;
+    }
+  } catch {
+    mismatchWarn = '';
+  }
+
   const lines = changes.map((c) => {
     const des = String((c && c.designator) || '').trim();
     const oldVal = String((c && c.old_value) || '(原值)').trim() || '(原值)';
@@ -433,7 +571,7 @@ async function applyVerifiedEco() {
   const intro = res.summary
     ? `即将应用已通过真实 ngspice 仿真验证的改参提案（${res.summary}）：`
     : '即将把以下已通过真实 ngspice 仿真验证的改参写回当前原理图：';
-  const confirmText = `${intro}\n\n${lines.join('\n')}\n\n写回后可使用 Ctrl+Z 撤销，确认继续吗？`;
+  const confirmText = `${intro}${mismatchWarn}\n${lines.join('\n')}\n\n写回后可使用 Ctrl+Z 撤销，确认继续吗？`;
 
   const confirmed = await confirmAction('清平调 · 一键应用已验证改参', confirmText);
   if (!confirmed) {

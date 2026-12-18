@@ -581,3 +581,73 @@ def test_eext_bundle_includes_smart_name_and_multipage_writeback(tmp_path: Path)
     assert "getAllSchematicPagesInfo" in js_code
     assert "getCurrentSchematicPageInfo" in js_code
     assert "modifyPayload.name" in js_code
+    assert "uploadActiveProjectSnapshot" in js_code
+    assert "getProjectFile" in js_code
+    assert "open_in_browser: true" in js_code
+
+
+def test_upload_project_snapshot_and_latest_report_open_browser(
+    live_ext_server: tuple[str, int, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import base64
+
+    host, port, report_dir = live_ext_server
+    sample_esch2 = REPO_ROOT / "benchmarks" / "case2_opamp_filter" / "sch" / "Schematic1" / "P1.esch2"
+    raw_bytes = sample_esch2.read_bytes()
+
+    # 1. Raw binary upload -> saves snapshot and returns valid project_path
+    conn = http.client.HTTPConnection(host, port, timeout=30)
+    try:
+        conn.request(
+            "POST",
+            "/api/upload-project?filename=case2_live.esch2",
+            body=raw_bytes,
+            headers={"Content-Type": "application/octet-stream"},
+        )
+        resp = conn.getresponse()
+        up_data = json.loads(resp.read().decode("utf-8"))
+        assert resp.status == 200, up_data
+        assert up_data["ok"] is True
+        snap_path = Path(up_data["project_path"])
+        assert snap_path.is_file()
+        assert snap_path.parent.resolve() == (report_dir / "_snapshots").resolve()
+    finally:
+        conn.close()
+
+    # 2. Base64 JSON upload fallback also works and unsupported suffix is rejected (400)
+    b64_status, b64_data = _request_json(
+        host,
+        port,
+        "POST",
+        "/api/upload-project",
+        {"filename": "live_b64.esch2", "content_base64": base64.b64encode(raw_bytes).decode("ascii")},
+    )
+    assert b64_status == 200 and b64_data["ok"] is True
+
+    bad_status, bad_data = _request_json(
+        host,
+        port,
+        "POST",
+        "/api/upload-project",
+        {"filename": "evil.exe", "content_base64": base64.b64encode(b"MZ").decode("ascii")},
+    )
+    assert bad_status == 400 and bad_data["ok"] is False
+
+    # 3. Run real /api/audit against the uploaded snapshot directly
+    aud_status, aud_data = _request_json(
+        host,
+        port,
+        "POST",
+        "/api/audit",
+        {"project_path": str(snap_path), "max_modules": 4, "run_eva": False},
+    )
+    assert aud_status == 200 and aud_data["ok"] is True
+
+    # 4. GET /api/latest-report?open_in_browser=true triggers webbrowser.open on backend
+    opened_urls: list[str] = []
+    monkeypatch.setattr("qingpingdiao.eda.ext_server.webbrowser.open", lambda u: opened_urls.append(u) or True)
+    lr_status, lr_data = _request_json(host, port, "GET", "/api/latest-report?open_in_browser=true")
+    assert lr_status == 200 and lr_data["ok"] is True
+    assert len(opened_urls) == 1
+    assert opened_urls[0].endswith(lr_data["report_url"])
