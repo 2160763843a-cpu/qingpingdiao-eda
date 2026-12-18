@@ -52,6 +52,96 @@ _PASSIVE_PREFIXES = frozenset({"R", "C", "L"})
 _NON_PASSIVE_PREFIXES = frozenset({"CN", "CON", "CONN", "LED", "LD", "RL", "RY", "RT", "RN"})
 _CONNECTOR_PREFIXES = frozenset({"CN", "CON", "CONN"})
 _DESIGNATOR_ALPHA_RE = re.compile(r"^([A-Za-z]+)")
+_LED_PART_RE = re.compile(
+    r"(?:^|[^A-Z0-9])(?:NCD\d{4}[A-Z0-9]*|WS281\d[A-Z0-9]*|SK6812[A-Z0-9]*|APA102[A-Z0-9]*|[A-Z0-9]*LED[A-Z0-9]*)",
+    re.IGNORECASE,
+)
+_OPAMP_ROLE_ALIASES: dict[str, frozenset[str]] = {
+    "inp": frozenset({"IN+", "INP", "+IN", "VP", "+"}),
+    "inn": frozenset({"IN-", "INN", "-IN", "VN", "-"}),
+    "vcc": frozenset({"VCC", "VDD", "V+", "VCC+", "VS+", "VPOS"}),
+    "vee": frozenset({"VEE", "VSS", "V-", "VCC-", "VS-", "VNEG", "GND"}),
+    "out": frozenset({"OUT", "VOUT", "VO"}),
+}
+_DUAL_OPAMP_8PIN_CHANNELS: tuple[tuple[str, str, str, str], ...] = (
+    ("A", "1", "2", "3"),
+    ("B", "7", "6", "5"),
+)
+_DUAL_OPAMP_8PIN_RAILS: tuple[str, str] = ("8", "4")
+_QUAD_OPAMP_14PIN_CHANNELS: tuple[tuple[str, str, str, str], ...] = (
+    ("A", "1", "2", "3"),
+    ("B", "7", "6", "5"),
+    ("C", "8", "9", "10"),
+    ("D", "14", "13", "12"),
+)
+_QUAD_OPAMP_14PIN_RAILS: tuple[str, str] = ("4", "11")
+_SINGLE_OPAMP_8PIN_MAP: dict[str, str] = {
+    "out": "6",
+    "inn": "2",
+    "inp": "3",
+    "vee": "4",
+    "vcc": "7",
+}
+_SINGLE_8PIN_OPAMP_PREFIXES: tuple[str, ...] = (
+    "OP07",
+    "OP27",
+    "OP37",
+    "LM741",
+    "UA741",
+    "TL071",
+    "TL081",
+    "NE5534",
+    "OPA134",
+    "AD797",
+    "LF356",
+    "LF411",
+    "LM318",
+)
+_DUAL_8PIN_OPAMP_HINTS: tuple[str, ...] = (
+    "LM358",
+    "LM258",
+    "LMV358",
+    "TL072",
+    "TL082",
+    "NE5532",
+    "OPA2134",
+    "OPA2376",
+    "OPA2",
+    "MCP6002",
+    "TLV2372",
+    "RS622",
+    "SGM8552",
+    "TP5552",
+    "AD822",
+    "DUAL",
+)
+_SOT23_5_STD_MAP: dict[str, str] = {
+    "out": "1",
+    "vee": "2",
+    "inp": "3",
+    "inn": "4",
+    "vcc": "5",
+}
+_SOT23_5_LMV321_MAP: dict[str, str] = {
+    "inp": "1",
+    "vee": "2",
+    "inn": "3",
+    "out": "4",
+    "vcc": "5",
+}
+_SOT23_5_LMV321_PREFIXES: tuple[str, ...] = ("LMV321", "LM321")
+_SOT23_5_STD_PREFIXES: tuple[str, ...] = (
+    "OPA197",
+    "OPA333",
+    "OPA376",
+    "TLV9001",
+    "MCP6001",
+    "SGM8551",
+    "RS8551",
+    "TP5551",
+    "AD8605",
+    "TSV911",
+)
 _DEFAULT_WRDATA_FILE = "qpd_sim_out.txt"
 _ADAPTIVE_OPTIONS_LINE = (
     ".options gmin=1e-10 abstol=1e-10 reltol=0.005 gminsteps=20 srcsteps=20"
@@ -292,18 +382,285 @@ def _merge_parallel_dc_ac_stimuli(stimuli: list[StimulusSpec]) -> list[StimulusS
     return merged
 
 
-def _format_stimulus_line(spec: StimulusSpec) -> str:
+def _is_non_inductor_led(comp: SchematicComponent) -> bool:
+    """Return True if a component labeled ``L*`` is clearly an LED indicator, not an inductor."""
+    candidates = (
+        comp.value,
+        comp.manufacturer_part,
+        comp.footprint,
+        comp.attributes.get("Manufacturer Part", ""),
+        comp.attributes.get("device_title", ""),
+        comp.attributes.get("Name", ""),
+    )
+    for text in candidates:
+        if text and _LED_PART_RE.search(text):
+            return True
+    tags = comp.attributes.get("tags", "")
+    return bool(tags and ("发光二极管" in tags or "LED" in tags.upper()))
+
+
+def _opamp_canonical_role(label: str) -> str | None:
+    """Map a semantic op-amp pin label (e.g. ``IN+``, ``V-``, ``OUT``) to its canonical role."""
+    norm = label.strip().upper()
+    if not norm:
+        return None
+    for role, aliases in _OPAMP_ROLE_ALIASES.items():
+        if norm in aliases:
+            return role
+    return None
+
+
+def _expand_opamp_subckt_instances(
+    comp: SchematicComponent,
+    rm: ResolvedModel,
+    inst_name: str,
+    des_clean: str,
+) -> list[str] | None:
+    """Map 5-pin semantic op-amp subcircuits onto 5/8/14-pin numeric/multi-channel packages.
+
+    Returns emitted SPICE lines (including any needed 1G NC shunts) when the component's
+    op-amp macro is a 5-pin single-channel semantic subcircuit (``IN+``, ``IN-``, ``VCC``,
+    ``VEE``, ``OUT``), or ``None`` to fall back to standard port ordering (e.g. native
+    8-pin ``X_NE5532_DUAL``, 14-pin ``X_QUAD_OPAMP14``, or numeric 5-pin SOT-23-5 macros).
+    """
+    if rm.part_type != "opamp" or ".subckt" not in rm.subckt_or_model_card.lower():
+        return None
+    if len(rm.pin_order) != 5:
+        return None
+
+    role_order: list[str] = []
+    for port in rm.pin_order:
+        role = _opamp_canonical_role(port)
+        if role is None or role in role_order:
+            return None
+        role_order.append(role)
+    if set(role_order) != {"inp", "inn", "vcc", "vee", "out"}:
+        return None
+
+    # 1. If the component's own pin names explicitly denote a single-channel semantic op-amp
+    # (e.g., IN+/IN-/VCC/VEE/OUT or +/-/V+/GND/OUT on <=5 pins), map directly by semantic name.
+    named_roles: dict[str, str] = {}
+    for pin in comp.pins:
+        role = _opamp_canonical_role(pin.pin_name)
+        if role is not None and role not in named_roles:
+            named_roles[role] = _sanitize_node(pin.spice_node or pin.net_name)
+
+    emitted_nc: set[str] = set()
+    nc_lines: list[str] = []
+
+    def _nc_node(tag: str) -> str:
+        nc_n = f"NC_{des_clean}_{tag}"
+        if nc_n not in emitted_nc:
+            emitted_nc.add(nc_n)
+            nc_lines.append(f"R_NC_{nc_n} {nc_n} 0 1G")
+        return nc_n
+
+    if len(comp.pins) <= 5 and len(named_roles) >= 3:
+        ordered = [named_roles.get(role) or _nc_node(role.upper()) for role in role_order]
+        return [*nc_lines, f"{inst_name} {' '.join(ordered)} {rm.model_name}"]
+
+    # 2. Numeric / multi-channel pin mapping (typical of .epro2 PCB-mode or multi-unit symbols)
+    pin_map: dict[str, str] = {}
+    raw_net_by_pin: dict[str, str] = {}
+    for pin in comp.pins:
+        pnum = pin.pin_number.strip()
+        if pnum and pnum not in pin_map:
+            pin_map[pnum] = _sanitize_node(pin.spice_node or pin.net_name)
+            raw_net_by_pin[pnum] = (pin.net_name or pin.spice_node or "").strip()
+
+    int_pins = [int(k) for k in pin_map if k.isdigit()]
+    if not int_pins:
+        return None
+
+    max_pin = max(int_pins)
+    part_text = f"{comp.value} {comp.manufacturer_part} {comp.footprint}".upper()
+
+    def _emit_channels(
+        channels: tuple[tuple[str, str, str, str], ...],
+        vcc_pin: str,
+        vee_pin: str,
+    ) -> list[str]:
+        vcc_node = pin_map.get(vcc_pin) or _nc_node("VCC")
+        vee_node = pin_map.get(vee_pin) or _nc_node("VEE")
+        inst_lines: list[str] = []
+
+        for ch_suffix, out_p, inn_p, inp_p in channels:
+            if out_p not in pin_map or (inp_p not in pin_map and inn_p not in pin_map):
+                continue
+            ch_map = {
+                "out": pin_map[out_p],
+                "inn": pin_map.get(inn_p) or _nc_node(f"{ch_suffix}_INN"),
+                "inp": pin_map.get(inp_p) or _nc_node(f"{ch_suffix}_INP"),
+                "vcc": vcc_node,
+                "vee": vee_node,
+            }
+            ordered_ch = [ch_map[role] for role in role_order]
+            inst_lines.append(f"{inst_name}_{ch_suffix} {' '.join(ordered_ch)} {rm.model_name}")
+
+        if not inst_lines:
+            ch_suffix, out_p, inn_p, inp_p = channels[0]
+            ch_map = {
+                "out": pin_map.get(out_p) or _nc_node(f"{ch_suffix}_OUT"),
+                "inn": pin_map.get(inn_p) or _nc_node(f"{ch_suffix}_INN"),
+                "inp": pin_map.get(inp_p) or _nc_node(f"{ch_suffix}_INP"),
+                "vcc": vcc_node,
+                "vee": vee_node,
+            }
+            ordered_ch = [ch_map[role] for role in role_order]
+            inst_lines.append(f"{inst_name}_{ch_suffix} {' '.join(ordered_ch)} {rm.model_name}")
+
+        return [*nc_lines, *inst_lines]
+
+    # 2A. 14-pin quad op-amp (e.g. LM324, TL074, LMV324, RS624, TLV2374)
+    if 10 <= max_pin <= 14 or any(p in pin_map for p in ("11", "12", "13", "14")):
+        vcc_p, vee_p = _QUAD_OPAMP_14PIN_RAILS
+        return _emit_channels(_QUAD_OPAMP_14PIN_CHANNELS, vcc_p, vee_p)
+
+    # 2B. 8-pin op-amp (distinguish standard 8-pin single vs standard 8-pin dual)
+    if 6 <= max_pin <= 9:
+        has_single_prefix = any(tok in part_text for tok in _SINGLE_8PIN_OPAMP_PREFIXES)
+        has_dual_hint = any(tok in part_text for tok in _DUAL_8PIN_OPAMP_HINTS)
+        looks_single_wired = (
+            not has_dual_hint
+            and "8" not in pin_map
+            and "7" in pin_map
+            and "6" in pin_map
+            and "1" not in pin_map
+        )
+        if has_single_prefix or looks_single_wired:
+            ch_map = {
+                role: pin_map.get(pnum) or _nc_node(role.upper())
+                for role, pnum in _SINGLE_OPAMP_8PIN_MAP.items()
+            }
+            ordered_single = [ch_map[role] for role in role_order]
+            return [*nc_lines, f"{inst_name} {' '.join(ordered_single)} {rm.model_name}"]
+
+        vcc_p, vee_p = _DUAL_OPAMP_8PIN_RAILS
+        return _emit_channels(_DUAL_OPAMP_8PIN_CHANNELS, vcc_p, vee_p)
+
+    # 2C. 5-pin SOT-23-5 single op-amp (only when SOT-23-5 package/part/rail evidence exists,
+    # preserving synthetic SPICE-order 1..5 test schematics such as 1=IN+,2=IN-,3=VCC,4=VEE,5=OUT)
+    if max_pin == 5 and set(pin_map.keys()).issubset({"1", "2", "3", "4", "5"}) and len(pin_map) >= 4:
+        is_lmv321 = any(tok in part_text for tok in _SOT23_5_LMV321_PREFIXES)
+        is_std_sot23_5 = any(tok in part_text for tok in _SOT23_5_STD_PREFIXES)
+        has_sot23_5_fp = any(
+            tok in comp.footprint.upper()
+            for tok in ("SOT-23-5", "SOT23-5", "SC-70-5", "SC70-5", "SOT-353", "DBV", "DCK")
+        )
+        raw2 = raw_net_by_pin.get("2", "").upper()
+        raw5 = raw_net_by_pin.get("5", "").upper()
+        pin2_is_vee = pin_map.get("2") == "0" or any(k in raw2 for k in ("GND", "VEE", "VSS", "V-", "-"))
+        pin5_is_vcc = pin_map.get("5", "0") != "0" and any(
+            k in raw5 for k in ("VCC", "VDD", "V+", "3V3", "5V", "12V", "AVCC", "DVCC", "PWR")
+        )
+        pin4_is_gnd = pin_map.get("4") == "0"
+
+        selected_map: dict[str, str] | None = None
+        if is_lmv321:
+            selected_map = _SOT23_5_LMV321_MAP
+        elif is_std_sot23_5 or has_sot23_5_fp or (pin2_is_vee and pin5_is_vcc and not pin4_is_gnd):
+            selected_map = _SOT23_5_STD_MAP
+
+        if selected_map is not None:
+            ch_map = {
+                role: pin_map.get(pnum) or _nc_node(role.upper())
+                for role, pnum in selected_map.items()
+            }
+            ordered_sot = [ch_map[role] for role in role_order]
+            return [*nc_lines, f"{inst_name} {' '.join(ordered_sot)} {rm.model_name}"]
+
+    return None
+
+
+def _sanitize_stimulus_name(raw_name: str, *, is_current: bool = False) -> str:
+    """Normalize a stimulus name into a valid ngspice V/I instance name preserving +/- polarity."""
+    cleaned = raw_name.strip().replace("+", "_P").replace("-", "_N")
+    sanitized = re.sub(r"[^A-Za-z0-9_]", "_", cleaned)
+    sanitized = re.sub(r"_+", "_", sanitized).strip("_")
+    if not sanitized:
+        return "ILOAD" if is_current else "VIN"
+    prefix = "I" if is_current else "V"
+    if sanitized[0].upper() == prefix:
+        return sanitized
+    return f"{prefix}_{sanitized}"
+
+
+def _extract_stimulus_dc_value(spec: StimulusSpec) -> float | None:
+    """Return numeric DC voltage for a pure-DC voltage stimulus, or None if not pure DC."""
+    if spec.kind != "dc":
+        return None
+    params = {k.lower(): v for k, v in spec.params.items()}
+    if any(k in params for k in ("ac", "mag", "ac_mag")):
+        return None
+    dc_raw = params.get(
+        "dc",
+        params.get(
+            "value",
+            params.get(
+                "v",
+                params.get(
+                    "voltage",
+                    params.get("v_dc", params.get("dc_voltage", params.get("amplitude"))),
+                ),
+            ),
+        ),
+    )
+    if dc_raw is None:
+        numeric_vals = [
+            v
+            for k, v in params.items()
+            if k not in ("ac", "mag", "ac_mag", "phase") and isinstance(v, (int, float))
+        ]
+        dc_raw = numeric_vals[0] if len(numeric_vals) == 1 else 0.0
+    return _parse_float_param(dc_raw)
+
+
+def _prepare_stimulus_cards(
+    stimuli: list[StimulusSpec],
+) -> tuple[list[str], list[tuple[StimulusSpec, str]]]:
+    """Emit deduplicated SPICE stimulus cards and return ``(lines, emitted_specs_with_names)``."""
+    lines: list[str] = []
+    emitted: list[tuple[StimulusSpec, str]] = []
+    used_v_names: set[str] = set()
+    seen_dc_by_nodes: dict[tuple[str, str], float] = {}
+
+    for spec in stimuli:
+        pos = _sanitize_node(spec.node_pos)
+        neg = _sanitize_node(spec.node_neg)
+        dc_val = _extract_stimulus_dc_value(spec)
+        if dc_val is not None:
+            node_key = (pos.lower(), neg.lower())
+            prev_dc = seen_dc_by_nodes.get(node_key)
+            if prev_dc is not None and abs(prev_dc - dc_val) <= 1e-9:
+                lines.append(
+                    f"* SKIPPED duplicate DC stimulus {spec.name} on ({pos}, {neg}) = {dc_val:g}V"
+                )
+                continue
+            seen_dc_by_nodes[node_key] = dc_val
+
+        is_current = spec.kind == "load_step"
+        base_inst = _sanitize_stimulus_name(spec.name, is_current=is_current)
+        inst = base_inst
+        suffix = 2
+        while inst.upper() in used_v_names:
+            inst = f"{base_inst}_{suffix}"
+            suffix += 1
+        used_v_names.add(inst.upper())
+
+        lines.append(_format_stimulus_line(spec, inst_name=inst))
+        emitted.append((spec, inst))
+
+    return lines, emitted
+
+
+def _format_stimulus_line(spec: StimulusSpec, *, inst_name: str | None = None) -> str:
     """Format a :class:`StimulusSpec` into a SPICE independent source card."""
     pos = _sanitize_node(spec.node_pos)
     neg = _sanitize_node(spec.node_neg)
     params = {k.lower(): v for k, v in spec.params.items()}
 
     is_current = spec.kind == "load_step"
-    raw_name = re.sub(r"[^A-Za-z0-9_]", "_", spec.name.strip()) or ("ILOAD" if is_current else "VIN")
-    if is_current:
-        inst = raw_name if raw_name[0].upper() == "I" else f"I_{raw_name}"
-    else:
-        inst = raw_name if raw_name[0].upper() == "V" else f"V_{raw_name}"
+    inst = inst_name or _sanitize_stimulus_name(spec.name, is_current=is_current)
 
     if spec.kind == "dc":
         dc_val = params.get(
@@ -687,9 +1044,17 @@ def _resolve_dc_sweep_params(
     if v_stimuli:
         spec = v_stimuli[0]
         params = {k.lower(): v for k, v in spec.params.items()}
-        raw_name = re.sub(r"[^A-Za-z0-9_]", "_", spec.name.strip()) or "VIN"
-        default_inst = raw_name if raw_name[0].upper() == "V" else f"V_{raw_name}"
-        src = str(params.get("dc_source") or params.get("source") or default_inst)
+        default_inst = _sanitize_stimulus_name(spec.name, is_current=False)
+        raw_src = params.get("dc_source") or params.get("source")
+        if raw_src:
+            raw_src_str = str(raw_src).strip()
+            src = (
+                _sanitize_stimulus_name(raw_src_str, is_current=False)
+                if re.search(r"[^A-Za-z0-9_]", raw_src_str)
+                else raw_src_str
+            )
+        else:
+            src = default_inst
 
         start = _parse_float_param(params.get("dc_start", params.get("start")))
         stop = _parse_float_param(params.get("dc_stop", params.get("stop")))
@@ -921,7 +1286,10 @@ class NgspiceRunner:
                 else:
                     val_str = _normalize_override_value(comp.value)
                 if not val_str:
-                    if prefix in _PASSIVE_PREFIXES:
+                    if prefix == "L" and _is_non_inductor_led(comp):
+                        raw_lbl = comp.value or comp.manufacturer_part or comp.footprint or "LED"
+                        lines.append(f"* EXCLUDED non-inductor LED {comp.designator} ({raw_lbl})")
+                    elif prefix in _PASSIVE_PREFIXES:
                         raw_lbl = comp.value or comp.manufacturer_part or "empty"
                         lines.append(f"* SKIPPED UNPARSED passive {comp.designator} ({raw_lbl})")
                     continue
@@ -962,6 +1330,10 @@ class NgspiceRunner:
                 if ".subckt" in rm.subckt_or_model_card.lower():
                     if not inst_name.upper().startswith("X"):
                         inst_name = f"X_{des_clean}"
+                    opamp_lines = _expand_opamp_subckt_instances(comp, rm, inst_name, des_clean)
+                    if opamp_lines is not None:
+                        lines.extend(opamp_lines)
+                        continue
                     # Align node count with .subckt port count when unused pins are left unconnected
                     expected_ports = len(rm.pin_order) if rm.pin_order else 0
                     if expected_ports > 0 and len(nodes) != expected_ports:
@@ -988,10 +1360,11 @@ class NgspiceRunner:
                 lines.append(f"* SKIPPED unsupported component {comp.designator} ({comp.value})")
 
         effective_stimuli = _merge_parallel_dc_ac_stimuli(request.stimuli)
+        emitted_stimuli: list[tuple[StimulusSpec, str]] = []
         if effective_stimuli:
             lines.append("* --- Stimuli ---")
-            for spec in effective_stimuli:
-                lines.append(_format_stimulus_line(spec))
+            stim_lines, emitted_stimuli = _prepare_stimulus_cards(effective_stimuli)
+            lines.extend(stim_lines)
 
         if model_cards:
             lines.append("* --- Models & Subcircuits ---")
@@ -1015,10 +1388,8 @@ class NgspiceRunner:
         probe_vectors = [f"v({n})" for n in probe_nodes]
         # Also save voltage source branch currents in tran for BranchStress
         vsource_branches: list[str] = []
-        for spec in effective_stimuli:
+        for spec, inst in emitted_stimuli:
             if spec.kind != "load_step":
-                raw_name = re.sub(r"[^A-Za-z0-9_]", "_", spec.name.strip()) or "VIN"
-                inst = raw_name if raw_name[0].upper() == "V" else f"V_{raw_name}"
                 vsource_branches.append(f"{inst.lower()}#branch")
 
         lines.append(".control")

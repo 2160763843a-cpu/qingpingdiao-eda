@@ -43,8 +43,20 @@ _POWER_NET_RE = re.compile(
     re.IGNORECASE,
 )
 
-# Passive R/C/L designators that must carry a valid engineering value (including R_CC1, C_PWR_IN, L_PWR)
-_RCL_DESIGNATOR_RE = re.compile(r"^([RCL])(?:\d+|_[A-Za-z0-9_]+)", re.IGNORECASE)
+# Passive R/C/L designators that must carry a valid engineering value
+# (including R_CC1, C_PWR_IN, L_PWR, and polarized/electrolytic cap prefixes CA/CE/CT/CD/CX/CY)
+_RCL_DESIGNATOR_RE = re.compile(
+    r"^(?:([RCL])(?:\d+|_[A-Za-z0-9_]+)|(C)[AETDXY](?:\d+|_[A-Za-z0-9_]+))",
+    re.IGNORECASE,
+)
+
+
+def _rcl_designator_kind(designator: str) -> str | None:
+    """Return 'R', 'C', or 'L' if designator denotes a passive component, else None."""
+    m = _RCL_DESIGNATOR_RE.match((designator or "").strip())
+    if not m:
+        return None
+    return (m.group(1) or m.group(2)).upper()
 
 # Placeholders that indicate an unset component value
 _PLACEHOLDER_VALUES: frozenset[str] = frozenset(
@@ -89,10 +101,29 @@ _SMD_CAP_MPN_RES = (
     re.compile(r"^C(?:0603|1005|1608|2012|3216)[A-Z0-9]{4,6}(\d{3}|\dR\d)[A-Z]", re.IGNORECASE),
     # SMD aluminum electrolytic (EIA pF code): HV1H476M0607PZ (47uF), RV1E107M
     re.compile(r"^(?:HV|RV|EM|VT|MV|EV)\d[A-Z](\d{3})[A-Z]", re.IGNORECASE),
+    # Radial aluminum electrolytic (EIA pF code): KM107M025D11RR0VH2FP0 (100uF)
+    re.compile(
+        r"^(?:KM|WH|ER|EK|EG|GF|GT|GL|WL|CD)(\d{3})[MK](?:\d{3}|[0-9][A-Z])[A-Z0-9]{2,}",
+        re.IGNORECASE,
+    ),
 )
-# Radial aluminum electrolytic with direct uF value: MA50V100M8X12 (100uF 50V)
-_ALUM_CAP_DIRECT_UF_RE = re.compile(
-    r"^[A-Z]{2,4}\d{1,3}V(\d+(?:\.\d+)?)M\d+X\d+", re.IGNORECASE
+# Radial/SMD aluminum electrolytic with direct uF value:
+# MA50V100M8X12 (100uF), 50TZV220M10X10.5 (220uF), 35YXJ2200M16X25 (2200uF), 50PX470MEFC10X20 (470uF)
+_ALUM_CAP_DIRECT_UF_RES = (
+    re.compile(
+        r"^[A-Z]{2,4}\d{1,3}V(\d+(?:\.\d+)?|\d+R\d+)[MKJ][A-Z]{0,4}\d+(?:\.\d+)?[X*]\d+(?:\.\d+)?",
+        re.IGNORECASE,
+    ),
+    re.compile(
+        r"^\d{1,3}(?:\.\d+)?[A-Z]{2,4}(\d+(?:\.\d+)?|\d+R\d+)[MKJ][A-Z]{0,4}\d+(?:\.\d+)?[X*]\d+(?:\.\d+)?",
+        re.IGNORECASE,
+    ),
+)
+# Radial aluminum electrolytic with EIA 3-digit uF code:
+# RC025M101LO6.3*11TH-2A1E / RC025M101L06.3*11TH-2A1E (100uF 25V)
+_ALUM_CAP_EIA_UF_RE = re.compile(
+    r"^[A-Z]{2,3}\d{3}[MK](\d{3}|\dR\d)[A-Z0-9]{1,3}\d+(?:\.\d+)?[*X]\d+(?:\.\d+)?",
+    re.IGNORECASE,
 )
 # Official plaintext parameter extractor for DEVICE Value / LCSC Part Name
 _PLAINTEXT_RES_RE = re.compile(
@@ -117,10 +148,9 @@ def extract_plaintext_passive_value(text: str, designator: str = "") -> float | 
     raw = (text or "").strip()
     if not raw:
         return None
-    m_des = _RCL_DESIGNATOR_RE.match((designator or "").strip())
-    if not m_des:
+    kind = _rcl_designator_kind(designator)
+    if not kind:
         return None
-    kind = m_des.group(1).upper()
     if kind == "R":
         m = _PLAINTEXT_RES_RE.search(raw)
         if m:
@@ -149,7 +179,17 @@ def extract_plaintext_passive_value(text: str, designator: str = "") -> float | 
     return None
 
 
+_NON_IND_MPN_RE = re.compile(
+    r"^(?:NCD\d{4}|WS281\d|SK6812|APA102|FCM\d|BLM\d|MPZ\d|UPZ\d|GZ\d{4}|CBG\d|FBMJ\d|FBMH\d)|LED",
+    re.IGNORECASE,
+)
 _SMD_IND_MPN_RES = (
+    # Multilayer chip inductors (Fenghua CMI/CMP, Sunlord SDCL/SDFL, TDK MLK/MLZ):
+    # CMI160808J100KT (10uH), CMP321609UD1R0MT (1uH)
+    re.compile(
+        r"^(?:CMI|CMP|CMH|MLK|MLZ|SDCL|SDFL|MCI)\d{6}[A-Z]{1,2}(\d*R\d+|\d{3})[A-Z0-9]*$",
+        re.IGNORECASE,
+    ),
     # Molded power inductor series FTC: FTC252012S100MBCA (10uH), FTC252012S4R7MBCA (4.7uH)
     re.compile(r"^FTC\d{6}[A-Z]?(\d*R\d+|\d{3})[A-Z0-9]*$", re.IGNORECASE),
     # Molded power inductor series MPIH / APS: MPIH252010-4R7M-LF (4.7uH), APS0420M2R2A (2.2uH)
@@ -212,10 +252,9 @@ def decode_smd_mpn_value(mpn: str, designator: str = "") -> float | None:
         return None
     # Strip appended LCSC part suffixes like CL21A106KAYNNNE_C15850
     token = re.sub(r"_C\d+$", "", token, flags=re.IGNORECASE)
-    m_des = _RCL_DESIGNATOR_RE.match((designator or "").strip())
-    if not m_des:
+    kind = _rcl_designator_kind(designator)
+    if not kind:
         return None
-    kind = m_des.group(1).upper()
 
     if kind == "R":
         m_y = _SMD_RES_YAGEO_SHORT_RE.fullmatch(token)
@@ -252,17 +291,26 @@ def decode_smd_mpn_value(mpn: str, designator: str = "") -> float | None:
                 val = _decode_eia_code(m_c.group(1), 1e-12)  # EIA cap code is in pF
                 if val is not None and 1e-13 <= val <= 1e-1:
                     return val
-        m_al = _ALUM_CAP_DIRECT_UF_RE.match(token)
-        if m_al:
-            try:
-                val = float(m_al.group(1)) * 1e-6
-                if 1e-7 <= val <= 1.0:
-                    return val
-            except ValueError:
-                pass
+        for pat in _ALUM_CAP_DIRECT_UF_RES:
+            m_al = pat.match(token)
+            if m_al:
+                try:
+                    raw_uf = m_al.group(1).upper().replace("R", ".")
+                    val = float(raw_uf) * 1e-6
+                    if 1e-7 <= val <= 1.0:
+                        return val
+                except ValueError:
+                    pass
+        m_eia_uf = _ALUM_CAP_EIA_UF_RE.match(token)
+        if m_eia_uf:
+            val = _decode_eia_code(m_eia_uf.group(1), 1e-6)  # EIA cap code in uF
+            if val is not None and 1e-7 <= val <= 1.0:
+                return val
         return None
 
     if kind == "L":
+        if _NON_IND_MPN_RE.search(token):
+            return None
         for pat in _SMD_IND_MPN_RES:
             m_l = pat.search(token)
             if m_l:

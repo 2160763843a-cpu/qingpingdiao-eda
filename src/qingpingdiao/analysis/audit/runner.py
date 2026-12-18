@@ -4,6 +4,7 @@ from __future__ import annotations
 import inspect
 import logging
 import math
+import re
 import time
 from pathlib import Path
 from typing import Any, Literal
@@ -31,7 +32,7 @@ from qingpingdiao.analysis.audit.schemas import (
     ModuleAuditResult,
     PcbAuditSummary,
 )
-from qingpingdiao.analysis.schemas import SoaCheckItem
+from qingpingdiao.analysis.schemas import CornerResult, SoaCheckItem
 from qingpingdiao.eda.epcb2_parser import PcbParasiticModel, find_project_pcb, parse_epcb2
 from qingpingdiao.eda.eprj3_parser import parse_eprj3_project, parse_esch2_sheet
 from qingpingdiao.eda.models import SchematicModel
@@ -46,6 +47,103 @@ except ImportError:  # pragma: no cover - optional sibling module
     render_subcircuit_topology_svg = None  # type: ignore[assignment]
 
 logger = logging.getLogger(__name__)
+
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+_NGSPICE_CHECK_NODE_RE = re.compile(
+    r"(?:check\s+nodes?|trouble\s+with\s+node)\s+([A-Za-z0-9_.$@#-]+)",
+    re.IGNORECASE,
+)
+_NGSPICE_TIMEOUT_RE = re.compile(r"timed?\s*out(?:\s+after\s+([0-9.]+s))?", re.IGNORECASE)
+_NGSPICE_EXIT_CODE_RE = re.compile(r"exited\s+with\s+code\s+(-?\d+)", re.IGNORECASE)
+_NGSPICE_MISSING_MODEL_RE = re.compile(
+    r"(?:unable\s+to\s+find\s+definition\s+of\s+model|could\s+not\s+find\s+model|"
+    r"unknown\s+subckt:?|undefined\s+(?:model|subckt))\s*['\"]?([A-Za-z0-9_.$+-]+)?",
+    re.IGNORECASE,
+)
+_NGSPICE_SETUP_ERROR_RE = re.compile(
+    r"(?:no\s+simulations?\s+run|duplicate|redefinition|already\s+exists|"
+    r"unable\s+to\s+find\s+definition|unknown\s+subckt|syntax\s+error|parse\s+error|"
+    r"too\s+few\s+nodes|circuit\s+not\s+parsed)",
+    re.IGNORECASE,
+)
+
+
+def _is_ngspice_setup_error(raw_error: str | None) -> bool:
+    """Return True when ngspice aborted netlist setup before running a simulation."""
+    return bool(raw_error and _NGSPICE_SETUP_ERROR_RE.search(raw_error))
+
+
+def _translate_ngspice_error_zh(raw_error: str | None) -> str:
+    """Translate raw English ngspice failure messages into concise Chinese diagnostics."""
+    if not raw_error or not raw_error.strip():
+        return "未知求解错误"
+    text = " ".join(raw_error.strip().splitlines()).strip()
+    if _CJK_RE.search(text):
+        return text
+
+    low = text.lower()
+    node_match = _NGSPICE_CHECK_NODE_RE.search(text)
+    node_hint = f"（相关节点：{node_match.group(1)}）" if node_match else ""
+
+    if "no simulations run" in low or "no simulation run" in low or "circuit not parsed" in low:
+        return "网表校验未通过，ngspice 未执行仿真（常见原因：激励源/器件重名、模型缺失或网表语法错误）"
+
+    if "duplicate" in low or "redefinition" in low or "already exists" in low:
+        return "SPICE 网表存在重复器件或激励源命名冲突，导致网表解析失败"
+
+    model_match = _NGSPICE_MISSING_MODEL_RE.search(text)
+    if model_match:
+        missing_name = (model_match.group(1) or "").strip(".,:;()[]")
+        detail = f"（缺失定义：{missing_name}）" if missing_name else ""
+        return f"缺少器件 SPICE 模型或子电路定义{detail}"
+
+    if "matrix is nearly singular" in low:
+        return f"电路矩阵接近奇异，存在高阻悬空节点或理想电压源并联回路{node_hint}"
+
+    if "singular matrix" in low:
+        return f"电路矩阵奇异，存在悬空节点、无直流通路或理想电源短路回路{node_hint}"
+
+    if "no dc path" in low or "floating" in low:
+        return f"部分节点缺少到地直流通路或处于悬空状态{node_hint}"
+
+    if "timestep too small" in low:
+        return f"仿真时间步长过小，非线性回路收敛受阻{node_hint}"
+
+    if "gmin stepping failed" in low or "source stepping failed" in low:
+        return "直流 Gmin / 电源步进求解未能收敛，请核查偏置与边界连接"
+
+    if "operating point failed" in low or "dc operating point" in low:
+        return "直流工作点 (.op) 求解失败，请核查电源激励与子电路偏置状态"
+
+    if (
+        "too many iterations" in low
+        or "iteration limit" in low
+        or "no convergence" in low
+        or "all convergence stages" in low
+    ):
+        return "非线性迭代次数超限，经多阶段收敛策略重试后仍未收敛"
+
+    timeout_match = _NGSPICE_TIMEOUT_RE.search(text)
+    if timeout_match:
+        dur = timeout_match.group(1)
+        dur_hint = f"（超过 {dur}）" if dur else ""
+        return f"ngspice 仿真执行超时{dur_hint}，子电路可能存在收敛困难或振荡"
+
+    if "syntax error" in low or "parse error" in low or "too few nodes" in low:
+        return "SPICE 网表语法或引脚连接格式错误，无法完成解析"
+
+    if "simulation(s) aborted" in low or "simulation aborted" in low or "doanalyses:" in low:
+        return f"ngspice 仿真分析异常中止，请检查子电路连接与器件模型{node_hint}"
+
+    exit_match = _NGSPICE_EXIT_CODE_RE.search(text)
+    if exit_match:
+        return f"ngspice 求解器异常退出（退出码 {exit_match.group(1)}），请核查网表结构与器件模型"
+
+    if node_match:
+        return f"子电路节点求解异常，可能存在悬空或奇异连接{node_hint}"
+
+    concise = text if len(text) <= 80 else f"{text[:77]}..."
+    return f"ngspice 求解器返回异常，未能完成直流工作点分析（详情：{concise}）"
 
 
 def _append_degradation_note(degradation_notes: list[str] | None, note: str) -> None:
@@ -176,16 +274,28 @@ def _audit_single_module(
     op_res: SimulationResult = runner.run_schematic(sub_sch, resolved, op_req)
 
     if not op_res.ok:
-        skip_reason = f"ngspice 直流工作点 (.op) 仿真未收敛：{op_res.error or '未知收敛错误'}"
+        zh_err = _translate_ngspice_error_zh(op_res.error)
+        if _is_ngspice_setup_error(op_res.error):
+            skip_title = "直流工作点仿真未执行"
+            skip_reason = f"ngspice 直流工作点 (.op) 仿真未能运行：{zh_err}"
+            skip_root_cause = (
+                "ngspice 在网表加载或解析阶段中止，请检查子电路器件 SPICE 模型映射、激励源命名及边界网络完整性。"
+            )
+        else:
+            skip_title = "直流工作点仿真未收敛"
+            skip_reason = f"ngspice 直流工作点 (.op) 仿真未收敛：{zh_err}"
+            skip_root_cause = (
+                "ngspice 在该子电路上未能收敛，请检查边界网络悬空状态、直流通路或器件 SPICE 模型映射。"
+            )
         skip_risk = AuditRisk(
             risk_id=f"{module.module_id}_SKIP",
             severity="INFO",
             code="SIM_SKIPPED",
             module_id=module.module_id,
             module_name=module.name,
-            title="直流工作点仿真未收敛",
+            title=skip_title,
             measured_detail=skip_reason,
-            root_cause="ngspice 在该子电路上未能收敛，请检查边界网络悬空状态或器件 SPICE 模型映射。",
+            root_cause=skip_root_cause,
             affected_designators=list(module.seed_designators),
             affected_nets=list(module.seed_nets),
             action_command=_make_action_command(
@@ -221,7 +331,15 @@ def _audit_single_module(
 
     # 3. ADC / Sense Input Over-Range Check (> 3.35V or < -0.1V)
     risks.extend(
-        _check_adc_overrange(sub_sch, op_res, module, project_path, out_net, tunable_resistors)
+        _check_adc_overrange(
+            sub_sch,
+            op_res,
+            module,
+            project_path,
+            out_net,
+            tunable_resistors,
+            full_schematic=schematic,
+        )
     )
 
     # 4. AC Small-Signal Sweep for Op-Amp Stages & RC Filters
@@ -231,8 +349,8 @@ def _audit_single_module(
     risks.extend(ac_risks)
 
     # 5. Optional EVA Worst-Case Corner Check (real ngspice temperature + tolerance corners)
-    eva_corners = []
-    eva_max_drift_pct = None
+    eva_corners: list[CornerResult] = []
+    eva_max_drift_pct: float | None = None
     if run_eva:
         eva_corners, eva_max_drift_pct, eva_risks = _run_eva_checks(
             sub_sch,
@@ -297,8 +415,8 @@ def _load_project_and_pcb(
     if p.is_file() and p.suffix.lower() in {".epro2", ".epru"}:
         from qingpingdiao.eda.epro2_parser import parse_epro2_project
 
-        sch, pcb_model = parse_epro2_project(p)
-        return sch, pcb_model, p.as_posix() if pcb_model is not None else None
+        sch, epro_pcb = parse_epro2_project(p)
+        return sch, epro_pcb, p.as_posix() if epro_pcb is not None else None
 
     if p.is_file() and p.suffix.lower() == ".esch2":
         sch = parse_esch2_sheet(p)
@@ -461,5 +579,6 @@ __all__ = [
     "_convert_static_and_topology_risks",
     "_load_project_and_pcb",
     "_render_module_svg_safe",
+    "_translate_ngspice_error_zh",
     "audit_board_project",
 ]

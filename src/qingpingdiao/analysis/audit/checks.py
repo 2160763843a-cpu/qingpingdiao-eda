@@ -3,13 +3,17 @@ from __future__ import annotations
 
 import math
 import os
+import re
 from pathlib import Path
 from typing import Literal
 
 from qingpingdiao.analysis.audit.discovery import (
     _ADC_SENSE_NET_RE,
     _build_module_stimuli,
+    _comp_haystack,
     _find_opamp_io_and_rails,
+    _is_opamp_ic,
+    _is_power_ic,
 )
 from qingpingdiao.analysis.audit.schemas import AuditRisk, DiscoveredModule, RiskSeverity
 from qingpingdiao.analysis.metrics import extract_ac_cutoff_hz, extract_ac_peaking_db
@@ -18,9 +22,51 @@ from qingpingdiao.analysis.root_cause import hunt_worst_corners, rank_sensitivit
 from qingpingdiao.analysis.schemas import CornerResult, MetricTarget, SoaCheckItem, TopologyFinding
 from qingpingdiao.analysis.topology import diagnose_topology
 from qingpingdiao.eda.eprj3_parser import is_ground_net
-from qingpingdiao.eda.models import SchematicModel
+from qingpingdiao.eda.models import SchematicComponent, SchematicModel
 from qingpingdiao.spice.runner import NgspiceRunner
 from qingpingdiao.spice.schemas import ModelResolutionReport, SimulationRequest, SimulationResult
+
+_REGULATOR_FB_NET_RE = re.compile(
+    r"^(?:(?:V?FB|FEEDBACK|COMP|ADJ|VSENSE_FB)\d*(?:_\w+)?|"
+    r"(?:BUCK|DCDC|LDO|REG|SMPS|PWR)_(?:V?FB|FEEDBACK|COMP|ADJ)\d*(?:_\w+)?)$",
+    re.IGNORECASE,
+)
+
+_REGULATOR_FB_PIN_RE = re.compile(
+    r"^(?:V?FB|FEEDBACK|COMP|ADJ|ADJUST|VSENSE|VSENSE_FB)\d*(?:_\w+)?$",
+    re.IGNORECASE,
+)
+
+_EXPLICIT_ADC_NET_TOKEN_RE = re.compile(
+    r"(?:^|_)(?:ADC\d*|AIN\d*|AD_\w+|VBAT_DET|BAT_ADC|V_MON|VMON)(?:_|$)",
+    re.IGNORECASE,
+)
+
+_EXTENDED_REGULATOR_IC_RE = re.compile(
+    r"(?:LM5\d{3}|LM25\d{2}|LM26\d{2}|LM337|TPS4\d+|MP45\d+|MP94\d+|MPQ\d+|"
+    r"SY7\d+|XL60\d+|SX1308|AP63\d+|AP64\d+|RT62\d+|RT82\d+|RT90\d+|"
+    r"LT1\d{3}|LT3\d{3}|LT8\d{3}|LTC3\d{3}|LTM4\d{3}|AOZ12\d+|AOZ22\d+|"
+    r"TLV62\d+|TLV7\d+|SCT2\d+|JW5\d+|ETA\d+|REGULATOR|DCDC|DC-DC|SMPS)",
+    re.IGNORECASE,
+)
+
+_MCU_OR_ADC_IC_RE = re.compile(
+    r"(?:STM32|GD32|AT32|ESP32|ESP8266|RP2040|NRF5\d|ATMEGA|ATTINY|PIC1[68]|PIC32|"
+    r"MSP430|LPC\d|CH32|MM32|APM32|HK32|HC32|STC\d|SAMD\d|TMS320|KINETIS|CORTEX|"
+    r"ARDUINO|\bMCU\b|ADS1\d{3}|ADS8\d{3}|MCP3\d{3}|ADC0\d+|ADC1\d+|MAX11\d+|AD7\d{3}|"
+    r"LTC24\d+|HX711|INA219|INA226|INA228|INA238|INA3221)",
+    re.IGNORECASE,
+)
+
+_MCU_ADC_PIN_RE = re.compile(
+    r"^(?:ADC\d*(?:_IN\d+|_\w+)?|AIN\d*(?:[PN+-])?|AD_IN\d*|AN\d+|"
+    r"P[A-K]\d+(?:[/_].*)?|GPIO\d*(?:[/_].*)?|IO\d+(?:[/_].*)?)$",
+    re.IGNORECASE,
+)
+
+_NON_SIGNAL_IC_PINS = frozenset(
+    {"GND", "AGND", "DGND", "PGND", "VSS", "VSSA", "VCC", "VDD", "VDDA", "VBAT", "NRST", "RESET"}
+)
 
 
 def _make_action_command(
@@ -283,6 +329,84 @@ def _check_opamp_saturation(
     return risks
 
 
+def _is_power_regulator_ic(comp: SchematicComponent) -> bool:
+    """Return True if ``comp`` is a DC-DC buck/boost converter or linear LDO regulator IC."""
+    if _is_power_ic(comp):
+        return True
+    des_up = comp.designator.strip().upper()
+    if not des_up.startswith(("U", "IC", "VR", "REG")):
+        return False
+    if _is_opamp_ic(comp):
+        return False
+    hay = _comp_haystack(comp)
+    if _MCU_OR_ADC_IC_RE.search(hay):
+        return False
+    if _EXTENDED_REGULATOR_IC_RE.search(hay):
+        return True
+    pin_names = {p.pin_name.strip().upper() for p in comp.pins if p.pin_name}
+    has_pwr_in = bool(pin_names & {"VIN", "PVIN", "IN"})
+    has_reg_ctrl = bool(
+        pin_names & {"SW", "LX", "PH", "BST", "BOOT", "FB", "VFB", "ADJ", "ADJUST", "COMP", "VSENSE"}
+    )
+    if has_pwr_in and has_reg_ctrl:
+        return True
+    return bool(
+        {"SW", "FB"} <= pin_names
+        or {"SW", "VFB"} <= pin_names
+        or {"SW", "VSENSE"} <= pin_names
+        or {"BST", "SW"} <= pin_names
+        or {"BOOT", "SW"} <= pin_names
+    )
+
+
+def _connects_to_mcu_or_adc(net_name: str, schematic: SchematicModel) -> bool:
+    """Return True if ``net_name`` connects directly to an MCU or ADC IC signal pin."""
+    for comp in schematic.components:
+        des_up = comp.designator.strip().upper()
+        if not des_up.startswith(("U", "IC", "MCU", "ADC")):
+            continue
+        if _is_power_regulator_ic(comp):
+            continue
+        matching_pins = [p for p in comp.pins if p.net_name == net_name]
+        if not matching_pins:
+            continue
+        is_mcu_ic = bool(_MCU_OR_ADC_IC_RE.search(_comp_haystack(comp)))
+        for pin in matching_pins:
+            pname = pin.pin_name.strip().upper()
+            if pname in _NON_SIGNAL_IC_PINS:
+                continue
+            if is_mcu_ic or (pname and _MCU_ADC_PIN_RE.match(pname)):
+                return True
+    return False
+
+
+def _is_regulator_feedback_node(net_name: str, schematic: SchematicModel) -> bool:
+    """Return True when ``net_name`` is a DC-DC buck/boost or LDO regulator feedback node.
+
+    Regulator ``FB``/``ADJ``/``COMP`` dividers feed an internal error amplifier rather than
+    an MCU ADC input, so open-loop divider simulation must not emit a false MCU ADC over-range
+    alarm.
+    """
+    if not net_name or _EXPLICIT_ADC_NET_TOKEN_RE.search(net_name):
+        return False
+    if _connects_to_mcu_or_adc(net_name, schematic):
+        return False
+
+    if _REGULATOR_FB_NET_RE.match(net_name.strip()):
+        return True
+
+    for comp in schematic.components:
+        if not _is_power_regulator_ic(comp):
+            continue
+        for pin in comp.pins:
+            if pin.net_name != net_name:
+                continue
+            pname = pin.pin_name.strip()
+            if pname and _REGULATOR_FB_PIN_RE.match(pname):
+                return True
+    return False
+
+
 def _check_adc_overrange(
     sub_sch: SchematicModel,
     op_res: SimulationResult,
@@ -290,9 +414,12 @@ def _check_adc_overrange(
     project_path: Path,
     out_net: str | None,
     tunable_resistors: list[str],
+    *,
+    full_schematic: SchematicModel | None = None,
 ) -> list[AuditRisk]:
     risks: list[AuditRisk] = []
     adc_checked: set[str] = set()
+    topology_sch = full_schematic if full_schematic is not None else sub_sch
     for net_name in sub_sch.nets:
         is_adc_candidate = bool(_ADC_SENSE_NET_RE.search(net_name)) or (
             module.category == "voltage_divider" and net_name == out_net
@@ -300,6 +427,8 @@ def _check_adc_overrange(
         if not is_adc_candidate or net_name in adc_checked:
             continue
         adc_checked.add(net_name)
+        if _is_regulator_feedback_node(net_name, topology_sch):
+            continue
         v_meas = _lookup_op_voltage(op_res.op_voltages, net_name, sub_sch)
         if v_meas is not None and (v_meas > 3.35 or v_meas < -0.1):
             risks.append(

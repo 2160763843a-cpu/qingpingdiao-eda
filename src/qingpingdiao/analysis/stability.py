@@ -9,7 +9,9 @@ from __future__ import annotations
 
 import html
 import math
+import re
 from collections import deque
+from dataclasses import dataclass
 from typing import Literal
 
 from pydantic import BaseModel, Field
@@ -23,12 +25,25 @@ from qingpingdiao.analysis.board_audit import (
     _is_resistor,
     _two_pin_nets,
 )
-from qingpingdiao.eda.eprj3_parser import is_ground_net, is_power_net
-from qingpingdiao.eda.models import PinConnection, SchematicComponent, SchematicModel
-from qingpingdiao.spice.models import resolve_models
+from qingpingdiao.eda.constants import DNP_COMPONENT_VALUES
+from qingpingdiao.eda.eprj3_parser import (
+    is_ground_net,
+    is_power_net,
+    parse_engineering_value,
+)
+from qingpingdiao.eda.models import (
+    PinConnection,
+    SchematicComponent,
+    SchematicModel,
+    SchematicNet,
+)
+from qingpingdiao.spice.models import decode_lcsc_passive_value, resolve_models
 from qingpingdiao.spice.runner import NgspiceRunner, _sanitize_node
 from qingpingdiao.spice.schemas import SimulationRequest, StimulusSpec
-from qingpingdiao.spice.subcircuit import extract_analog_subcircuit
+from qingpingdiao.spice.subcircuit import (
+    extract_analog_subcircuit,
+    is_digital_boundary_component,
+)
 
 StabilityStatus = Literal["PASS", "WARN", "FAIL", "UNCONVERGED"]
 BreakMode = Literal["feedback_input", "output_pin", "custom_node"]
@@ -43,6 +58,73 @@ _NONINV_PIN_NAMES = frozenset({"IN+", "INP", "IN1+", "INA+", "IN2+", "INB+", "+"
 _OUT_PIN_NAMES = frozenset({"OUT", "VOUT", "OUT1", "OUTA", "OUT2", "OUTB", "SW", "VREG"})
 _VPOS_PIN_NAMES = frozenset({"VCC", "VDD", "V+", "VCC+", "VS+", "VIN", "IN"})
 _VNEG_PIN_NAMES = frozenset({"VEE", "VSS", "GND", "V-", "VCC-", "VS-"})
+
+_LMV321_PINOUT_RE = re.compile(r"(?:LMV321|LM321|NCS20071)", re.IGNORECASE)
+_SINGLE_8PIN_OPAMP_RE = re.compile(
+    r"(?:OP07|OP27|OP37|LM741|UA741|TL071|TL081|NE5534|OPA134|OPA627|AD797|LM318|LF356|AD8628)",
+    re.IGNORECASE,
+)
+_CONTROL_SIGNAL_SUFFIX_RE = re.compile(
+    r"(?:^|_)(?:KEY|BTN|BUTTON|SW|EN|ENABLE|DIS|SHDN|ON|OFF|OK|GOOD|PGOOD|PG|"
+    r"DET|DETECT|SENS|SENSE|MON|LED|IND|CTRL|CTL|INT|IRQ|RST|RESET|STAT|FLAG|"
+    r"FAULT|FLT|PWM|CLK|TX|RX|SDA|SCL)$|^PWR(?:KEY|EN|ON|BTN|OK|DET|LED|SW|STAT)$",
+    re.IGNORECASE,
+)
+_NEG_V_SHORT_RE = re.compile(r"(?:^|_)-(\d+)V(\d+)(?:_|$)", re.IGNORECASE)
+_CJK_RE = re.compile(r"[\u4e00-\u9fff]")
+
+_NGSPICE_ERROR_MAP: tuple[tuple[re.Pattern[str], str], ...] = (
+    (
+        re.compile(r"no\s+simulations?\s+run|run\s+simulation\(s\)\s+aborted|simulation\(s\)\s+aborted", re.IGNORECASE),
+        "SPICE 网表语法或重复激励源名称导致仿真未执行，请检查供电轨与器件网表定义",
+    ),
+    (
+        re.compile(r"duplicate|already\s+defined|redefined", re.IGNORECASE),
+        "网表中存在重复定义的器件或激励源名称，导致仿真中止",
+    ),
+    (
+        re.compile(r"singular\s+matrix|nearly\s+singular|check\s+nodes?|no\s+dc\s+path|floating", re.IGNORECASE),
+        "电路存在悬空节点、无直流通路或奇异矩阵，直流工作点求解失败",
+    ),
+    (
+        re.compile(r"timestep\s+too\s+small", re.IGNORECASE),
+        "仿真步长过小导致收敛失败，请检查反馈环路强非线性器件或寄生参数",
+    ),
+    (
+        re.compile(
+            r"gmin\s+stepping\s+failed|source\s+stepping\s+failed|operating\s+point|"
+            r"dc\s+solution|doanalyses|not\s+converge|convergence|failed\s+after\s+all",
+            re.IGNORECASE,
+        ),
+        "直流工作点或 AC 线性化未能收敛，请检查芯片供电轨与直流偏置回路",
+    ),
+    (
+        re.compile(r"timed?\s*out|timeout", re.IGNORECASE),
+        "SPICE 仿真执行超时，子电路规模过大或反馈环路存在剧烈振荡",
+    ),
+    (
+        re.compile(r"unknown\s+subckt|could\s+not\s+find|unable\s+to\s+find|undefined\s+model", re.IGNORECASE),
+        "目标器件或子电路缺少可用的 SPICE 模型定义，无法完成仿真",
+    ),
+    (
+        re.compile(r"ngspice\s+executable\s+not\s+found|not\s+ready", re.IGNORECASE),
+        "未检测到可用的 ngspice 仿真引擎，请先配置或初始化仿真环境",
+    ),
+)
+
+
+@dataclass(frozen=True)
+class _OpampPinout:
+    """Resolved functional pins and package channel metadata for an op-amp IC."""
+
+    inv_pin: PinConnection | None
+    out_pin: PinConnection | None
+    noninv_pin: PinConnection | None
+    vpos_pin: PinConnection | None
+    vneg_pin: PinConnection | None
+    is_multi_channel: bool = False
+    has_named_pins: bool = False
+    channel_count: int = 1
 
 
 class LoopStabilityResult(BaseModel):
@@ -94,11 +176,367 @@ def _fmt_cap_zh(farads: float) -> str:
     return f"{farads * 1e6:.3g} µF"
 
 
+def _translate_ngspice_error_zh(raw_error: str | None) -> str:
+    """Translate raw English ngspice failure diagnostics into concise Chinese explanations."""
+    if not raw_error or not raw_error.strip():
+        return "ngspice AC 环路仿真未能收敛或未输出有效频响数据。"
+    msg = raw_error.strip()
+    if _CJK_RE.search(msg):
+        return msg
+    compact = re.sub(r"\s+", " ", msg)
+    if len(compact) > 100:
+        compact = compact[:97] + "..."
+    for pattern, zh_desc in _NGSPICE_ERROR_MAP:
+        if pattern.search(compact):
+            return f"{zh_desc}（原始引擎信息：{compact}）"
+    return f"ngspice 环路仿真执行失败，请检查网表连接与供电偏置（原始引擎信息：{compact}）"
+
+
+def _make_vsource_name(net_name: str, *, suffix: str = "") -> str:
+    """Build a polarity-safe SPICE voltage source name (preserving ``+ -> _P``, ``- -> _N``)."""
+    cleaned = net_name.strip().replace("+", "_P").replace("-", "_N")
+    cleaned = re.sub(r"[^A-Za-z0-9_]", "_", cleaned)
+    cleaned = re.sub(r"_+", "_", cleaned).strip("_")
+    base = cleaned or "RAIL"
+    if suffix:
+        return f"V_{base}{suffix}"
+    return f"V_{base}"
+
+
+def _infer_stability_rail_voltage(net_name: str, *, default_vin: float = 5.0) -> float | None:
+    """Infer nominal DC voltage for analog/dual-supply power rails, excluding control signals."""
+    raw = net_name.strip()
+    if not raw or is_ground_net(raw):
+        return None
+    if _CONTROL_SIGNAL_SUFFIX_RE.search(raw):
+        return None
+    inferred = _infer_rail_voltage(raw, default_vin=default_vin)
+    if inferred is not None:
+        return inferred
+    up = raw.upper()
+    m_neg = _NEG_V_SHORT_RE.search(up)
+    if m_neg:
+        val = float(f"{int(m_neg.group(1))}.{m_neg.group(2)}")
+        if 0.5 <= val <= 60.0:
+            return -val
+    if up in {"V_NEG", "VNEG", "AVEE", "DVEE", "VSS_NEG", "-V", "V_EE"}:
+        return -5.0
+    if up in {"V_POS", "VPOS", "AVDD_OPA", "VCC_OPA", "+V"}:
+        return 5.0
+    return None
+
+
+def _is_rail_net(net_name: str) -> bool:
+    """Return True if ``net_name`` is a supply rail (including ``5V+``/``5V-``/``+12V_OPA``/``3V3A``)."""
+    if not net_name or is_ground_net(net_name):
+        return False
+    if _CONTROL_SIGNAL_SUFFIX_RE.search(net_name.strip()):
+        return False
+    return is_power_net(net_name) or _infer_stability_rail_voltage(net_name) is not None
+
+
+def _passive_numeric_value(comp: SchematicComponent) -> float | None:
+    """Return the parsed numeric value of a passive R/C/L if simulatable in SPICE, else None."""
+    raw_val = (comp.value or "").strip()
+    if raw_val.upper() in DNP_COMPONENT_VALUES:
+        return None
+    if comp.numeric_value is not None and comp.numeric_value > 0:
+        return float(comp.numeric_value)
+    if comp.spice_value:
+        try:
+            val = parse_engineering_value(comp.spice_value)
+            if val is not None and val > 0:
+                return float(val)
+        except ValueError:
+            pass
+    prefix = comp.designator.strip()[:1].upper()
+    for cand in (comp.value, comp.manufacturer_part):
+        s = (cand or "").strip()
+        if not s:
+            continue
+        try:
+            val = parse_engineering_value(s)
+            if val is not None and val > 0:
+                return float(val)
+        except ValueError:
+            decoded = decode_lcsc_passive_value(s, prefix)
+            if decoded:
+                try:
+                    val = parse_engineering_value(decoded)
+                    if val is not None and val > 0:
+                        return float(val)
+                except ValueError:
+                    pass
+    return None
+
+
+def _is_simulatable_passive(comp: SchematicComponent) -> bool:
+    """Return True if a two-pin R/C/L passive has a valid, non-DNP SPICE value."""
+    return _passive_numeric_value(comp) is not None
+
+
+def _resolve_opamp_pins(
+    comp: SchematicComponent,
+    schematic: SchematicModel | None = None,
+) -> _OpampPinout:
+    """Resolve ``(inv, out, noninv, vpos, vneg)`` and channel metadata for an op-amp IC."""
+    inv_pin: PinConnection | None = None
+    out_pin: PinConnection | None = None
+    noninv_pin: PinConnection | None = None
+    vpos_pin: PinConnection | None = None
+    vneg_pin: PinConnection | None = None
+
+    named_out_pins: dict[str, PinConnection] = {}
+    named_inv_pins: dict[str, PinConnection] = {}
+    named_noninv_pins: dict[str, PinConnection] = {}
+
+    for pin in comp.pins:
+        pn = pin.pin_name.strip().upper()
+        if not pn:
+            continue
+        if pn in _INV_PIN_NAMES:
+            named_inv_pins.setdefault(pn, pin)
+        elif pn in _OUT_PIN_NAMES:
+            named_out_pins.setdefault(pn, pin)
+        elif pn in _NONINV_PIN_NAMES:
+            named_noninv_pins.setdefault(pn, pin)
+        elif pn in _VPOS_PIN_NAMES and vpos_pin is None:
+            vpos_pin = pin
+        elif pn in _VNEG_PIN_NAMES and vneg_pin is None:
+            vneg_pin = pin
+
+    has_named = bool(named_inv_pins or named_out_pins)
+    if has_named:
+        for key in ("OUT", "VOUT", "OUTA", "OUT1", "OUTB", "OUT2"):
+            if key in named_out_pins:
+                out_pin = named_out_pins[key]
+                break
+        for key in ("IN-", "INN", "INA-", "IN1-", "-", "INB-", "IN2-"):
+            if key in named_inv_pins:
+                inv_pin = named_inv_pins[key]
+                break
+        for key in ("IN+", "INP", "INA+", "IN1+", "+", "INB+", "IN2+"):
+            if key in named_noninv_pins:
+                noninv_pin = named_noninv_pins[key]
+                break
+
+        has_ch_b_names = bool(
+            {"OUT2", "OUTB", "IN2-", "INB-", "IN2+", "INB+"}
+            & {p.pin_name.strip().upper() for p in comp.pins}
+        )
+        num_pins = len(comp.pins)
+        if num_pins >= 12:
+            ch_count = 4
+            multi = True
+        elif has_ch_b_names or num_pins >= 7:
+            ch_count = 2
+            multi = True
+        else:
+            ch_count = 1
+            multi = False
+        return _OpampPinout(
+            inv_pin=inv_pin,
+            out_pin=out_pin,
+            noninv_pin=noninv_pin,
+            vpos_pin=vpos_pin,
+            vneg_pin=vneg_pin,
+            is_multi_channel=multi,
+            has_named_pins=True,
+            channel_count=ch_count,
+        )
+
+    # Numeric / unnamed pin fallback (typical in .epro2 PCB-mode netlists)
+    by_num = {p.pin_number.strip(): p for p in comp.pins}
+    numeric_keys = [int(k) for k in by_num if k.isdigit()]
+    max_pin_num = max(numeric_keys, default=len(comp.pins))
+    hay = f"{comp.value} {comp.manufacturer_part} {comp.footprint}".upper()
+
+    def _pick_channel(
+        channels: tuple[tuple[str, str, str], ...],
+    ) -> tuple[PinConnection | None, PinConnection | None, PinConnection | None]:
+        """Select the first channel with valid closed passive feedback, defaulting to Channel A."""
+        first_valid: tuple[PinConnection | None, PinConnection | None, PinConnection | None] | None = None
+        for out_n, inv_n, noninv_n in channels:
+            p_out = by_num.get(out_n)
+            p_inv = by_num.get(inv_n)
+            p_noninv = by_num.get(noninv_n)
+            if first_valid is None and (p_out is not None or p_inv is not None):
+                first_valid = (p_inv, p_out, p_noninv)
+            if (
+                schematic is not None
+                and p_out is not None
+                and p_inv is not None
+                and p_out.net_name
+                and p_inv.net_name
+                and not is_ground_net(p_out.net_name)
+                and not _is_rail_net(p_out.net_name)
+                and _has_passive_path(
+                    schematic,
+                    p_out.net_name,
+                    p_inv.net_name,
+                    require_valid_values=True,
+                )
+            ):
+                return p_inv, p_out, p_noninv
+        return first_valid if first_valid is not None else (None, None, None)
+
+    # 1. 14-pin quad op-amp (e.g. RS624, TLV2374, LM324, TL074)
+    # Standard pinout: ChA(1=OUT,2=IN-,3=IN+), 4=V+, ChB(7=OUT,6=IN-,5=IN+),
+    # ChC(8=OUT,9=IN-,10=IN+), 11=V-, ChD(14=OUT,13=IN-,12=IN+)
+    if max_pin_num >= 12 or len(comp.pins) >= 12:
+        inv_pin, out_pin, noninv_pin = _pick_channel(
+            (("1", "2", "3"), ("7", "6", "5"), ("8", "9", "10"), ("14", "13", "12"))
+        )
+        return _OpampPinout(
+            inv_pin=inv_pin,
+            out_pin=out_pin,
+            noninv_pin=noninv_pin,
+            vpos_pin=by_num.get("4"),
+            vneg_pin=by_num.get("11"),
+            is_multi_channel=True,
+            has_named_pins=False,
+            channel_count=4,
+        )
+
+    # 2. 8-pin op-amp (dual NE5532/LM358/TL072/TL082 or single OP07/LM741/TL071)
+    if max_pin_num >= 7 or len(comp.pins) >= 7:
+        p7 = by_num.get("7")
+        p8 = by_num.get("8")
+        is_single_8 = bool(_SINGLE_8PIN_OPAMP_RE.search(hay)) or (
+            p8 is None and p7 is not None and _is_rail_net(p7.net_name)
+        )
+        if is_single_8:
+            return _OpampPinout(
+                inv_pin=by_num.get("2"),
+                out_pin=by_num.get("6"),
+                noninv_pin=by_num.get("3"),
+                vpos_pin=by_num.get("7"),
+                vneg_pin=by_num.get("4"),
+                is_multi_channel=False,
+                has_named_pins=False,
+                channel_count=1,
+            )
+        has_ch_b = any(k in by_num for k in ("5", "6", "7"))
+        channels_8 = (("1", "2", "3"), ("7", "6", "5")) if has_ch_b else (("1", "2", "3"),)
+        inv_pin, out_pin, noninv_pin = _pick_channel(channels_8)
+        return _OpampPinout(
+            inv_pin=inv_pin,
+            out_pin=out_pin,
+            noninv_pin=noninv_pin,
+            vpos_pin=by_num.get("8"),
+            vneg_pin=by_num.get("4"),
+            is_multi_channel=has_ch_b,
+            has_named_pins=False,
+            channel_count=2 if has_ch_b else 1,
+        )
+
+    # 3. 5-pin / 6-pin single op-amp:
+    #    (a) SPICE 5-pin subcircuit order (e.g. generic LM358 symbol: 1=IN+, 2=IN-, 3=V+, 4=V-, 5=OUT)
+    #    (b) TI DBV / National MF SOT-23-5 (LMV321/LM321: 1=IN+, 2=V-, 3=IN-, 4=OUT, 5=V+)
+    #    (c) Standard SOT-23-5 (OPA197/MCP6001/TLV9001: 1=OUT, 2=V-, 3=IN+, 4=IN-, 5=V+)
+    p1 = by_num.get("1")
+    p2 = by_num.get("2")
+    p3 = by_num.get("3")
+    p4 = by_num.get("4")
+    p5 = by_num.get("5")
+    p6 = by_num.get("6")
+
+    p2_is_vneg = bool(
+        p2
+        and p2.net_name
+        and (
+            is_ground_net(p2.net_name)
+            or (_infer_stability_rail_voltage(p2.net_name, default_vin=-5.0) or 0.0) < 0.0
+        )
+    )
+    p4_is_vneg = bool(
+        p4
+        and p4.net_name
+        and (
+            is_ground_net(p4.net_name)
+            or (_infer_stability_rail_voltage(p4.net_name, default_vin=-5.0) or 0.0) < 0.0
+        )
+    )
+    p3_is_vpos = bool(p3 and p3.net_name and _is_rail_net(p3.net_name))
+    p5_is_vpos = bool(p5 and p5.net_name and _is_rail_net(p5.net_name))
+
+    if p4_is_vneg and not p2_is_vneg and (p3_is_vpos or not p5_is_vpos):
+        return _OpampPinout(
+            inv_pin=p2,
+            out_pin=p5,
+            noninv_pin=p1,
+            vpos_pin=p3,
+            vneg_pin=p4,
+            is_multi_channel=False,
+            has_named_pins=False,
+            channel_count=1,
+        )
+
+    use_lmv321_pinout = bool(_LMV321_PINOUT_RE.search(hay))
+    if not use_lmv321_pinout and p1 and p3 and p4:
+        p34_short_or_fb = bool(
+            p3.net_name
+            and p4.net_name
+            and not is_ground_net(p4.net_name)
+            and not _is_rail_net(p4.net_name)
+            and (
+                p3.net_name == p4.net_name
+                or (
+                    schematic is not None
+                    and _has_passive_path(schematic, p4.net_name, p3.net_name, require_valid_values=True)
+                )
+            )
+        )
+        p14_fb = bool(
+            p1.net_name
+            and p4.net_name
+            and not is_ground_net(p1.net_name)
+            and not _is_rail_net(p1.net_name)
+            and (
+                p1.net_name == p4.net_name
+                or (
+                    schematic is not None
+                    and _has_passive_path(schematic, p1.net_name, p4.net_name, require_valid_values=True)
+                )
+            )
+        )
+        if p34_short_or_fb and not p14_fb:
+            use_lmv321_pinout = True
+
+    vpos_5 = p5 if (p5 and (p6 is None or p5_is_vpos)) else (p6 or p5)
+    if use_lmv321_pinout:
+        return _OpampPinout(
+            inv_pin=p3,
+            out_pin=p4,
+            noninv_pin=p1,
+            vpos_pin=vpos_5,
+            vneg_pin=p2,
+            is_multi_channel=False,
+            has_named_pins=False,
+            channel_count=1,
+        )
+    return _OpampPinout(
+        inv_pin=p4,
+        out_pin=p1,
+        noninv_pin=p3,
+        vpos_pin=vpos_5,
+        vneg_pin=p2,
+        is_multi_channel=False,
+        has_named_pins=False,
+        channel_count=1,
+    )
+
+
 def _find_ic_pins(
     comp: SchematicComponent,
     ic_kind: IcKind,
+    schematic: SchematicModel | None = None,
 ) -> tuple[PinConnection | None, PinConnection | None, PinConnection | None]:
     """Return ``(inv_or_fb_pin, out_pin, noninv_pin)`` for an op-amp or regulator IC."""
+    if ic_kind == "opamp":
+        pinout = _resolve_opamp_pins(comp, schematic=schematic)
+        return pinout.inv_pin, pinout.out_pin, pinout.noninv_pin
+
     inv_pin: PinConnection | None = None
     out_pin: PinConnection | None = None
     noninv_pin: PinConnection | None = None
@@ -114,28 +552,7 @@ def _find_ic_pins(
         elif noninv_pin is None and pn in _NONINV_PIN_NAMES:
             noninv_pin = pin
 
-    # Fallback by standard pin numbering for 5/8/14-pin op-amps when pin names are blank
-    if ic_kind == "opamp":
-        by_num = {p.pin_number.strip(): p for p in comp.pins}
-        if out_pin is None:
-            for cand in ("1", "5", "7"):
-                p = by_num.get(cand)
-                if p and p.net_name and not is_ground_net(p.net_name) and not is_power_net(p.net_name):
-                    out_pin = p
-                    break
-        if inv_pin is None:
-            for cand in ("2", "6"):
-                p = by_num.get(cand)
-                if p and p.net_name and not is_ground_net(p.net_name):
-                    inv_pin = p
-                    break
-        if noninv_pin is None:
-            for cand in ("3", "5"):
-                p = by_num.get(cand)
-                if p and p is not out_pin and p.net_name and not is_ground_net(p.net_name):
-                    noninv_pin = p
-                    break
-    elif ic_kind == "regulator":
+    if ic_kind == "regulator":
         by_num = {p.pin_number.strip(): p for p in comp.pins}
         if out_pin is None:
             p = by_num.get("3") or by_num.get("2")
@@ -155,6 +572,7 @@ def _has_passive_path(
     target_net: str,
     *,
     max_hops: int = 3,
+    require_valid_values: bool = False,
 ) -> bool:
     """Return True if a passive (R/C/L) AC path connects ``start_net`` to ``target_net``."""
     if not start_net or not target_net:
@@ -165,6 +583,8 @@ def _has_passive_path(
     adj: dict[str, set[str]] = {}
     for comp in schematic.components:
         if not (_is_resistor(comp) or _is_capacitor(comp) or comp.designator.strip().upper().startswith("L")):
+            continue
+        if require_valid_values and not _is_simulatable_passive(comp):
             continue
         pair = _two_pin_nets(comp)
         if not pair:
@@ -184,17 +604,111 @@ def _has_passive_path(
         for nxt in adj.get(cur, ()):
             if nxt == target_net:
                 return True
-            if nxt not in visited and not is_power_net(nxt):
+            if nxt not in visited and not _is_rail_net(nxt):
                 visited.add(nxt)
                 queue.append((nxt, depth + 1))
     return False
 
 
-def _discover_target_ic(
+def _has_resolvable_spice_model(comp: SchematicComponent) -> bool:
+    """Return True if ``comp`` resolves to a Tier-0/1/2 SPICE model (not ``tier3_missing``)."""
+    probe = SchematicModel(project_name="_probe", components=[comp])
+    rep = resolve_models(probe)
+    return bool(rep.models and rep.models[0].confidence != "tier3_missing")
+
+
+def _score_candidate_ic(
     schematic: SchematicModel,
-    target_ic: str | None,
+    comp: SchematicComponent,
+    ic_kind: IcKind,
+    order_idx: int,
+) -> tuple[int, int, int, int, int, int, int]:
+    """Compute a deterministic priority score tuple (higher is better) for loop stability targets.
+
+    Ranking order:
+    1. Resolvable SPICE model (never prefer an unmodeled ``tier3_missing`` IC over a modeled one).
+    2. Identifiable simulatable closed feedback loop (``OUT`` -> valid passive / short -> ``IN-``/``FB``).
+    3. Op-amps with closed feedback ahead of regulators; single-channel / named-pin op-amps
+       (5-pin / 6-pin / named-pin) ahead of 8-pin dual ahead of 14-pin quad unnamed-pin chips.
+    4. Clean, recognizable analog supply rails connected to the IC.
+    5. Fallback unparsed passive feedback path presence.
+    6. Original schematic order (deterministic tie-breaker).
+    """
+    has_model = 1 if _has_resolvable_spice_model(comp) else 0
+    if ic_kind == "opamp":
+        pinout = _resolve_opamp_pins(comp, schematic=schematic)
+        inv_pin, out_pin = pinout.inv_pin, pinout.out_pin
+        has_valid_fb = int(
+            bool(
+                inv_pin
+                and out_pin
+                and inv_pin.net_name
+                and out_pin.net_name
+                and not is_ground_net(out_pin.net_name)
+                and not _is_rail_net(out_pin.net_name)
+                and _has_passive_path(
+                    schematic, out_pin.net_name, inv_pin.net_name, require_valid_values=True
+                )
+            )
+        )
+        has_any_fb = int(
+            bool(
+                inv_pin
+                and out_pin
+                and inv_pin.net_name
+                and out_pin.net_name
+                and not is_ground_net(out_pin.net_name)
+                and _has_passive_path(
+                    schematic, out_pin.net_name, inv_pin.net_name, require_valid_values=False
+                )
+            )
+        )
+        # Single-channel / named-pin single op-amps rank ahead of 8-pin dual & 14-pin quad chips
+        if not pinout.is_multi_channel and pinout.channel_count == 1:
+            channel_rank = 4 if pinout.has_named_pins else 3
+        elif pinout.channel_count == 2:
+            channel_rank = 2
+        else:
+            channel_rank = 1
+
+        rail_score = 0
+        if pinout.vpos_pin and pinout.vpos_pin.net_name:
+            rail_score += 2 if _infer_stability_rail_voltage(pinout.vpos_pin.net_name) is not None else 1
+        if pinout.vneg_pin and pinout.vneg_pin.net_name:
+            if (
+                is_ground_net(pinout.vneg_pin.net_name)
+                or _infer_stability_rail_voltage(pinout.vneg_pin.net_name, default_vin=-5.0) is not None
+            ):
+                rail_score += 2
+            else:
+                rail_score += 1
+
+        kind_rank = 2  # Op-amps preferred over regulators when both have valid closed loops
+        return (has_model, has_valid_fb, kind_rank, channel_rank, rail_score, has_any_fb, -order_idx)
+
+    # Regulator candidate
+    inv_pin, out_pin, _ = _find_ic_pins(comp, "regulator", schematic=schematic)
+    has_valid_fb = int(
+        bool(
+            inv_pin
+            and out_pin
+            and inv_pin.net_name
+            and out_pin.net_name
+            and _has_passive_path(
+                schematic, out_pin.net_name, inv_pin.net_name, require_valid_values=True
+            )
+        )
+    )
+    has_any_fb = int(bool(inv_pin and out_pin and inv_pin.net_name and out_pin.net_name))
+    kind_rank = 1
+    return (has_model, has_valid_fb, kind_rank, 1, 1, has_any_fb, -order_idx)
+
+
+def _auto_select_target(
+    schematic: SchematicModel,
+    target_ic: str | None = None,
 ) -> tuple[SchematicComponent | None, IcKind]:
-    """Locate the target op-amp or LDO/Buck regulator IC in ``schematic``."""
+    """Locate and rank the best target op-amp or LDO/Buck regulator IC in ``schematic``."""
     if target_ic:
         want = target_ic.strip().upper()
         for comp in schematic.components:
@@ -206,29 +720,225 @@ def _discover_target_ic(
                 return comp, "opamp"
         return None, "unknown"
 
-    # 1. Prefer op-amps with closed feedback (OUT -> IN-)
-    opamp_candidates: list[SchematicComponent] = [
-        c for c in schematic.components if _is_opamp_ic(c)
-    ]
-    for comp in opamp_candidates:
-        inv_pin, out_pin, _ = _find_ic_pins(comp, "opamp")
-        if inv_pin and out_pin and _has_passive_path(schematic, out_pin.net_name, inv_pin.net_name):
-            return comp, "opamp"
-    if opamp_candidates:
-        return opamp_candidates[0], "opamp"
+    candidates: list[tuple[tuple[int, int, int, int, int, int, int], SchematicComponent, IcKind]] = []
+    for idx, comp in enumerate(schematic.components):
+        if _is_opamp_ic(comp):
+            score = _score_candidate_ic(schematic, comp, "opamp", idx)
+            candidates.append((score, comp, "opamp"))
+        elif _is_power_ic(comp):
+            score = _score_candidate_ic(schematic, comp, "regulator", idx)
+            candidates.append((score, comp, "regulator"))
 
-    # 2. Next prefer regulators (LDO/Buck) with an explicit FB/ADJ feedback pin
-    reg_candidates: list[SchematicComponent] = [
-        c for c in schematic.components if _is_power_ic(c)
-    ]
-    for comp in reg_candidates:
-        inv_pin, out_pin, _ = _find_ic_pins(comp, "regulator")
-        if inv_pin and out_pin:
-            return comp, "regulator"
-    if reg_candidates:
-        return reg_candidates[0], "regulator"
+    if not candidates:
+        return None, "unknown"
 
-    return None, "unknown"
+    candidates.sort(key=lambda item: item[0], reverse=True)
+    _, best_comp, best_kind = candidates[0]
+    return best_comp, best_kind
+
+
+def _discover_target_ic(
+    schematic: SchematicModel,
+    target_ic: str | None,
+) -> tuple[SchematicComponent | None, IcKind]:
+    """Locate the target op-amp or LDO/Buck regulator IC in ``schematic``."""
+    return _auto_select_target(schematic, target_ic=target_ic)
+
+
+def _extract_stability_subcircuit(
+    schematic: SchematicModel,
+    target_comp: SchematicComponent,
+    ic_kind: IcKind,
+    *,
+    max_hops: int = 3,
+) -> SchematicModel:
+    """Extract a focused analog subcircuit around ``target_comp``, stopping at all supply rails.
+
+    Unlike generic BFS that only stops on ``is_power_net``, this also stops on inferred dual/analog
+    rails (``5V+``, ``5V-``, ``+12V_OPA``, ``3V3A``, ``VCC_3.3V``) so unrelated power-stage LC
+    filters and other board subsystems are never pulled into the loop-stability netlist.
+    """
+    if len(schematic.components) <= 25:
+        return schematic
+
+    comp_by_des = {c.designator: c for c in schematic.components}
+    net_to_comps: dict[str, list[str]] = {}
+    for comp in schematic.components:
+        for pin in comp.pins:
+            if pin.net_name:
+                net_to_comps.setdefault(pin.net_name, []).append(comp.designator)
+
+    inv_pin, out_pin, _ = _find_ic_pins(target_comp, ic_kind, schematic=schematic)
+    loop_nets: set[str] = set()
+    if out_pin and out_pin.net_name:
+        loop_nets.add(out_pin.net_name)
+    if inv_pin and inv_pin.net_name:
+        loop_nets.add(inv_pin.net_name)
+
+    visited_comps: set[str] = {target_comp.designator}
+    queue: deque[tuple[str, int]] = deque([(target_comp.designator, 0)])
+
+    while queue:
+        des, depth = queue.popleft()
+        if depth >= max_hops:
+            continue
+        comp = comp_by_des[des]
+        for pin in comp.pins:
+            nn = pin.net_name
+            if not nn or is_ground_net(nn):
+                continue
+            # Allow regulator output/FB nets to expand into the feedback divider,
+            # but stop at all other supply/reference rails (5V+, 5V-, +12V_OPA, 3V3A, etc.).
+            if _is_rail_net(nn) and not (ic_kind == "regulator" and nn in loop_nets):
+                continue
+            for nb in net_to_comps.get(nn, ()):
+                if nb in visited_comps:
+                    continue
+                nb_comp = comp_by_des[nb]
+                if is_digital_boundary_component(nb_comp):
+                    continue
+                visited_comps.add(nb)
+                queue.append((nb, depth + 1))
+
+    sub_comps: list[SchematicComponent] = []
+    sub_nets: dict[str, SchematicNet] = {}
+    for comp in schematic.components:
+        if comp.designator not in visited_comps:
+            continue
+        sub_comps.append(comp.model_copy(deep=True))
+        for pin in comp.pins:
+            nn = pin.net_name
+            if nn not in sub_nets and nn in schematic.nets:
+                orig = schematic.nets[nn]
+                sub_nets[nn] = SchematicNet(
+                    name=orig.name,
+                    spice_node=orig.spice_node,
+                    is_ground=orig.is_ground,
+                    normalized_ground_domain=orig.normalized_ground_domain,
+                    is_power=orig.is_power,
+                    is_global=orig.is_global,
+                    members=[],
+                )
+            if nn in sub_nets:
+                ref = f"{comp.designator}.{pin.pin_number}"
+                if ref not in sub_nets[nn].members:
+                    sub_nets[nn].members.append(ref)
+
+    if not sub_comps:
+        return extract_analog_subcircuit(schematic, seed_designators=[target_comp.designator], max_hops=max_hops)
+
+    return SchematicModel(
+        project_name=f"{schematic.project_name}_subckt",
+        project_path=schematic.project_path,
+        sheets=list(schematic.sheets),
+        components=sub_comps,
+        nets=sub_nets,
+    )
+
+
+def _has_dc_path_to_ground(
+    schematic: SchematicModel,
+    start_net: str,
+    *,
+    blocked_nets: set[str],
+    max_hops: int = 3,
+) -> bool:
+    """Return True if ``start_net`` has a resistive/inductive DC path to ground."""
+    if not start_net:
+        return False
+    if is_ground_net(start_net):
+        return True
+    adj: dict[str, set[str]] = {}
+    for comp in schematic.components:
+        if not (_is_resistor(comp) or comp.designator.strip().upper().startswith("L")):
+            continue
+        if not _is_simulatable_passive(comp):
+            continue
+        pair = _two_pin_nets(comp)
+        if not pair:
+            continue
+        n1, n2 = pair
+        adj.setdefault(n1, set()).add(n2)
+        adj.setdefault(n2, set()).add(n1)
+
+    visited: set[str] = {start_net}
+    queue: deque[tuple[str, int]] = deque([(start_net, 0)])
+    while queue:
+        cur, depth = queue.popleft()
+        if depth >= max_hops:
+            continue
+        for nxt in adj.get(cur, ()):
+            if is_ground_net(nxt):
+                return True
+            if nxt not in visited and nxt not in blocked_nets and not _is_rail_net(nxt):
+                visited.add(nxt)
+                queue.append((nxt, depth + 1))
+    return False
+
+
+def _estimate_noninv_dc_gain(
+    schematic: SchematicModel,
+    out_net: str,
+    inv_net: str,
+    driven_nets: set[str],
+) -> float:
+    """Estimate closed-loop non-inverting DC gain ``1 + Rf / Rg`` to keep ``OUT`` in linear region."""
+    if not out_net or not inv_net or out_net == inv_net:
+        return 1.0
+
+    rf_ohm: float | None = None
+    rg_conductance = 0.0
+    blocked = {out_net, inv_net} | driven_nets
+
+    for comp in schematic.components:
+        if not _is_resistor(comp):
+            continue
+        ohms = _passive_numeric_value(comp)
+        if ohms is None or ohms <= 0:
+            continue
+        pair = _two_pin_nets(comp)
+        if not pair:
+            continue
+        n1, n2 = pair
+        if {n1, n2} == {out_net, inv_net}:
+            rf_ohm = ohms if rf_ohm is None else min(rf_ohm, ohms)
+        elif inv_net in (n1, n2):
+            other = n2 if n1 == inv_net else n1
+            if (
+                other != out_net
+                and other not in driven_nets
+                and _has_dc_path_to_ground(schematic, other, blocked_nets=blocked)
+            ):
+                rg_conductance += 1.0 / ohms
+
+    if rf_ohm is not None and rg_conductance > 0.0:
+        rg_eq = 1.0 / rg_conductance
+        return min(max(1.0 + rf_ohm / rg_eq, 1.0), 1000.0)
+    return 1.0
+
+
+def _net_has_rail_divider_bias(
+    schematic: SchematicModel,
+    net_name: str,
+    driven_nets: set[str],
+) -> bool:
+    """Return True if ``net_name`` already has a resistor divider between a driven rail and ground."""
+    if not net_name or is_ground_net(net_name):
+        return False
+    has_to_rail = False
+    has_to_gnd = False
+    for comp in schematic.components:
+        if not _is_resistor(comp) or not _is_simulatable_passive(comp):
+            continue
+        pair = _two_pin_nets(comp)
+        if not pair or net_name not in pair:
+            continue
+        other = pair[1] if pair[0] == net_name else pair[0]
+        if is_ground_net(other):
+            has_to_gnd = True
+        elif other in driven_nets:
+            has_to_rail = True
+    return has_to_rail and has_to_gnd
 
 
 def _build_dc_bias_stimuli(
@@ -236,110 +946,150 @@ def _build_dc_bias_stimuli(
     target_comp: SchematicComponent,
     ic_kind: IcKind,
     out_net: str,
+    *,
+    inv_net: str = "",
+    noninv_net: str = "",
+    vpos_pin: PinConnection | None = None,
+    vneg_pin: PinConnection | None = None,
+    has_pos_fb: bool = False,
 ) -> list[StimulusSpec]:
     """Build pure-DC (AC=0) rail and input bias stimuli so the loop-breaker is the sole AC source."""
     stimuli: list[StimulusSpec] = []
     driven_nets: set[str] = set()
+    driven_spice_nodes: set[str] = set()
+    used_v_names: set[str] = set()
     opamp_rails: dict[str, float] = {}
+    excluded_signal_nets = {n for n in (out_net, inv_net) if n}
 
-    # 1. Target IC supply pins
+    def _add_dc_source(net_name: str, spice_node: str, volts: float, *, suffix: str = "") -> bool:
+        if not net_name or is_ground_net(net_name) or net_name in driven_nets:
+            return False
+        san_node = _sanitize_node(spice_node or net_name)
+        if san_node == "0" or san_node.lower() in driven_spice_nodes:
+            return False
+        base_name = _make_vsource_name(net_name, suffix=suffix)
+        cand_name = base_name
+        idx_dup = 2
+        while cand_name.lower() in used_v_names:
+            cand_name = f"{base_name}_{idx_dup}"
+            idx_dup += 1
+        used_v_names.add(cand_name.lower())
+        driven_nets.add(net_name)
+        driven_spice_nodes.add(san_node.lower())
+        stimuli.append(
+            StimulusSpec(
+                name=cand_name,
+                node_pos=san_node,
+                node_neg="0",
+                kind="dc",
+                params={"dc": volts},
+            )
+        )
+        return True
+
+    # 1. Target IC supply pins (both named pins and resolved numeric package supply pins)
+    vpos_pins: list[PinConnection] = []
+    vneg_pins: list[PinConnection] = []
+    if vpos_pin is not None:
+        vpos_pins.append(vpos_pin)
+    if vneg_pin is not None:
+        vneg_pins.append(vneg_pin)
     for pin in target_comp.pins:
         pn = pin.pin_name.strip().upper()
-        nn = pin.net_name
-        if not nn or is_ground_net(nn) or nn == out_net:
-            continue
-        if pn in _VPOS_PIN_NAMES:
-            default_v = 12.0 if ic_kind == "regulator" else 5.0
-            v_val = _infer_rail_voltage(nn, default_vin=default_v)
-            volts = v_val if v_val is not None else default_v
-            opamp_rails[nn] = volts
-            if nn not in driven_nets:
-                stimuli.append(
-                    StimulusSpec(
-                        name=f"V_{nn}",
-                        node_pos=pin.spice_node or nn,
-                        node_neg="0",
-                        kind="dc",
-                        params={"dc": volts},
-                    )
-                )
-                driven_nets.add(nn)
-        elif pn in _VNEG_PIN_NAMES and not is_ground_net(nn):
-            v_val = _infer_rail_voltage(nn, default_vin=-5.0)
-            volts = v_val if v_val is not None else -5.0
-            opamp_rails[nn] = volts
-            if nn not in driven_nets:
-                stimuli.append(
-                    StimulusSpec(
-                        name=f"V_{nn}",
-                        node_pos=pin.spice_node or nn,
-                        node_neg="0",
-                        kind="dc",
-                        params={"dc": volts},
-                    )
-                )
-                driven_nets.add(nn)
+        if pn in _VPOS_PIN_NAMES and pin not in vpos_pins:
+            vpos_pins.append(pin)
+        elif pn in _VNEG_PIN_NAMES and pin not in vneg_pins:
+            vneg_pins.append(pin)
 
-    # 2. Other supply-like nets in the schematic (excluding output & feedback nets)
+    for pin in vpos_pins:
+        nn = pin.net_name
+        if not nn or is_ground_net(nn) or nn in excluded_signal_nets:
+            continue
+        default_v = 12.0 if ic_kind == "regulator" else 5.0
+        v_val = _infer_stability_rail_voltage(nn, default_vin=default_v)
+        volts = v_val if (v_val is not None and v_val > 0) else default_v
+        opamp_rails[nn] = volts
+        _add_dc_source(nn, pin.spice_node or nn, volts)
+
+    for pin in vneg_pins:
+        nn = pin.net_name
+        if not nn or is_ground_net(nn) or nn in excluded_signal_nets:
+            continue
+        v_val = _infer_stability_rail_voltage(nn, default_vin=-5.0)
+        volts = v_val if (v_val is not None and v_val < 0) else -5.0
+        opamp_rails[nn] = volts
+        _add_dc_source(nn, pin.spice_node or nn, volts)
+
+    # 2. Other supply-like nets in the schematic (excluding output, feedback, & control nets)
     default_vin = 12.0 if ic_kind == "regulator" else 5.0
     for net_name, net_obj in sorted(schematic.nets.items()):
-        if net_obj.is_ground or net_name in driven_nets or net_name == out_net:
+        if net_obj.is_ground or net_name in driven_nets or net_name in excluded_signal_nets:
             continue
         if ic_kind == "opamp" and net_name.upper() in {"VIN", "VSIG_IN", "IN", "SIG_IN"}:
             continue
-        inferred_volts = _infer_rail_voltage(net_name, default_vin=default_vin)
+        inferred_volts = _infer_stability_rail_voltage(net_name, default_vin=default_vin)
         if inferred_volts is not None:
-            stimuli.append(
-                StimulusSpec(
-                    name=f"V_{net_name}",
-                    node_pos=net_obj.spice_node,
-                    node_neg="0",
-                    kind="dc",
-                    params={"dc": inferred_volts},
-                )
-            )
-            driven_nets.add(net_name)
+            _add_dc_source(net_name, net_obj.spice_node or net_name, inferred_volts)
 
-    # 3. Signal input DC bias for op-amp stages (so the op-amp sits in its linear region)
+    # 3. Signal input DC bias for op-amp stages (so the op-amp sits cleanly in its linear region)
     if ic_kind == "opamp":
         has_neg = any(v < 0 for v in opamp_rails.values())
         v_pos = max((v for v in opamp_rails.values() if v > 0), default=5.0)
-        dc_bias = 0.0 if has_neg else round(min(v_pos * 0.4, 1.5), 3)
+        v_neg = min((v for v in opamp_rails.values() if v < 0), default=0.0)
+
+        if has_neg:
+            v_out_target = round(0.5 * (v_pos + v_neg), 3)
+        else:
+            # Keep single-supply output comfortably inside both rail-to-rail and LM358/NE5532 headroom
+            v_out_target = round(min(v_pos * 0.4, max(1.5, v_pos - 1.8)), 3)
+
+        eff_noninv_net = noninv_net
+        if not eff_noninv_net:
+            _, _, found_noninv = _find_ic_pins(target_comp, "opamp", schematic=schematic)
+            if found_noninv and found_noninv.net_name:
+                eff_noninv_net = found_noninv.net_name
 
         in_net: str | None = None
         for pref in ("VIN", "VSIG_IN", "IN", "SIG_IN"):
             for nn in schematic.nets:
-                if nn.upper() == pref and nn != out_net and nn not in driven_nets:
+                if nn.upper() == pref and nn not in excluded_signal_nets and nn not in driven_nets:
                     in_net = nn
                     break
             if in_net:
                 break
 
-        if in_net is None:
-            # Check if IN+ pin is directly connected to an undriven input net
-            _, _, noninv_pin = _find_ic_pins(target_comp, "opamp")
-            if (
-                noninv_pin
-                and noninv_pin.net_name
-                and not is_ground_net(noninv_pin.net_name)
-                and noninv_pin.net_name not in driven_nets
-                and noninv_pin.net_name != out_net
-            ):
-                # Only drive IN+ directly if it has no passive path to another undriven input
-                in_net = noninv_pin.net_name
+        if (
+            in_net is None
+            and eff_noninv_net
+            and not is_ground_net(eff_noninv_net)
+            and eff_noninv_net not in driven_nets
+            and eff_noninv_net not in excluded_signal_nets
+            and not _net_has_rail_divider_bias(schematic, eff_noninv_net, driven_nets)
+        ):
+            if not has_pos_fb:
+                in_net = eff_noninv_net
+            else:
+                # Avoid AC-shorting a positive-feedback bootstrap node; bias an upstream input resistor
+                for comp in schematic.components:
+                    if not _is_resistor(comp) or not _is_simulatable_passive(comp):
+                        continue
+                    pair = _two_pin_nets(comp)
+                    if not pair or eff_noninv_net not in pair:
+                        continue
+                    other = pair[1] if pair[0] == eff_noninv_net else pair[0]
+                    if (
+                        other not in excluded_signal_nets
+                        and other not in driven_nets
+                        and not is_ground_net(other)
+                    ):
+                        in_net = other
+                        break
 
         if in_net and in_net not in driven_nets and not is_ground_net(in_net):
+            dc_gain_est = _estimate_noninv_dc_gain(schematic, out_net, inv_net, driven_nets)
+            dc_bias = round(v_out_target / dc_gain_est, 4)
             in_spice = schematic.nets[in_net].spice_node if in_net in schematic.nets else in_net
-            stimuli.append(
-                StimulusSpec(
-                    name=f"V_{in_net}_BIAS",
-                    node_pos=in_spice,
-                    node_neg="0",
-                    kind="dc",
-                    params={"dc": dc_bias},
-                )
-            )
-            driven_nets.add(in_net)
+            _add_dc_source(in_net, in_spice, dc_bias, suffix="_BIAS")
 
     return stimuli
 
@@ -455,7 +1205,11 @@ def _build_chinese_diagnosis(
     """Build concise Chinese summary and actionable compensation advice."""
     ic_label = f"{target_ic}（{target_ic_value}）" if target_ic_value else target_ic
     if status == "UNCONVERGED" or phase_margin_deg is None:
-        reason = error or "在扫频范围内未检测到有效 0 dB 环路增益穿越点（可能处于开环或直流偏置饱和状态）。"
+        reason = (
+            _translate_ngspice_error_zh(error)
+            if error
+            else "在扫频范围内未检测到有效 0 dB 环路增益穿越点（可能处于开环或直流偏置饱和状态）。"
+        )
         summary = f"目标芯片 {ic_label} 在断点 {break_node or '未知'} 的 AC 环路稳定性仿真未获得有效裕度：{reason}"
         rec = (
             "请检查反馈闭环连线是否完整、芯片供电轨与直流工作点偏置是否处于线性区，"
@@ -594,12 +1348,13 @@ def render_bode_svg(result: LoopStabilityResult) -> str:
     title_text = f"开环波特图 (Bode) — {title_ic} · 断点: {result.break_node or '—'}"
 
     if not freqs or not mags or not phases:
+        err_zh = _translate_ngspice_error_zh(result.error) if result.error else "仿真未收敛"
         return (
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {width} 180" '
             'width="100%" style="max-width:860px;display:block;font-family:\'PingFang SC\',\'Microsoft YaHei\',sans-serif;">'
             f'<rect x="0" y="0" width="{width}" height="180" rx="10" fill="#0b1220" stroke="#334155"/>'
             f'<text x="24" y="42" fill="#f8fafc" font-size="15" font-weight="700">{html.escape(title_text)}</text>'
-            f'<text x="24" y="96" fill="#f87171" font-size="13">暂无有效 AC 波特图数据（{html.escape(result.error or "仿真未收敛")}）</text>'
+            f'<text x="24" y="96" fill="#f87171" font-size="13">暂无有效 AC 波特图数据（{html.escape(err_zh)}）</text>'
             "</svg>"
         )
 
@@ -677,9 +1432,12 @@ def render_bode_svg(result: LoopStabilityResult) -> str:
     # Magnitude horizontal gridlines
     mag_step = 20.0 if (m_max - m_min) <= 140.0 else 40.0
     m_tick = m_min
+    drew_zero_line = False
     while m_tick <= m_max + 1e-6:
         gy = _y_mag(m_tick)
         is_zero = abs(m_tick) < 1e-6
+        if is_zero:
+            drew_zero_line = True
         stroke = "#f59e0b" if is_zero else "#1e293b"
         dash = ' stroke-dasharray="6,4"' if is_zero else ""
         sw = "1.4" if is_zero else "1"
@@ -689,13 +1447,19 @@ def render_bode_svg(result: LoopStabilityResult) -> str:
             f'<text x="{pad_l - 8}" y="{gy + 4:.1f}" text-anchor="end" fill="{lbl_color}" font-size="11">{m_tick:.0f}</text>'
         )
         m_tick += mag_step
+    if not drew_zero_line and m_min <= 0.0 <= m_max:
+        gy = _y_mag(0.0)
+        parts.append(f'<line x1="{pad_l}" y1="{gy:.1f}" x2="{pad_l + plot_w}" y2="{gy:.1f}" stroke="#f59e0b" stroke-width="1.4" stroke-dasharray="6,4"/>')
 
     # Phase horizontal gridlines
     p_step = 45.0 if (p_max - p_min) <= 270.0 else 90.0
     p_tick = p_min
+    drew_m180_line = False
     while p_tick <= p_max + 1e-6:
         gy = _y_ph(p_tick)
         is_warn = abs(p_tick + 180.0) < 1e-6
+        if is_warn:
+            drew_m180_line = True
         stroke = "#f87171" if is_warn else "#1e293b"
         dash = ' stroke-dasharray="6,4"' if is_warn else ""
         sw = "1.5" if is_warn else "1"
@@ -705,6 +1469,9 @@ def render_bode_svg(result: LoopStabilityResult) -> str:
             f'<text x="{pad_l - 8}" y="{gy + 4:.1f}" text-anchor="end" fill="{lbl_color}" font-size="11">{p_tick:.0f}°</text>'
         )
         p_tick += p_step
+    if not drew_m180_line and p_min <= -180.0 <= p_max:
+        gy = _y_ph(-180.0)
+        parts.append(f'<line x1="{pad_l}" y1="{gy:.1f}" x2="{pad_l + plot_w}" y2="{gy:.1f}" stroke="#f87171" stroke-width="1.5" stroke-dasharray="6,4"/>')
 
     y_m180 = _y_ph(-180.0)
     y_0db = _y_mag(0.0)
@@ -844,17 +1611,48 @@ def render_bode_svg(result: LoopStabilityResult) -> str:
         )
         _emit_badge(gm_rect, gm_label, "#fb923c", 11.0)
 
-    # Explicit 0 dB reference label (dodging placed fc/GM badges)
+    def _ref_line_candidates(
+        y_line: float,
+        label_w: float,
+        panel_top: float,
+        panel_bot: float,
+        box_h: float,
+    ) -> list[tuple[float, float]]:
+        """Build non-clamping above/below candidate coordinates for a horizontal reference line label.
+
+        When ``y_line`` sits near ``panel_top`` (e.g. all-negative magnitude curves where
+        ``y_0db - mag_top < 22``), above-line placement would clamp back down onto the dashed line,
+        so below-line candidates (text baseline at ``y_line + 14``) are emitted exclusively first.
+        """
+        x_right = pad_l + plot_w - 6.0 - label_w
+        x_left = pad_l + 6.0
+        y_above = y_line - box_h - 3.0
+        y_below = y_line + 2.0  # text baseline = y_below + 12.0 = y_line + 14.0
+        above_fits = y_above >= panel_top + 4.0 and (y_line - panel_top) >= 18.0
+        below_fits = y_below + box_h <= panel_bot - 4.0
+
+        cands: list[tuple[float, float]] = []
+        if above_fits and below_fits:
+            cands = [
+                (x_right, y_above),
+                (x_right, y_below),
+                (x_left, y_below),
+                (x_left, y_above),
+            ]
+        elif below_fits:
+            cands = [(x_right, y_below), (x_left, y_below)]
+        elif above_fits:
+            cands = [(x_right, y_above), (x_left, y_above)]
+        else:
+            cands = [(x_right, y_below), (x_left, y_below)]
+        return cands
+
+    # Explicit 0 dB reference label (dodging placed fc/GM badges and never overlapping the dashed line)
     ref_0db = "0 dB 基准线"
     ref_0db_w = _estimate_svg_text_width(ref_0db, 11.0) + 4.0
     ref_h = 15.0
     ref_0db_rect = _place_svg_box(
-        [
-            (pad_l + plot_w - 6.0 - ref_0db_w, y_0db - ref_h - 2.0),
-            (pad_l + plot_w - 6.0 - ref_0db_w, y_0db + 3.0),
-            (pad_l + 6.0, y_0db + 3.0),
-            (pad_l + 6.0, y_0db - ref_h - 2.0),
-        ],
+        _ref_line_candidates(y_0db, ref_0db_w, mag_top, mag_bot, ref_h),
         ref_0db_w,
         ref_h,
         pad_l + 4.0,
@@ -868,16 +1666,11 @@ def render_bode_svg(result: LoopStabilityResult) -> str:
         f'fill="#fbbf24" font-size="11" font-weight="600">{ref_0db}</text>'
     )
 
-    # Explicit -180° warning label (dodging placed PM badge)
+    # Explicit -180° warning label (dodging placed PM badge and never overlapping the dashed line)
     ref_m180 = "-180° 警戒线"
     ref_m180_w = _estimate_svg_text_width(ref_m180, 11.0) + 4.0
     ref_m180_rect = _place_svg_box(
-        [
-            (pad_l + plot_w - 6.0 - ref_m180_w, y_m180 - ref_h - 2.0),
-            (pad_l + plot_w - 6.0 - ref_m180_w, y_m180 + 3.0),
-            (pad_l + 6.0, y_m180 - ref_h - 2.0),
-            (pad_l + 6.0, y_m180 + 3.0),
-        ],
+        _ref_line_candidates(y_m180, ref_m180_w, ph_top, ph_bot, ref_h),
         ref_m180_w,
         ref_h,
         pad_l + 4.0,
@@ -937,18 +1730,19 @@ def analyze_loop_stability(
         res.svg_bode = render_bode_svg(res)
         return res
 
-    # Extract analog subcircuit when analyzing a large multi-module board
-    work_sch = schematic
-    if len(schematic.components) > 25:
-        sub = extract_analog_subcircuit(schematic, seed_designators=[comp.designator], max_hops=3)
-        if sub.components and sub.get_component(comp.designator) is not None:
-            work_sch = sub
+    # Extract focused analog subcircuit when analyzing a large multi-module board
+    work_sch = _extract_stability_subcircuit(schematic, comp, ic_kind, max_hops=3)
 
     work_sch = work_sch.model_copy(deep=True)
     target_comp = work_sch.get_component(comp.designator)
     assert target_comp is not None
 
-    inv_pin, out_pin, noninv_pin = _find_ic_pins(target_comp, ic_kind)
+    pinout: _OpampPinout | None = None
+    if ic_kind == "opamp":
+        pinout = _resolve_opamp_pins(target_comp, schematic=work_sch)
+        inv_pin, out_pin, noninv_pin = pinout.inv_pin, pinout.out_pin, pinout.noninv_pin
+    else:
+        inv_pin, out_pin, noninv_pin = _find_ic_pins(target_comp, ic_kind, schematic=work_sch)
     if inv_pin is None and out_pin is None:
         err = f"芯片 {target_comp.designator} 缺少可识别的反馈输入引脚（IN-/FB）与输出引脚（OUT）。"
         res = LoopStabilityResult(
@@ -992,9 +1786,11 @@ def analyze_loop_stability(
     )
 
     # Choose optimal break mode:
-    # - Prefer breaking at IN-/FB (preserves Rout*Cload pole & maximizes Zin >> Zout accuracy)
-    # - Break at OUT when positive feedback exists (opens both negative & positive loops simultaneously)
-    #   or when the user explicitly requests breaking at out_net, or when no IN-/FB pin exists.
+    # - Break at OUT when positive feedback exists (opens both negative & positive loops simultaneously),
+    #   or for multi-channel (8-pin dual / 14-pin quad) op-amps with a valid closed feedback path
+    #   (OUT -> passive feedback -> IN-), or when the user explicitly requests breaking at out_net,
+    #   or when no IN-/FB pin exists.
+    # - Otherwise prefer breaking at IN-/FB (preserves Rout*Cload pole & maximizes Zin >> Zout accuracy).
     break_mode: BreakMode = "feedback_input"
     if break_node:
         bn_up = break_node.strip().upper()
@@ -1008,7 +1804,15 @@ def analyze_loop_stability(
         elif out_pin:
             break_mode = "output_pin"
     else:
-        if has_pos_fb and out_pin is not None:
+        prefer_multi_out = (
+            ic_kind == "opamp"
+            and pinout is not None
+            and pinout.is_multi_channel
+            and out_pin is not None
+            and inv_pin is not None
+            and _has_passive_path(work_sch, out_net, inv_net, require_valid_values=True)
+        )
+        if (has_pos_fb and out_pin is not None) or prefer_multi_out:
             break_mode = "output_pin"
         elif inv_pin is not None:
             break_mode = "feedback_input"
@@ -1018,6 +1822,20 @@ def analyze_loop_stability(
     # Collect topology hints before mutating pins
     cap_loads = _detect_output_capacitive_load(work_sch, out_net)
     fb_resistor = _find_feedback_resistor(work_sch, out_net, inv_net)
+
+    # Build pure-DC bias stimuli before mutating the broken IC pin so closed-loop gain estimation
+    # sees the true feedback network.
+    stimuli = _build_dc_bias_stimuli(
+        work_sch,
+        target_comp,
+        ic_kind,
+        out_net,
+        inv_net=inv_net,
+        noninv_net=noninv_net,
+        vpos_pin=pinout.vpos_pin if pinout else None,
+        vneg_pin=pinout.vneg_pin if pinout else None,
+        has_pos_fb=has_pos_fb,
+    )
 
     # Mutate the chosen IC pin in the cloned schematic & prepare loop-breaker SPICE cards
     if break_mode == "feedback_input" and inv_pin is not None:
@@ -1050,30 +1868,67 @@ def analyze_loop_stability(
             f"V_LOOP_AC {_SRC_NODE} 0 DC 0 AC 1\n"
         )
 
-    stimuli = _build_dc_bias_stimuli(work_sch, target_comp, ic_kind, out_net)
     resolved = resolve_models(work_sch)
     runner = NgspiceRunner()
 
-    request = SimulationRequest(
-        sim_type="ac",
-        ac_fstart=f_start_hz,
-        ac_fstop=f_stop_hz,
-        ac_points_per_dec=points_per_dec,
-        stimuli=stimuli,
-        probe_nodes=[ret_probe, inj_probe],
-    )
+    def _run_ac_sweep(
+        stop_hz: float,
+    ) -> tuple[
+        str,
+        str | None,
+        list[float],
+        list[float],
+        list[float],
+    ]:
+        req = SimulationRequest(
+            sim_type="ac",
+            ac_fstart=f_start_hz,
+            ac_fstop=stop_hz,
+            ac_points_per_dec=points_per_dec,
+            stimuli=stimuli,
+            probe_nodes=[ret_probe, inj_probe],
+        )
+        built_nl = runner.build_netlist(work_sch, resolved, req)
+        if "* --- Stimuli ---" in built_nl:
+            built_nl = built_nl.replace("* --- Stimuli ---", breaker_cards + "* --- Stimuli ---", 1)
+        elif ".control" in built_nl:
+            built_nl = built_nl.replace(".control", breaker_cards + ".control", 1)
+        else:
+            built_nl = breaker_cards + built_nl
 
-    netlist = runner.build_netlist(work_sch, resolved, request)
-    if "* --- Stimuli ---" in netlist:
-        netlist = netlist.replace("* --- Stimuli ---", breaker_cards + "* --- Stimuli ---", 1)
-    elif ".control" in netlist:
-        netlist = netlist.replace(".control", breaker_cards + ".control", 1)
-    else:
-        netlist = breaker_cards + netlist
+        sim_out = runner.run_netlist(built_nl, req)
+        final_nl = sim_out.netlist or built_nl
+        if not sim_out.ok or not sim_out.x_values:
+            return final_nl, _translate_ngspice_error_zh(sim_out.error), [], [], []
 
-    sim_res = runner.run_netlist(netlist, request)
-    if not sim_res.ok or not sim_res.x_values:
-        err = sim_res.error or "ngspice AC 环路仿真未能收敛或未输出有效频响数据。"
+        low_wave = {k.lower(): v for k, v in sim_out.waveforms.items()}
+        ret_mag = low_wave.get(f"v({ret_probe.lower()})_mag_db")
+        ret_ph = low_wave.get(f"v({ret_probe.lower()})_phase_deg")
+        inj_mag = low_wave.get(f"v({inj_probe.lower()})_mag_db")
+        inj_ph = low_wave.get(f"v({inj_probe.lower()})_phase_deg")
+        if not (ret_mag and ret_ph and inj_mag and inj_ph):
+            return (
+                final_nl,
+                f"未在 ngspice 输出中找到断点探测向量 v({ret_probe}) / v({inj_probe})。",
+                [],
+                [],
+                [],
+            )
+
+        n_pts = min(len(sim_out.x_values), len(ret_mag), len(ret_ph), len(inj_mag), len(inj_ph))
+        sw_freqs = [float(sim_out.x_values[i]) for i in range(n_pts)]
+        sw_mag = [round(ret_mag[i] - inj_mag[i], 4) for i in range(n_pts)]
+        # Open-loop gain T(jw) = -V_ret / V_inj -> add +180° to (ph_ret - ph_inj), wrap to (-180, 180], then unwrap
+        raw_ph = [
+            ((ret_ph[i] - inj_ph[i] + 180.0 + 180.0) % 360.0) - 180.0
+            for i in range(n_pts)
+        ]
+        sw_ph = [round(p, 3) for p in _unwrap_phase_deg(raw_ph)]
+        return final_nl, None, sw_freqs, sw_mag, sw_ph
+
+    effective_f_stop = f_stop_hz
+    netlist, sweep_err, freqs, mag_db, phase_deg = _run_ac_sweep(effective_f_stop)
+    if sweep_err is not None:
         res = LoopStabilityResult(
             ok=False,
             status="UNCONVERGED",
@@ -1084,10 +1939,10 @@ def analyze_loop_stability(
             break_pin=chosen_pin_label,
             break_mode=break_mode,
             f_start_hz=f_start_hz,
-            f_stop_hz=f_stop_hz,
+            f_stop_hz=effective_f_stop,
             points_per_dec=points_per_dec,
-            netlist=sim_res.netlist or netlist,
-            error=err,
+            netlist=netlist,
+            error=sweep_err,
         )
         res.summary_zh, res.recommendation_zh = _build_chinese_diagnosis(
             status="UNCONVERGED",
@@ -1100,63 +1955,34 @@ def analyze_loop_stability(
             gain_margin_db=None,
             cap_loads=cap_loads,
             fb_resistor=fb_resistor,
-            error=err,
+            error=sweep_err,
         )
         res.svg_bode = render_bode_svg(res)
         return res
-
-    low_wave = {k.lower(): v for k, v in sim_res.waveforms.items()}
-    ret_mag = low_wave.get(f"v({ret_probe.lower()})_mag_db")
-    ret_ph = low_wave.get(f"v({ret_probe.lower()})_phase_deg")
-    inj_mag = low_wave.get(f"v({inj_probe.lower()})_mag_db")
-    inj_ph = low_wave.get(f"v({inj_probe.lower()})_phase_deg")
-
-    if not (ret_mag and ret_ph and inj_mag and inj_ph):
-        err = f"未在 ngspice 输出中找到断点探测向量 v({ret_probe}) / v({inj_probe})。"
-        res = LoopStabilityResult(
-            ok=False,
-            status="UNCONVERGED",
-            target_ic=target_comp.designator,
-            target_ic_value=target_comp.value,
-            ic_kind=ic_kind,
-            break_node=chosen_break_net,
-            break_pin=chosen_pin_label,
-            break_mode=break_mode,
-            f_start_hz=f_start_hz,
-            f_stop_hz=f_stop_hz,
-            points_per_dec=points_per_dec,
-            netlist=sim_res.netlist or netlist,
-            error=err,
-        )
-        res.summary_zh, res.recommendation_zh = _build_chinese_diagnosis(
-            status="UNCONVERGED",
-            target_ic=res.target_ic,
-            target_ic_value=res.target_ic_value,
-            break_node=res.break_node,
-            dc_gain_db=None,
-            crossover_hz=None,
-            phase_margin_deg=None,
-            gain_margin_db=None,
-            cap_loads=cap_loads,
-            fb_resistor=fb_resistor,
-            error=err,
-        )
-        res.svg_bode = render_bode_svg(res)
-        return res
-
-    n_pts = min(len(sim_res.x_values), len(ret_mag), len(ret_ph), len(inj_mag), len(inj_ph))
-    freqs = [float(sim_res.x_values[i]) for i in range(n_pts)]
-    mag_db = [round(ret_mag[i] - inj_mag[i], 4) for i in range(n_pts)]
-    # Open-loop gain T(jw) = -V_ret / V_inj -> add +180° to (ph_ret - ph_inj), wrap to (-180, 180], then unwrap
-    raw_phase = [
-        ((ret_ph[i] - inj_ph[i] + 180.0 + 180.0) % 360.0) - 180.0
-        for i in range(n_pts)
-    ]
-    phase_deg = [round(p, 3) for p in _unwrap_phase_deg(raw_phase)]
 
     dc_gain_db, crossover_hz, phase_margin_deg, gain_margin_db, phase_crossover_hz = _extract_stability_metrics(
         freqs, mag_db, phase_deg
     )
+
+    # If a high-GBW op-amp (e.g. 10 MHz NE5532/OPA197) is rolling off cleanly toward 0 dB but
+    # crosses slightly above f_stop_hz (e.g. 10.0002 MHz > 10 MHz), extend the sweep by 1 decade.
+    if (
+        phase_margin_deg is None
+        and dc_gain_db is not None
+        and dc_gain_db > 0.0
+        and mag_db
+        and mag_db[-1] >= 0.0
+        and mag_db[-1] < dc_gain_db - 10.0
+        and effective_f_stop < 1e8
+    ):
+        ext_stop = min(max(effective_f_stop * 10.0, 1e8), 1e9)
+        ext_nl, ext_err, ext_freqs, ext_mag, ext_ph = _run_ac_sweep(ext_stop)
+        if ext_err is None and ext_freqs:
+            effective_f_stop = ext_stop
+            netlist, freqs, mag_db, phase_deg = ext_nl, ext_freqs, ext_mag, ext_ph
+            dc_gain_db, crossover_hz, phase_margin_deg, gain_margin_db, phase_crossover_hz = (
+                _extract_stability_metrics(freqs, mag_db, phase_deg)
+            )
 
     if phase_margin_deg is None:
         status: StabilityStatus = "UNCONVERGED"
@@ -1195,14 +2021,14 @@ def analyze_loop_stability(
         gain_margin_db=gain_margin_db,
         phase_crossover_hz=phase_crossover_hz,
         f_start_hz=f_start_hz,
-        f_stop_hz=f_stop_hz,
+        f_stop_hz=effective_f_stop,
         points_per_dec=points_per_dec,
         frequencies_hz=freqs,
         magnitude_db=mag_db,
         phase_deg=phase_deg,
         recommendation_zh=recommendation_zh,
         summary_zh=summary_zh,
-        netlist=sim_res.netlist or netlist,
+        netlist=netlist,
         error=None if status != "UNCONVERGED" else "未检测到 0 dB 环路增益穿越点",
     )
     result.svg_bode = render_bode_svg(result)
@@ -1263,6 +2089,15 @@ def render_stability_html(
     }.get(result.ic_kind, "模拟闭环器件")
 
     svg_html = result.svg_bode or render_bode_svg(result)
+    summary_text = result.summary_zh.strip()
+    if not summary_text:
+        summary_text = _translate_ngspice_error_zh(result.error)
+    elif not _CJK_RE.search(summary_text):
+        summary_text = _translate_ngspice_error_zh(summary_text)
+    recommendation_text = result.recommendation_zh.strip() or (
+        "请检查反馈闭环连线是否完整、芯片供电轨与直流工作点偏置是否处于线性区，"
+        "或适当拓宽扫频区间后重新运行环路稳定性分析。"
+    )
 
     return f"""<!DOCTYPE html>
 <html lang="zh-CN">
@@ -1318,9 +2153,9 @@ def render_stability_html(
 
   <h2>2. 稳定性诊断与工程补偿建议</h2>
   <div class="card">
-    <p><strong>综合结论：</strong>{esc(result.summary_zh)}</p>
+    <p><strong>综合结论：</strong>{esc(summary_text)}</p>
     <div class="advice">
-      <strong>工程补偿建议：</strong>{esc(result.recommendation_zh)}
+      <strong>工程补偿建议：</strong>{esc(recommendation_text)}
     </div>
   </div>
 

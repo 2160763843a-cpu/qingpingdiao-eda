@@ -12,7 +12,11 @@ from .schemas import (
     MultiRailPdnResult,
     PdnImpedanceResult,
     ThermalAuditResult,
+    ThermalComponentResult,
 )
+
+_THERMAL_COLLAPSE_THRESHOLD = 25
+_THERMAL_PRIMARY_TOP_N = 20
 
 
 def _status_badge_html(status: DomainStatus) -> str:
@@ -122,9 +126,8 @@ def render_multidomain_html(
     # --- Section 1: Thermal ---
     thermal_section = ""
     if thermal is not None:
-        t_rows: list[str] = []
-        for item in thermal.components:
-            t_rows.append(
+        def _render_thermal_row(item: ThermalComponentResult) -> str:
+            return (
                 f"<tr>"
                 f"<td><code>{esc(item.designator)}</code></td>"
                 f"<td>{esc(cat_zh.get(item.category, item.category))}<div class='sub'>{esc(item.part_name)}</div></td>"
@@ -135,7 +138,55 @@ def render_multidomain_html(
                 f"<td>{esc(item.recommendation)}</td>"
                 f"</tr>"
             )
-        t_body = "".join(t_rows) or '<tr><td colspan="7" class="sub">当前仿真未检测到具备有效功耗数据的发热器件。</td></tr>'
+
+        thermal_thead = """            <thead>
+              <tr>
+                <th>位号</th>
+                <th>器件类型 / 型号</th>
+                <th>封装与热阻</th>
+                <th>实测压降 / 电流 / 功耗</th>
+                <th>估算结温 Tj</th>
+                <th>判定</th>
+                <th>工程优化建议</th>
+              </tr>
+            </thead>"""
+
+        primary_items: list[ThermalComponentResult]
+        tail_items: list[ThermalComponentResult]
+        if len(thermal.components) <= _THERMAL_COLLAPSE_THRESHOLD:
+            primary_items = list(thermal.components)
+            tail_items = []
+        else:
+            top_hot_indices = set(
+                sorted(
+                    range(len(thermal.components)),
+                    key=lambda idx: (-thermal.components[idx].junction_temp_c, idx),
+                )[:_THERMAL_PRIMARY_TOP_N]
+            )
+            primary_items = []
+            tail_items = []
+            for idx, item in enumerate(thermal.components):
+                if item.status != "PASS" or idx in top_hot_indices:
+                    primary_items.append(item)
+                else:
+                    tail_items.append(item)
+
+        t_body = (
+            "".join(_render_thermal_row(item) for item in primary_items)
+            or '<tr><td colspan="7" class="sub">当前仿真未检测到具备有效功耗数据的发热器件。</td></tr>'
+        )
+        thermal_tail_html = ""
+        if tail_items:
+            max_tail_tj = max(item.junction_temp_c for item in tail_items)
+            tail_body = "".join(_render_thermal_row(item) for item in tail_items)
+            thermal_tail_html = f"""
+          <details class="thermal-more">
+            <summary>展开其余 {len(tail_items)} 颗低功耗 PASS 器件明细（最高结温 {max_tail_tj:.1f} °C）</summary>
+            <table>
+{thermal_thead}
+              <tbody>{tail_body}</tbody>
+            </table>
+          </details>"""
 
         degradation_banner_html = ""
         if thermal.degradation_notes:
@@ -209,19 +260,9 @@ def render_multidomain_html(
           {degradation_banner_html}
           {partition_table_html}
           <table>
-            <thead>
-              <tr>
-                <th>位号</th>
-                <th>器件类型 / 型号</th>
-                <th>封装与热阻</th>
-                <th>实测压降 / 电流 / 功耗</th>
-                <th>估算结温 Tj</th>
-                <th>判定</th>
-                <th>工程优化建议</th>
-              </tr>
-            </thead>
+{thermal_thead}
             <tbody>{t_body}</tbody>
-          </table>
+          </table>{thermal_tail_html}
         </div>
         """
 
@@ -425,6 +466,13 @@ def render_multidomain_html(
   code {{ font-family:ui-monospace,SFMono-Regular,Consolas,monospace; background:#0b1220; padding:2px 6px; border-radius:4px; color:#7dd3fc; font-size:12px; }}
   ul.kv {{ margin:6px 0 0 0; padding-left:18px; font-size:13px; }}
   .svg-box {{ margin:12px 0; background:#0b1220; border:1px solid var(--border); border-radius:8px; padding:10px; overflow-x:auto; }}
+  details.thermal-more {{ margin-top:12px; border:1px solid var(--border); border-radius:10px; background:#0b1220; padding:10px 14px; }}
+  details.thermal-more > summary {{ cursor:pointer; font-size:13px; font-weight:600; color:var(--accent); list-style:none; display:flex; align-items:center; gap:8px; user-select:none; }}
+  details.thermal-more > summary::-webkit-details-marker {{ display:none; }}
+  details.thermal-more > summary::before {{ content:"▸"; display:inline-block; transition:transform 0.15s ease; color:var(--accent); }}
+  details.thermal-more[open] > summary::before {{ transform:rotate(90deg); }}
+  details.thermal-more[open] > summary {{ margin-bottom:8px; }}
+  details.thermal-more > summary:hover {{ color:#7dd3fc; }}
   footer {{ margin-top:32px; padding-top:14px; border-top:1px solid var(--border); font-size:12px; color:var(--muted); }}
 </style>
 </head>

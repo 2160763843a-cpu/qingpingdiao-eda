@@ -468,6 +468,18 @@ def _find_signal_input_and_output_nets(
     return in_net, out_net
 
 
+def _rail_stimulus_name(rail_net: str) -> str:
+    """Build a polarity-preserving SPICE voltage source name for a supply rail net.
+
+    Encodes ``+`` as ``_P`` and ``-`` as ``_N`` before stripping punctuation so
+    dual-rail pairs such as ``5V+``/``5V-`` or ``+12V``/``-12V`` never collide.
+    """
+    cleaned = rail_net.strip().replace("+", "_P").replace("-", "_N")
+    cleaned = re.sub(r"[^A-Za-z0-9_]", "_", cleaned)
+    cleaned = re.sub(r"_+", "_", cleaned).strip("_")
+    return f"V_{cleaned}" if cleaned else "V_RAIL"
+
+
 def _build_module_stimuli(
     sub_sch: SchematicModel,
     module: DiscoveredModule,
@@ -477,15 +489,22 @@ def _build_module_stimuli(
     """Infer physically grounded DC/AC stimuli for an extracted subcircuit."""
     stimuli: list[StimulusSpec] = []
     driven_nodes: set[str] = set()
+    used_names: set[str] = set()
     reg_outputs = _find_regulator_output_nets(sub_sch)
     default_vin = 12.0 if (module.category == "power_rail" or reg_outputs) else 5.0
 
     def _add_vsrc(
         name: str, net_name: str, node_pos: str, dc_v: float, *, ac: bool = False
     ) -> None:
+        cand = name
+        suffix = 2
+        while cand.upper() in used_names:
+            cand = f"{name}_{suffix}"
+            suffix += 1
+        used_names.add(cand.upper())
         stimuli.append(
             StimulusSpec(
-                name=name,
+                name=cand,
                 node_pos=node_pos,
                 node_neg="0",
                 kind="ac" if ac else "dc",
@@ -499,15 +518,15 @@ def _build_module_stimuli(
     for rail_net, volts in opamp_rails.items():
         if rail_net not in driven_nodes and not is_ground_net(rail_net):
             node_pos = sub_sch.nets[rail_net].spice_node if rail_net in sub_sch.nets else rail_net
-            _add_vsrc(f"V_{rail_net}", rail_net, node_pos, volts)
+            _add_vsrc(_rail_stimulus_name(rail_net), rail_net, node_pos, volts)
 
     for net_name, net_obj in sorted(sub_sch.nets.items()):
         if net_obj.is_ground or net_name in driven_nodes or net_name in reg_outputs:
             continue
         if module.category in ("voltage_divider", "rc_filter") and net_name in module.seed_nets:
             continue
-        volts = _infer_rail_voltage(net_name, default_vin=default_vin)
-        if volts is None:
+        inferred_volts = _infer_rail_voltage(net_name, default_vin=default_vin)
+        if inferred_volts is None:
             continue
         if module.category in ("opamp_stage", "rc_filter") and net_name.upper() in {
             "VIN",
@@ -515,7 +534,7 @@ def _build_module_stimuli(
             "IN",
         }:
             continue
-        _add_vsrc(f"V_{net_name}", net_name, net_obj.spice_node, volts)
+        _add_vsrc(_rail_stimulus_name(net_name), net_name, net_obj.spice_node, inferred_volts)
 
     in_net, out_net = _find_signal_input_and_output_nets(sub_sch, module, driven_nodes)
 

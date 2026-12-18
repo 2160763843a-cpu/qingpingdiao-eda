@@ -170,7 +170,7 @@ def _select_sch_pages(blocks: list[_DocBlock], board_name: str | None = None) ->
                 selected_sch = d
                 break
     matched = [p for p in sch_pages if p.parent == selected_sch.uuid]
-    return matched if matched else [sch_pages[-1]]
+    return matched if matched else (sch_pages[-1:] if sch_pages else [])
 
 
 def _parse_sch_attrs_by_designator(
@@ -540,9 +540,14 @@ def parse_epro2_project(
             )
         )
 
+    sheet_names = [
+        (page.title.strip() or f"Sheet{idx}")
+        for idx, page in enumerate(sch_pages, start=1)
+    ]
     schematic = SchematicModel(
         project_name=proj_title,
         project_path=str(path),
+        sheets=sheet_names,
         components=components,
         nets=nets_map,
     )

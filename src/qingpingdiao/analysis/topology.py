@@ -91,6 +91,37 @@ _EXPLICIT_QUALIFIED_IO_RAIL_RE = re.compile(
     r"^(?:V_?IN|V_?OUT)[_\-\s](?:DC|PWR|POWER|BAT|BUS|REG|LDO|BUCK|BOOST|SYS|MOT|MAIN|SUP(?:PLY)?)\b",
     re.IGNORECASE,
 )
+_CONTROL_SIGNAL_CORE_TOKENS = (
+    r"KEY|BTN|BUTTON|SW|EN|ENABLE|DIS|SHDN|SHUTDOWN|"
+    r"ON|OFF|OK|GOOD|PGOOD|PG|"
+    r"DET|DETECT|SENS|SENSE|MON|LED|IND|"
+    r"CTRL|CTL|INT|IRQ|RST|RESET|"
+    r"STAT|STATUS|FLAG|FAULT|FLT|"
+    r"PWM|CLK|TX|RX|SDA|SCL"
+)
+_POWER_CONTROL_TOKEN_RE = re.compile(
+    rf"(?:^|[_\-\s/+~!])(?:(?:{_CONTROL_SIGNAL_CORE_TOKENS})|"
+    r"N(?:RST|RESET|EN|SHDN|FAULT|FLT|IRQ|INT|PG|PGOOD|DET))"
+    r"\d*(?:$|[_\-\s/#~])",
+    re.IGNORECASE,
+)
+_POWER_CONTROL_GLUED_RAIL = (
+    r"(?:PWR|POWER|VCC|VDD|AVCC|DVCC|AVDD|DVDD|PVDD|PVCC|"
+    r"VBUS|VBAT|VSYS|VREG|DCBUS|VIN|VOUT|LDO|BUCK|BOOST|PMIC|"
+    r"3V3|3\.3V|5V0?|12V|24V|15V|9V|8V|6V|4V|1V8|1\.8V|2V5|2\.5V|1V2|1V5)"
+)
+_POWER_CONTROL_GLUED_PREFIX = (
+    r"KEY|BTN|BUTTON|EN|ENABLE|DIS|SHDN|SHUTDOWN|"
+    r"OK|GOOD|PGOOD|PG|DET|DETECT|SENS|SENSE|MON|LED|"
+    r"CTRL|CTL|IRQ|RST|RESET|STAT|STATUS|FLAG|FAULT|FLT|PWM|CLK"
+)
+_POWER_CONTROL_GLUED_RE = re.compile(
+    rf"(?:^|[_\-\s/+~!])(?:"
+    rf"{_POWER_CONTROL_GLUED_RAIL}(?:{_CONTROL_SIGNAL_CORE_TOKENS})\d*|"
+    rf"(?:{_POWER_CONTROL_GLUED_PREFIX}){_POWER_CONTROL_GLUED_RAIL}"
+    r")(?:$|[_\-\s/#~])",
+    re.IGNORECASE,
+)
 _EXPLICIT_SIGNAL_NET_RE = re.compile(
     r"(?:^|[_\-\s])(?:"
     r"SW\d*|LX\d*|PWM\d*|GATE\d*|PHASE\d*|PH\d*|CLK\w*|SCL\w*|SDA\w*|"
@@ -340,9 +371,20 @@ def _is_power_ic_pin(comp: SchematicComponent, pin: PinConnection, *, role: str)
     return not _is_ground_name(pin.net_name) and pin.spice_node != "0"
 
 
+def is_power_control_signal_name(net_name: str) -> bool:
+    """Return True when ``net_name`` names a power-control/button/enable/status/bus signal."""
+    clean = (net_name or "").strip()
+    if not clean or _is_ground_name(clean):
+        return False
+    return bool(
+        _POWER_CONTROL_TOKEN_RE.search(clean)
+        or _POWER_CONTROL_GLUED_RE.search(clean)
+    )
+
+
 def _is_explicit_power_rail_name(name: str) -> bool:
     clean = name.strip()
-    if not clean or _is_ground_name(clean):
+    if not clean or _is_ground_name(clean) or is_power_control_signal_name(clean):
         return False
     return bool(
         _EXPLICIT_VOLTAGE_TOKEN_RE.search(clean)
@@ -539,6 +581,9 @@ def is_signal_net_by_topology(schematic: SchematicModel, net_name: str) -> bool:
     if not clean or _is_ground_name(clean):
         return False
 
+    if is_power_control_signal_name(clean):
+        return True
+
     if _is_explicit_power_rail_name(clean):
         return False
 
@@ -575,6 +620,8 @@ def _is_supply_rail(
     if net.is_ground or _is_ground_name(net.name) or _is_ground_name(net.spice_node):
         return False
     name = net.name.strip()
+    if is_power_control_signal_name(name):
+        return False
     if schematic is not None and is_signal_net_by_topology(schematic, name):
         return False
     if net.is_power or _SUPPLY_RAIL_RE.match(name):

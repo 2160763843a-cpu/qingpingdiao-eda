@@ -6,7 +6,12 @@ import re
 
 import numpy as np
 
-from qingpingdiao.analysis.topology import has_power_ic_connection, is_signal_net_by_topology
+from qingpingdiao.analysis.topology import (
+    _is_explicit_power_rail_name,
+    has_power_ic_connection,
+    is_power_control_signal_name,
+    is_signal_net_by_topology,
+)
 from qingpingdiao.eda.epcb2_parser import PcbParasiticModel
 from qingpingdiao.eda.eprj3_parser import is_ground_net
 from qingpingdiao.eda.models import SchematicComponent, SchematicModel
@@ -27,6 +32,31 @@ from .common import (
 )
 from .pdn_svg import _render_multirail_pdn_svg, _render_pdn_svg
 from .schemas import DecouplingCapInfo, DomainStatus, MultiRailPdnResult, PdnImpedanceResult
+
+
+def _build_pdn_cap_advice(c_ideal: float, *, has_anti_res: bool = True) -> str:
+    """Return realistic tiered decoupling capacitor engineering guidance for ``c_ideal`` (Farads)."""
+    peak_lbl = "反谐振峰" if has_anti_res else "阻抗峰"
+    if c_ideal <= 10e-6:
+        return (
+            f"建议在该频段附近并联约 {_format_cap_zh(c_ideal)}（0402/0603 低 ESL MLCC）"
+            f"以压低{peak_lbl}。"
+        )
+    if c_ideal <= 47e-6:
+        return (
+            f"建议在该频段附近并联约 {_format_cap_zh(c_ideal)}（0805/1206 X5R/X7R MLCC）"
+            f"并配合 100 nF（0402/0603）高频去耦电容以压低{peak_lbl}。"
+        )
+    if c_ideal <= 470e-6:
+        return (
+            f"建议在该频段附近并联约 {_format_cap_zh(c_ideal)} 低 ESR 固态/钽/铝电解储能电容 + "
+            f"10 µF（0805/1206）+ 100 nF（0402/0603）多级低 ESL 去耦组合以压低{peak_lbl}。"
+        )
+    return (
+        "建议配置 100–470 µF 低 ESR 铝电解/固态聚合物储能电容 + "
+        "10 µF（0805/1206）+ 100 nF（0402/0603）多级去耦组合"
+        f"（并缩短电源铜箔回路以降低寄生电感 L）以压低{peak_lbl}。"
+    )
 
 
 def _estimate_cap_package_and_esl(comp: SchematicComponent, cap_f: float) -> tuple[str, float]:
@@ -188,7 +218,7 @@ def analyze_pdn_impedance(
         recs.append(
             f"在 {_format_freq_zh(f_peak)} 处检测到{'反谐振峰' if has_anti_res else '阻抗超标'} "
             f"|Z|={_format_ohm_zh(z_peak)}（超过目标限值 {_format_ohm_zh(target_z_ohm)}）。"
-            f"建议在该频段附近并联约 {_format_cap_zh(c_ideal)}（0402/0603 低 ESL MLCC）以压低反谐振峰。"
+            f"{_build_pdn_cap_advice(c_ideal, has_anti_res=has_anti_res)}"
         )
         if pcb_l_nh > 2.0:
             recs.append(
@@ -309,9 +339,11 @@ def discover_power_rails(
     for key, name in canonical_names.items():
         if _AUTO_NET_RE.fullmatch(name) and not (is_power_map.get(key, False) and cap_counts.get(key, 0) > 0):
             continue
+        if is_power_control_signal_name(name):
+            continue
 
         is_pwr = is_power_map.get(key, False)
-        is_core = bool(_CORE_RAIL_RE.search(name))
+        is_core = bool(_CORE_RAIL_RE.search(name) or _is_explicit_power_rail_name(name))
         is_signal = bool(_NON_RAIL_SIGNAL_RE.search(name))
         caps_n = cap_counts.get(key, 0)
         loads_n = len(attached_comps.get(key, set()))
@@ -443,6 +475,7 @@ def analyze_multirail_pdn(
     )
 
 __all__ = [
+    "_build_pdn_cap_advice",
     "_estimate_cap_package_and_esl",
     "_render_multirail_pdn_svg",
     "_render_pdn_svg",
