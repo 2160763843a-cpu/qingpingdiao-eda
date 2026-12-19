@@ -772,14 +772,37 @@ def test_serve_ext_auto_setup_ngspice_behavior(
     assert res_linux.ready is False
     assert prov_calls == []
 
-    # 6. CLI help advertises --auto-setup-ngspice / --no-auto-setup-ngspice
+    # 6. CLI exposes --auto-setup-ngspice / --no-auto-setup-ngspice and wires it end-to-end
+    import typer.main
+
+    click_app = typer.main.get_command(app)
+    serve_cmd = click_app.commands["serve-ext"]  # type: ignore[attr-defined]
+    auto_param = next(p for p in serve_cmd.params if p.name == "auto_setup_ngspice")
+    assert "--auto-setup-ngspice" in auto_param.opts
+    assert "--no-auto-setup-ngspice" in auto_param.secondary_opts
+
     cli_runner = CliRunner()
     help_res = cli_runner.invoke(
         app,
         ["serve-ext", "--help"],
-        env={"NO_COLOR": "1", "COLUMNS": "160", "TERM": "dumb"},
+        env={"NO_COLOR": "1", "COLUMNS": "160", "TERMINAL_WIDTH": "160", "TERM": "dumb"},
     )
     assert help_res.exit_code == 0
-    assert "auto-setup-ngspice" in help_res.output
+    assert "ngspice-47" in help_res.output
+
+    # Passing --no-auto-setup-ngspice through CLI forwards auto_setup=False without starting server
+    seen_auto: list[bool] = []
+    monkeypatch.setattr(
+        cmds,
+        "_ensure_ngspice_for_bridge",
+        lambda *, auto_setup: seen_auto.append(auto_setup) or ready_info,
+    )
+    monkeypatch.setattr(
+        "qingpingdiao.eda.ext_server.serve_extension_bridge",
+        lambda **_kwargs: None,
+    )
+    run_res = cli_runner.invoke(app, ["serve-ext", "--no-auto-setup-ngspice"])
+    assert run_res.exit_code == 0, run_res.output
+    assert seen_auto == [False]
 
 
