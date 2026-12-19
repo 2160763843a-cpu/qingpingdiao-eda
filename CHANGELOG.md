@@ -1,5 +1,12 @@
 # 更新日志（CHANGELOG）
 
+## 1.2.1 (2026-12-19)
+
+### 零门槛首次启动体验、PyPI 持久化内核与文档全面升级
+- **`qpd serve-ext` 启动自动检测并配置 `ngspice-47`**：首次通过 PyPI（`pip install qingpingdiao && qpd serve-ext`）或 `uvx` 启动本地桥接服务时，若本机尚未安装 `ngspice`，Windows 端自动下载并配置内置 `ngspice-47`（支持 `--no-auto-setup-ngspice` 关闭；离线或 Linux/macOS 下优雅降级并给出清晰安装引导），并在启动面板实时显示仿真内核就绪状态与路径。
+- **PyPI / `uvx` 用户级持久化内核目录（`~/.qingpingdiao/tools/ngspice`）**：在非源码仓库环境下（`pip` / `uvx` 安装），`provision_ngspice()` 与 `resolve_ngspice_path()` 改用用户级持久化路径 `~/.qingpingdiao/tools/ngspice`，避免写入只读 `site-packages` 并在执行 `pip install -U qingpingdiao` 升级或切换虚拟环境时保留内核免重复下载（源码开发目录仍优先兼容 `.tools/ngspice`）。
+- **文档体系重构与 PyPI 展示修复**：重构主 `README.md`（前置 30 秒三路径快速上手、统一使用兼容 GitHub 与 PyPI 的绝对链接、刷新插件与扩展广场真机截图、完整保留参赛话题/9 案例复现表/目标验收表），拆分底层验证与全量多厂商矩阵至 `docs/verification.md` 与 `docs/benchmarks.md`，并同步更新 `skills/qingpingdiao/SKILL.md` 与 `.eext` 插件文档及缺内核引导提示。
+
 ## 1.2.0 (2026-12-18)
 
 ### 大板仿真收敛、坐标系精准解析、双电源与多通道运放加固、画布一键改参闭环

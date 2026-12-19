@@ -1,5 +1,11 @@
 # 更新日志（CHANGELOG）
 
+## 1.2.1 (2026-12-19)
+
+### 零门槛首次启动与文档同步
+- **开箱自动配置 `ngspice-47`**：配合 `qingpingdiao v1.2.1` 后端，Windows 用户安装后直接运行 `qpd serve-ext` 即可自动检测并首次下载内置 `ngspice-47`（持久化至 `~/.qingpingdiao/tools/ngspice`，升级后端无需重装）。
+- **缺内核提示优化与文档同步**：插件在 `/health` 检测到 `ngspice_ready=false` 时直接引导运行 `qpd setup-ngspice` 或重启 `qpd serve-ext`；同步更新插件安装文档与版本号。
+
 ## 1.2.0 (2026-12-18)
 
 ### 大板仿真收敛、坐标系精准解析、双电源与多通道运放加固、画布一键改参闭环

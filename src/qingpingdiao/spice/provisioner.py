@@ -12,7 +12,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
-from qingpingdiao.config import project_root, resolve_ngspice_path
+from qingpingdiao.config import default_ngspice_install_dir, resolve_ngspice_path
 
 _VERSION_RE = re.compile(r"ngspice[- ]+([0-9]+(?:\.[0-9]+)*)", re.IGNORECASE)
 # Fallback version for automated Windows SourceForge provisioning when no local ngspice
@@ -63,7 +63,8 @@ def find_ngspice(explicit_path: Path | None = None) -> NgspiceInfo:
     1. ``explicit_path`` (if provided)
     2. ``NGSPICE_PATH`` environment variable
     3. Project-local ``.tools/ngspice/...`` directory
-    4. System ``PATH`` (``ngspice_con``, ``ngspice``)
+    4. User-level ``~/.qingpingdiao/tools/ngspice/...`` directory (PyPI / ``uvx``)
+    5. System ``PATH`` (``ngspice_con``, ``ngspice``)
     """
     candidate: Path | None = None
     if explicit_path is not None:
@@ -144,8 +145,10 @@ def provision_ngspice(
     """Download and extract official Windows ``ngspice`` into ``target_dir``.
 
     On Windows 10/11, uses built-in ``curl -L -A Wget/1.21.4`` and ``tar -xf`` to fetch
-    the official 64-bit ``.7z`` release (default fallback ``44.2``; any installed version
-    such as ``ngspice-47`` is supported and preferred when already available).
+    the official 64-bit ``.7z`` release (default ``47``; any already-installed version
+    is supported and preferred when available). When ``target_dir`` is omitted, installs
+    into ``<repo>/.tools/ngspice`` for source checkouts or ``~/.qingpingdiao/tools/ngspice``
+    for PyPI / ``uvx`` installations.
 
     On Linux/macOS, automated Windows ``.7z`` provisioning is not applicable—install the
     system ``ngspice`` package (e.g. ``sudo apt install ngspice`` or ``brew install ngspice``)
@@ -154,7 +157,7 @@ def provision_ngspice(
     If a working binary already exists in ``target_dir`` (or on ``PATH`` for non-Windows)
     and ``force`` is False, returns it without re-downloading.
     """
-    install_dir = target_dir if target_dir is not None else (project_root() / ".tools" / "ngspice")
+    install_dir = target_dir if target_dir is not None else default_ngspice_install_dir()
 
     if not force and install_dir.exists():
         existing = _locate_extracted_ngspice(install_dir)

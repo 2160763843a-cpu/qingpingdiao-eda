@@ -3,7 +3,7 @@
   "uuid": "a8f1c3e27b4d4a9e91f02b6c5d8e4a19",
   "displayName": "清平调 AI 电路仿真与体检",
   "description": "面向嘉立创EDA专业版的本地 AI 电路体检、多域热/PDN/EMI分析、环路稳定性波特图与工程改版对比插件（由 qpd serve-ext 驱动）",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "publisher": "QingPingDiao",
   "engines": {
     "eda": "^2.2.0"

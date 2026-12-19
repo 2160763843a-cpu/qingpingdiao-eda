@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import secrets
+import sys
 from pathlib import Path
 from typing import Annotated
 
@@ -11,6 +12,7 @@ from rich.table import Table
 
 from qingpingdiao import __version__
 from qingpingdiao.cli.common import _resolve_cli_registry_dir, console
+from qingpingdiao.spice.provisioner import NgspiceInfo, find_ngspice, provision_ngspice
 
 
 def model_import_cmd(
@@ -164,6 +166,50 @@ def model_synth_cmd(
     console.print(tbl)
 
 
+def _ensure_ngspice_for_bridge(*, auto_setup: bool) -> NgspiceInfo:
+    """Verify local ngspice readiness before starting ``qpd serve-ext``.
+
+    On Windows, automatically downloads and provisions built-in ``ngspice-47`` on
+    first launch when ``auto_setup=True`` and no working binary is found. Failures
+    degrade gracefully to a clear warning so the bridge still starts.
+    """
+    info = find_ngspice()
+    if info.ready and info.executable is not None:
+        return info
+
+    if not auto_setup:
+        console.print(
+            "[yellow]未检测到本地 ngspice 仿真内核（已跳过自动配置）。"
+            "请先运行 `qpd setup-ngspice` 或配置 NGSPICE_PATH。[/yellow]"
+        )
+        return info
+
+    if sys.platform == "win32":
+        console.print(
+            "[cyan]首次启动未检测到本地 ngspice 仿真内核，正在自动下载并配置内置 ngspice-47...[/cyan]"
+        )
+        try:
+            provisioned = provision_ngspice()
+        except RuntimeError as exc:
+            console.print(
+                f"[yellow]ngspice 自动配置未成功，将继续启动桥接服务：[/yellow]{exc}\n"
+                "[dim]可稍后手动执行 `qpd setup-ngspice` 或设置环境变量 `NGSPICE_PATH`。[/dim]"
+            )
+            return info
+        exe_str = provisioned.executable.as_posix() if provisioned.executable else "-"
+        console.print(
+            f"[green]ngspice 自动配置完成:[/green] {exe_str} ({provisioned.version})"
+        )
+        return provisioned
+
+    console.print(
+        "[yellow]未检测到本地 ngspice 仿真内核。请先安装系统包"
+        "（macOS: `brew install ngspice` / Ubuntu: `sudo apt install ngspice`）"
+        "或配置 `NGSPICE_PATH` 后重启 `qpd serve-ext`。[/yellow]"
+    )
+    return info
+
+
 def serve_ext_cmd(
     host: Annotated[
         str,
@@ -181,9 +227,18 @@ def serve_ext_cmd(
         str | None,
         typer.Option("--token", help="可选访问令牌鉴权（传入 auto 自动生成随机令牌；留空则免密回环访问）"),
     ] = None,
+    auto_setup_ngspice: Annotated[
+        bool,
+        typer.Option(
+            "--auto-setup-ngspice/--no-auto-setup-ngspice",
+            help="启动时若未检测到 ngspice，自动下载配置内置 ngspice-47（Windows 默认开启）",
+        ),
+    ] = True,
 ) -> None:
     """启动嘉立创EDA专业版 `.eext` 插件本地 HTTP 桥接守护服务。"""
     from qingpingdiao.eda.ext_server import serve_extension_bridge
+
+    ngspice_info = _ensure_ngspice_for_bridge(auto_setup=auto_setup_ngspice)
 
     effective_token: str | None = None
     if token is not None and token.strip():
@@ -195,9 +250,15 @@ def serve_ext_cmd(
         if report_dir is not None
         else (Path.home() / ".qingpingdiao" / "ext_reports").as_posix()
     )
+    ngspice_status = (
+        f"[green]READY[/green] ({ngspice_info.version or 'ngspice'} · {ngspice_info.executable.as_posix()})"
+        if ngspice_info.ready and ngspice_info.executable is not None
+        else "[yellow]MISSING[/yellow] (请运行 `qpd setup-ngspice` 或配置 NGSPICE_PATH)"
+    )
     banner_lines = [
         f"[bold cyan]清平调 · 嘉立创EDA专业版扩展桥接服务[/bold cyan] v{__version__}",
         f"监听地址: [green]http://{host}:{port}[/green] (仅限本机回环安全访问)",
+        f"仿真内核: {ngspice_status}",
         f"报告目录: [cyan]{effective_dir}[/cyan]",
     ]
     if effective_token:

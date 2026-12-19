@@ -318,7 +318,7 @@ async function ensureBridgeReady() {
       );
     }
     if (health.ngspice_ready === false) {
-      showToast('已连接清平调服务，但未检测到 ngspice，请先运行 qpd doctor。', 'warn', 5);
+      showToast('已连接清平调服务，但未检测到 ngspice，请运行 qpd setup-ngspice 或重启 qpd serve-ext。', 'warn', 6);
     }
     if (health.auth_required === true && !cachedAuthToken) {
       const token = await promptInput(

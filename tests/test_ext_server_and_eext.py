@@ -695,3 +695,91 @@ def test_per_project_eco_lookup_and_env_report_dir(
     assert d_proj["changes"][0]["designator"] == "R1"
     assert d_proj["changes"][0]["new_value"] == "1.8k"
 
+
+def test_user_ngspice_dir_resolution_and_default_install_dir(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from qingpingdiao import config as cfg_mod
+
+    fake_home = tmp_path / "home"
+    fake_site_pkg = tmp_path / "site_packages"
+    fake_site_pkg.mkdir(parents=True)
+    user_exe = fake_home / ".qingpingdiao" / "tools" / "ngspice" / "Spice64" / "bin" / "ngspice_con.exe"
+    user_exe.parent.mkdir(parents=True)
+    user_exe.write_bytes(b"fake")
+
+    monkeypatch.delenv("NGSPICE_PATH", raising=False)
+    monkeypatch.setattr(cfg_mod.Path, "home", classmethod(lambda cls: fake_home))
+    monkeypatch.setattr(cfg_mod, "project_root", lambda: fake_site_pkg)
+    monkeypatch.setattr(cfg_mod.shutil, "which", lambda _cmd: None)
+
+    assert cfg_mod.default_ngspice_install_dir() == fake_home / ".qingpingdiao" / "tools" / "ngspice"
+    assert cfg_mod.resolve_ngspice_path() == user_exe
+
+    # Inside a source checkout containing pyproject.toml, repo-local .tools/ngspice is preferred
+    (fake_site_pkg / "pyproject.toml").write_text('[project]\nname = "qingpingdiao"\n', encoding="utf-8")
+    assert cfg_mod.default_ngspice_install_dir() == fake_site_pkg / ".tools" / "ngspice"
+
+
+def test_serve_ext_auto_setup_ngspice_behavior(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from typer.testing import CliRunner
+
+    from qingpingdiao.cli import app
+    from qingpingdiao.cli import ext_and_model_cmds as cmds
+    from qingpingdiao.spice.provisioner import NgspiceInfo
+
+    fake_bin = tmp_path / "ngspice_con.exe"
+    fake_bin.write_bytes(b"fake")
+    ready_info = NgspiceInfo(executable=fake_bin, version="ngspice-47", ready=True)
+    missing_info = NgspiceInfo(executable=None, version="", ready=False)
+
+    # 1. Already ready -> does not call provision_ngspice
+    prov_calls: list[int] = []
+    monkeypatch.setattr(cmds, "find_ngspice", lambda: ready_info)
+    monkeypatch.setattr(cmds, "provision_ngspice", lambda: prov_calls.append(1) or ready_info)
+    assert cmds._ensure_ngspice_for_bridge(auto_setup=True) == ready_info
+    assert prov_calls == []
+
+    # 2. Missing on Windows with auto_setup=True -> provisions automatically
+    monkeypatch.setattr(cmds, "find_ngspice", lambda: missing_info)
+    monkeypatch.setattr(cmds.sys, "platform", "win32")
+    res = cmds._ensure_ngspice_for_bridge(auto_setup=True)
+    assert res == ready_info
+    assert prov_calls == [1]
+
+    # 3. Provisioning error degrades gracefully without crashing
+    def _fail() -> NgspiceInfo:
+        raise RuntimeError("network offline")
+
+    monkeypatch.setattr(cmds, "provision_ngspice", _fail)
+    res_fail = cmds._ensure_ngspice_for_bridge(auto_setup=True)
+    assert res_fail.ready is False
+
+    # 4. Opt-out via auto_setup=False skips provisioning
+    prov_calls.clear()
+    monkeypatch.setattr(cmds, "provision_ngspice", lambda: prov_calls.append(1) or ready_info)
+    res_skip = cmds._ensure_ngspice_for_bridge(auto_setup=False)
+    assert res_skip.ready is False
+    assert prov_calls == []
+
+    # 5. Non-Windows prints guidance without calling Windows .7z provisioner
+    monkeypatch.setattr(cmds.sys, "platform", "linux")
+    res_linux = cmds._ensure_ngspice_for_bridge(auto_setup=True)
+    assert res_linux.ready is False
+    assert prov_calls == []
+
+    # 6. CLI help advertises --auto-setup-ngspice / --no-auto-setup-ngspice
+    cli_runner = CliRunner()
+    help_res = cli_runner.invoke(
+        app,
+        ["serve-ext", "--help"],
+        env={"NO_COLOR": "1", "COLUMNS": "160", "TERM": "dumb"},
+    )
+    assert help_res.exit_code == 0
+    assert "auto-setup-ngspice" in help_res.output
+
+
