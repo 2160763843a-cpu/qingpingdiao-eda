@@ -33,6 +33,11 @@ from .common import (
 from .pdn_svg import _render_multirail_pdn_svg, _render_pdn_svg
 from .schemas import DecouplingCapInfo, DomainStatus, MultiRailPdnResult, PdnImpedanceResult
 
+_GROUND_LIKE_NET_RE = re.compile(
+    r"(?:^|[_\-\s])(?:[ADP]?GND|GROUND|VSS|EARTH|SHIELD)(?:[_\-\s]|$)",
+    re.IGNORECASE,
+)
+
 
 def _build_pdn_cap_advice(c_ideal: float, *, has_anti_res: bool = True) -> str:
     """Return realistic tiered decoupling capacitor engineering guidance for ``c_ideal`` (Farads)."""
@@ -337,6 +342,8 @@ def discover_power_rails(
 
     scored: list[tuple[int, int, int, int, int, str]] = []
     for key, name in canonical_names.items():
+        if _GROUND_LIKE_NET_RE.search(name):
+            continue
         if _AUTO_NET_RE.fullmatch(name) and not (is_power_map.get(key, False) and cap_counts.get(key, 0) > 0):
             continue
         if is_power_control_signal_name(name):
