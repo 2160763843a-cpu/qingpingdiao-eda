@@ -30,6 +30,7 @@ uv run qpd bench \
 ```
 
 仓库已归档历史与最新批次原始物证：
+- **官方直连新增实测（`v1.2.2` · 阿里云百炼 DashScope `qwen3.5-plus`）**：[`benchmarks/results/v1.2.2_official/SUMMARY.md`](../benchmarks/results/v1.2.2_official/SUMMARY.md)
 - **200–385 器件真实开源 `.epro2` 大板（`v0.9.0`）**：[`benchmarks/results/v0.9.0/SUMMARY.md`](../benchmarks/results/v0.9.0/SUMMARY.md) · [`matrix.json`](../benchmarks/results/v0.9.0/matrix.json)
 - **基础 4 套工业级案例（`v0.4.2`）**：[`benchmarks/results/v0.4.2/SUMMARY.md`](../benchmarks/results/v0.4.2/SUMMARY.md) · [`matrix.json`](../benchmarks/results/v0.4.2/matrix.json)
 - **Pro 旗舰复杂压测集 Case 6–9（`v0.4.0`）**：[`benchmarks/results/v0.4.0/SUMMARY.md`](../benchmarks/results/v0.4.0/SUMMARY.md) · [`matrix.json`](../benchmarks/results/v0.4.0/matrix.json) · [`.cir` 网表归档](../benchmarks/results/v0.4.0/netlists/)
@@ -88,6 +89,7 @@ uv run qpd bench \
 | 厂商 | 模型标识 | 接入通道 | Case 1 (LDO+寄生) | Case 2 (Sallen-Key) | Case 3 (MOSFET吸收) | Case 4 (故障拒改) | 通过率 | 平均轮次 | 平均耗时 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **DeepSeek** | `deepseek-chat` | 官方直连 (DeepSeek) | **PASS** (10t) | **PASS** (8t) | **PASS** (6t) | **PASS** (4t) | **4/4 (100%)** | 7.0 | 41.8s |
+| **Alibaba (通义千问 · 官方直连 `v1.2.2`)** | `qwen3.5-plus` | 官方直连 (`dashscope.aliyuncs.com`) | **PASS** (8t) | FAIL (13t) | **PASS** (7t) | **PASS** (4t) | **3/4 (75%)** | 8.0 | 185.0s |
 | **OpenAI** | `dd/gpt-6.1-sol` | OpenAI 兼容网关 (本地统一路由) | **PASS** (13t) | **PASS** (9t) | **PASS** (7t) | **PASS** (5t) | **4/4 (100%)** | 8.5 | 171.3s |
 | **Google (Gemini)** | `ai-studio/gemini-4-hydrogen` | OpenAI 兼容网关 (本地统一路由) | **PASS** (10t) | **PASS** (7t) | **PASS** (8t) | **PASS** (4t) | **4/4 (100%)** | 7.2 | 68.1s |
 | **Moonshot (Kimi)** | `workbuddy/kimi-k3.1-pro` | OpenAI 兼容网关 (本地统一路由) | **PASS** (9t) | **PASS** (8t) | **PASS** (9t) | **PASS** (4t) | **4/4 (100%)** | 7.5 | 106.6s |

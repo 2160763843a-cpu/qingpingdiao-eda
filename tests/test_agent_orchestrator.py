@@ -854,3 +854,85 @@ def test_openai_topology_patch_only_scores_passed_and_eco_applied(tmp_path: Path
     assert result.tool_calls[0].tool_name == "apply_topology_patch_and_verify"
     assert result.tool_calls[0].ok is True
     assert "R_SNUB1" in result.tool_calls[0].result_summary
+
+
+def test_openai_loop_sanitizes_malformed_tool_call_arguments_in_history(tmp_path: Path) -> None:
+    """History assistant.tool_calls[].function.arguments must always remain valid JSON (DashScope strictness)."""
+    project_copy = tmp_path / "rc_filter_demo"
+    shutil.copytree(RC_DEMO_DIR, project_copy)
+
+    turn_state = {"call": 0}
+    seen_history_args: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content.decode("utf-8"))
+        turn_state["call"] += 1
+        if turn_state["call"] == 1:
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [
+                        {
+                            "message": {
+                                "role": "assistant",
+                                "content": None,
+                                "tool_calls": [
+                                    {
+                                        "id": "call_empty",
+                                        "type": "function",
+                                        "function": {"name": "check_environment", "arguments": ""},
+                                    },
+                                    {
+                                        "id": "call_bad",
+                                        "type": "function",
+                                        "function": {
+                                            "name": "inspect_eprj3",
+                                            "arguments": "{not valid json",
+                                        },
+                                    },
+                                ],
+                            }
+                        }
+                    ]
+                },
+            )
+
+        for msg in body["messages"]:
+            if msg.get("role") == "assistant" and msg.get("tool_calls"):
+                for tc in msg["tool_calls"]:
+                    arg_str = tc["function"]["arguments"]
+                    # Must parse cleanly as JSON on subsequent turns
+                    json.loads(arg_str)
+                    seen_history_args.append(arg_str)
+
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "Recovered cleanly after malformed tool arguments.",
+                        }
+                    }
+                ]
+            },
+        )
+
+    provider = ProviderConfig(
+        name="mock-dashscope",
+        model="qwen3.5-plus",
+        base_url="https://dashscope.aliyuncs.com/compatible-mode/v1",
+        api_key_env="DASHSCOPE_API_KEY",
+        protocol="openai",
+    )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        orchestrator = AgentOrchestrator(provider, api_key="sk-mock-key", http_client=client)
+        result = orchestrator.run(str(project_copy), "Inspect the board safely.")
+
+    assert result.ok is True
+    assert result.turns == 2
+    assert len(seen_history_args) == 2
+    assert seen_history_args[0] == "{}"
+    assert "_malformed_raw" in seen_history_args[1]

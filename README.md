@@ -315,7 +315,7 @@ flowchart TB
 | 压测批次 | 测试对象与规模 | 实测厂商与样本 | 全通率 / 总通过率 | 原始归档 |
 | :--- | :--- | :--- | :---: | :--- |
 | **大板真机压测（`v0.9.0`）** | HiFi 功放 (200p) · STM32G4 FOC (334p) · XM_POWER_KIT (385p) 真实 `.epro2` | **11 家唯一厂商**（官方直连 2 家：DeepSeek、豆包；统一网关扩展 9 家）× 3 板 = 33 次 | **10/11 全绿 (90.9%) · 官方直连 2/2 (100%) · 总计 32/33 (97.0%)** | [`v0.9.0/SUMMARY.md`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/benchmarks/results/v0.9.0/SUMMARY.md) |
-| **基础基准兼容（`v0.4.2`）** | Case 1–4 工业级基准（电源寄生 / 有源滤波 / MOSFET 吸收 / 故障拒改） | **11 家唯一厂商**（官方直连 2 家 + 统一网关扩展 9 家）× 4 例 = 44 次 | **10/11 全绿 (90.9%) · 43/44 (97.7%)** | [`v0.4.2/SUMMARY.md`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/benchmarks/results/v0.4.2/SUMMARY.md) |
+| **基础基准兼容（`v0.4.2` + `v1.2.2` 官方直连）** | Case 1–4 工业级基准（电源寄生 / 有源滤波 / MOSFET 吸收 / 故障拒改） | **11 家唯一厂商**（官方直连 **3 家**：DeepSeek、阿里云百炼 `qwen3.5-plus`、字节豆包；统一网关扩展 8 家） | **10/11 全绿 (90.9%) · 官方直连新增 `qwen3.5-plus` 3/4 (75%)** | [`v0.4.2/SUMMARY.md`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/benchmarks/results/v0.4.2/SUMMARY.md) · [`v1.2.2_official`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/benchmarks/results/v1.2.2_official/SUMMARY.md) |
 | **Pro 旗舰压测（`v0.4.0`）** | Case 6–9（28–40 器件 + 2/4 层 PCB + 真机立创工程） | DeepSeek 官方直连 × 4 例 | **4/4 (100%，平均 8.5 轮 / 59.32s)** | [`v0.4.0/SUMMARY.md`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/benchmarks/results/v0.4.0/SUMMARY.md) |
 | **引擎物理收敛（`v1.2.0`）** | 纯原理图 `.epro2` 解析 + 电源域分区热-电仿真 + 多通道运放稳定性 | 确定性纯物理引擎（零 LLM） | 纯原理图引脚匹配 **91%–100%** · 三大板热收敛 **23/23 轨** · 稳定性 **4/4 PASS** | [`CHANGELOG.md`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/CHANGELOG.md) |
 

@@ -359,10 +359,31 @@ class AgentOrchestrator:
                 final_answer = text
                 return final_answer, turn, None
 
+            sanitized_calls: list[dict[str, Any]] = []
+            for call in tool_calls:
+                call_copy = dict(call)
+                fn_raw = call_copy.get("function")
+                if isinstance(fn_raw, dict):
+                    fn_copy = dict(fn_raw)
+                    raw_arg = fn_copy.get("arguments")
+                    if raw_arg is None or raw_arg == "":
+                        fn_copy["arguments"] = "{}"
+                    elif isinstance(raw_arg, dict):
+                        fn_copy["arguments"] = json.dumps(raw_arg, ensure_ascii=False)
+                    elif isinstance(raw_arg, str):
+                        try:
+                            json.loads(raw_arg)
+                        except json.JSONDecodeError:
+                            fn_copy["arguments"] = json.dumps(
+                                {"_malformed_raw": raw_arg[:200]}, ensure_ascii=False
+                            )
+                    call_copy["function"] = fn_copy
+                sanitized_calls.append(call_copy)
+
             assistant_msg: dict[str, Any] = {
                 "role": "assistant",
                 "content": message.get("content"),
-                "tool_calls": tool_calls,
+                "tool_calls": sanitized_calls,
             }
             if message.get("reasoning_content") is not None:
                 assistant_msg["reasoning_content"] = message["reasoning_content"]
