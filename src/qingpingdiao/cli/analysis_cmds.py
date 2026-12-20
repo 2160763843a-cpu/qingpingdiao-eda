@@ -156,6 +156,17 @@ def audit_cmd(
         risk_tbl.add_row("[green]PASS[/green]", "全板未发现显著电气风险", "-", "-")
     console.print(risk_tbl)
 
+    action_cmds = [
+        (r.severity, r.title, r.action_command)
+        for r in report.risks
+        if r.action_command
+    ]
+    if action_cmds:
+        console.print("[bold green]可直接复制的建议修复命令:[/bold green]")
+        for idx, (sev, title, cmd) in enumerate(action_cmds, start=1):
+            console.print(f"  {idx}. [{sev}] {title}:")
+            console.print(f"     {cmd}", soft_wrap=True)
+
 
 def fw_cal_cmd(
     project_path: Annotated[Path, typer.Argument(help="工程目录、.eprj3、.epro2 或 .esch2 文件路径")],

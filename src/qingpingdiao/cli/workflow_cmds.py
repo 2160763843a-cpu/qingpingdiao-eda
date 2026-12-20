@@ -26,6 +26,7 @@ from qingpingdiao.analysis import (
     write_html_report,
 )
 from qingpingdiao.cli.common import (
+    _build_default_ac_stimuli,
     _load_dotenv_if_present,
     _load_schematic_with_subcircuit,
     _save_verified_eco_best_effort,
@@ -35,7 +36,6 @@ from qingpingdiao.eda import apply_parameter_updates
 from qingpingdiao.spice import (
     NgspiceRunner,
     SimulationRequest,
-    StimulusSpec,
     resolve_models,
 )
 
@@ -82,6 +82,10 @@ def tune(
         int,
         typer.Option("--max-hops", min=0, help="子电路 BFS 最大跳数（默认 3，仅在指定种子时生效）"),
     ] = 3,
+    dc_bias: Annotated[
+        float | None,
+        typer.Option("--dc-bias", help="AC 激励直流偏置 (V)；留空时单电源运放电路自动设为 1.5V"),
+    ] = None,
 ) -> None:
     """执行根因定位、E系列/SOA约束参数调优，并可选回写 ECO 与导出 HTML 报告。"""
     if not path.exists():
@@ -130,9 +134,7 @@ def tune(
     probe_nodes = sorted({n for n in (in_node, out_node) if n})
     req = SimulationRequest(
         sim_type="ac",
-        stimuli=[
-            StimulusSpec(name="V1", node_pos=in_node or "VIN", node_neg="0", kind="ac", params={"mag": 1.0})
-        ],
+        stimuli=_build_default_ac_stimuli(model, resolved, in_node or "VIN", dc_bias),
         probe_nodes=probe_nodes,
         ac_points_per_dec=50,
     )
@@ -474,12 +476,12 @@ def bench(
     matrix_table = Table(
         title=f"多厂商模型兼容性矩阵 — Passed Providers: {summary.passed_providers}/{summary.total_providers}"
     )
-    matrix_table.add_column("Provider", style="cyan", no_wrap=True)
-    matrix_table.add_column("Model", style="green")
-    matrix_table.add_column("Case", no_wrap=True)
+    matrix_table.add_column("Provider", style="cyan", overflow="fold")
+    matrix_table.add_column("Model", style="green", min_width=14, overflow="fold")
+    matrix_table.add_column("Case", overflow="fold")
     matrix_table.add_column("Result", style="bold", no_wrap=True)
     matrix_table.add_column("Turns", no_wrap=True)
-    matrix_table.add_column("Duration", no_wrap=True)
+    matrix_table.add_column("Time", no_wrap=True)
     for row in summary.rows:
         badge = "[green]PASS[/green]" if row.passed else "[red]FAIL[/red]"
         matrix_table.add_row(

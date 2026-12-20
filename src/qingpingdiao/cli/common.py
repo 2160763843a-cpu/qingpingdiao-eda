@@ -10,9 +10,103 @@ import typer
 from rich.console import Console
 
 from qingpingdiao.eda import SchematicModel
+from qingpingdiao.spice import StimulusSpec
 from qingpingdiao.spice.subcircuit import extract_analog_subcircuit
 
 console = Console()
+
+
+def _infer_ac_dc_bias(
+    model: SchematicModel,
+    resolved: Any,
+    in_node: str,
+    explicit_dc_bias: float | None = None,
+) -> float:
+    """Infer an appropriate DC bias for default AC stimuli.
+
+    Single-supply op-amp circuits (e.g. LM358 powered by VCC/GND without a negative
+    rail) saturate at the 0 V rail if driven with a 0 V DC AC source, collapsing
+    small-signal open-loop gain. Returning 1.5 V keeps both 3.3 V and 5 V single-supply
+    op-amps cleanly inside their linear active region while leaving passive and
+    dual-supply circuits at 0 V.
+    """
+    if explicit_dc_bias is not None:
+        return float(explicit_dc_bias)
+    if not in_node or in_node.strip().upper() in {"VCC", "VDD", "VBUS", "AVCC", "AVDD"}:
+        return 0.0
+    has_opamp = any(m.part_type == "opamp" for m in resolved.models)
+    if not has_opamp:
+        return 0.0
+    neg_rail_names = {"VEE", "VSS", "AVEE", "AVSS", "VN", "VNEG"}
+    has_neg_rail = any(
+        not net.is_ground
+        and (net_name.strip().upper() in neg_rail_names or net_name.strip().startswith("-"))
+        for net_name, net in model.nets.items()
+    )
+    return 0.0 if has_neg_rail else 1.5
+
+
+def _build_default_ac_stimuli(
+    model: SchematicModel,
+    resolved: Any,
+    in_node: str,
+    explicit_dc_bias: float | None = None,
+) -> list[StimulusSpec]:
+    """Build default AC stimulus plus required DC supply rails for active IC circuits."""
+    stimuli: list[StimulusSpec] = []
+    if not in_node:
+        return stimuli
+
+    inferred_dc = _infer_ac_dc_bias(model, resolved, in_node, explicit_dc_bias)
+    ac_params: dict[str, float | str] = {"mag": 1.0}
+    if inferred_dc != 0.0:
+        ac_params["dc"] = inferred_dc
+    stimuli.append(StimulusSpec(name="V1", node_pos=in_node, node_neg="0", kind="ac", params=ac_params))
+
+    has_active_ic = any(m.part_type in {"opamp", "regulator", "ic", "bjt", "mosfet"} for m in resolved.models)
+    if not has_active_ic:
+        return stimuli
+
+    rail_defaults: dict[str, float] = {
+        "VCC": 5.0,
+        "+5V": 5.0,
+        "5V": 5.0,
+        "VBUS": 5.0,
+        "AVCC": 5.0,
+        "VDD": 3.3,
+        "+3V3": 3.3,
+        "3V3": 3.3,
+        "AVDD": 3.3,
+        "VCC_3V3": 3.3,
+        "+12V": 12.0,
+        "12V": 12.0,
+        "VEE": -5.0,
+        "-5V": -5.0,
+        "-12V": -12.0,
+        "-15V": -15.0,
+    }
+    used_nodes = {in_node.upper()}
+    rail_idx = 0
+    for net_name, net_obj in model.nets.items():
+        if net_obj.is_ground:
+            continue
+        upper = net_name.strip().upper()
+        spice_node = net_obj.spice_node
+        if spice_node.upper() in used_nodes:
+            continue
+        if upper in rail_defaults:
+            rail_idx += 1
+            used_nodes.add(spice_node.upper())
+            stimuli.append(
+                StimulusSpec(
+                    name=f"VSUP{rail_idx}",
+                    node_pos=spice_node,
+                    node_neg="0",
+                    kind="dc",
+                    params={"dc": rail_defaults[upper]},
+                )
+            )
+    return stimuli
 
 
 def _load_dotenv_if_present() -> None:

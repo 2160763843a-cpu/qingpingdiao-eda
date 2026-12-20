@@ -50,7 +50,12 @@ from qingpingdiao.spice import (
 )
 from qingpingdiao.spice.subcircuit import extract_analog_subcircuit
 
-mcp = MCPServer("qingpingdiao")
+_mcp_init_params = inspect.signature(MCPServer.__init__).parameters
+mcp = (
+    MCPServer("qingpingdiao", version=__version__)
+    if "version" in _mcp_init_params
+    else MCPServer("qingpingdiao")
+)
 
 # Per-project session cache keyed by resolved project path so consecutive or multi-project
 # runs never cross-contaminate waveforms, corners, SOA checks, netlists, or ECO diffs.

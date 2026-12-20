@@ -8,6 +8,7 @@ from typing import Annotated
 import typer
 from rich.table import Table
 
+from qingpingdiao import __version__
 from qingpingdiao.analysis import (
     DiagnosticReportData,
     MetricTarget,
@@ -133,7 +134,7 @@ def post_layout_cmd(
     post_ac = runner.run_schematic(model, resolved, req_ac, param_overrides=overrides)
     rep_data = DiagnosticReportData(
         project_name=model.project_name or project_path.stem,
-        goal_summary="v0.3 全链路闭环：多级子系统耦合寻优 + PCB .epcb2 后仿真 + 蒙特卡洛量产良率 + 12-bit ADC/C99 联合波形 + 立创基础库 BOM 选型",
+        goal_summary=f"v{__version__} 全链路闭环：多级子系统耦合寻优 + PCB .epcb2 后仿真 + 蒙特卡洛量产良率 + 12-bit ADC/C99 联合波形 + 立创基础库 BOM 选型",
         passed=opt_res.ok,
         before_metrics=opt_res.before_metrics,
         after_metrics=opt_res.after_metrics,
@@ -153,7 +154,7 @@ def post_layout_cmd(
     )
     written = write_html_report(rep_data, out, netlist_text=post_ac.netlist)
 
-    tbl = Table(title=f"v0.3 Post-Layout & Yield 验收总览 — {model.project_name}")
+    tbl = Table(title=f"Post-Layout & Yield 验收总览 (v{__version__}) — {model.project_name}")
     tbl.add_column("模块", style="cyan")
     tbl.add_column("实测结果", style="green")
     tbl.add_row("原理图规模", f"{len(model.components)} 器件, {len(model.nets)} 网络")

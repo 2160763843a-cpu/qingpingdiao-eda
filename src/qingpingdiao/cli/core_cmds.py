@@ -9,6 +9,7 @@ from rich.table import Table
 
 from qingpingdiao import __version__
 from qingpingdiao.cli.common import (
+    _build_default_ac_stimuli,
     _load_schematic_with_subcircuit,
     _probe_version,
     console,
@@ -75,6 +76,10 @@ def inspect(
     bom: Annotated[
         Path | None,
         typer.Option("--bom", help="可选离线 BOM CSV/TSV 文件路径，用于补全缺失器件参数与立创料号"),
+    ] = None,
+    dc_bias: Annotated[
+        float | None,
+        typer.Option("--dc-bias", help="AC/扫温/蒙特卡洛默认激励直流偏置 (V)；留空时单电源运放电路自动设为 1.5V"),
     ] = None,
 ) -> None:
     """离线解析 .eprj3 / .epro2 / .esch2 原理图并输出器件、网络与静态规则检查摘要。"""
@@ -200,6 +205,10 @@ def sim(
         Path | None,
         typer.Option("--bom", help="可选离线 BOM CSV/TSV 文件路径，用于补全缺失器件参数与立创料号"),
     ] = None,
+    dc_bias: Annotated[
+        float | None,
+        typer.Option("--dc-bias", help="AC/扫温/蒙特卡洛默认激励直流偏置 (V)；留空时单电源运放电路自动设为 1.5V"),
+    ] = None,
 ) -> None:
     """解析原理图、执行三级模型补全并运行 ngspice 仿真。"""
     if not path.exists():
@@ -232,7 +241,7 @@ def sim(
     stimuli: list[StimulusSpec] = []
     if in_node:
         if sim_type in ("ac", "temp_sweep", "monte_carlo"):
-            stimuli.append(StimulusSpec(name="V1", node_pos=in_node, node_neg="0", kind="ac", params={"mag": 1.0}))
+            stimuli.extend(_build_default_ac_stimuli(model, resolved, in_node, dc_bias))
         elif sim_type == "tran":
             stimuli.append(
                 StimulusSpec(
