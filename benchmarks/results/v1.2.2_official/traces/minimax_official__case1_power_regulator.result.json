@@ -1,0 +1,663 @@
+﻿{
+  "ok": true,
+  "provider": "minimax_official",
+  "model": "MiniMax-M4",
+  "project_path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+  "goal": "Simulate the regulated power stage with realistic inductor DCR (L1 22uH) and bulk electrolytic capacitor ESR (C_OUT 100uF), tune R1 (0603, E24) so VOUT reaches 2.0V (±3%) under 5V VIN, verify 0603/0805 SOA derating and -40/25/85C temperature corners, and apply surgical ECO write-back.",
+  "final_answer": "## Diagnostic & ECO Summary — `case1_power_regulator`\n\n**Circuit:** VIN 5 V → C1 10 µF → U1 AMS1117-3.3 → VREG_3V3 → L1 22 µH → VFILT (C_OUT 100 µF + R_LOAD 100 Ω) → R1/R2 divider → VOUT (C3 100 nF)\n\n### 1. Baseline (with realistic parasitics)\nThe netlist already models **L1 DCR = 50 mΩ** and **C_OUT ESR = 150 mΩ** (plus C1 17 mΩ, C3 20 mΩ), so all numbers below include them.\n\n| Node | Measured |\n|---|---|\n| VIN | 5.000 V |\n| VREG_3V3 | 3.2982 V (LDO in regulation, 1.70 V headroom) |\n| VFILT | 3.2965 V |\n| **VOUT** | **1.3186 V → FAIL (−34.07 % vs 2.0 V)** |\n\n**Root cause:** pure divider-ratio error. R1 = 1.5 k with R2 = 1 k gives 0.400·VFILT. Sensitivity ranking confirmed R1 (−3.00 %/%) and R2 (+3.00 %/%) as the only dominant contributors; L1/C_OUT/C1/C3 have zero DC sensitivity. **No fatal topology defects** (no POWER_GND_SHORT, no FLOATING_PIN) → safe for auto-tuning.\n\n### 2. Optimization + Surgical ECO\nIdeal R1 = 648.2 Ω → **E24 snap: R1 = 620 Ω** (single-line edit, `P1.esch2` line 375, backup at `P1.esch2.bak`).\n\n| Metric | Before | After | Target |\n|---|---|---|---|\n| VOUT DC | 1.3186 V | **2.0349 V (+1.74 %)** ✅ | 2.0 V ±3 % |\n| VREG_3V3 | 3.2982 V | 3.2982 V ✅ | 3.3 V ±5 % |\n| VOUT ripple (20 mA step) | — | 1.4 µV steady / 4.19 mV droop | ≤50 mV ✅ |\n| Overshoot | — | 0.061 % ✅ | ≤5 % |\n| Monte Carlo (30 runs) | — | **100 % yield, Cpk 2.21**, σ = 3.93 mV | LSL 1.94 / USL 2.06 |\n\n### 3. SOA derating\n- **R1 (0603)** 2.57 mW vs 60 mW derated — PASS (Tj 85.7 °C @ 85 °C amb, 39.3 °C margin)\n- **R2 (0603)** 4.14 mW vs 60 mW derated — PASS (Tj 86.2 °C, 38.8 °C margin)\n- **R_LOAD (0805)** 108.7 mW vs 75 mW derated — ⚠️ **WARN**: exceeds 60 % derating; Tj = **106.7 °C at 85 °C ambient**. Recommend 1206/0.25 W or copper pour + thermal vias. Left unmodified (out of surgical scope).\n\n### 4. Temperature corners\n−40 °C / 25 °C / 85 °C all yield VOUT = 2.0349 V — **PASS**. Note: the ideal passives and behavioral LDO macro carry no TCR/TCC, so the temperature corners are flat; real drift is instead bounded by the ±5 % passive-tolerance corners (tol_min 2.0350 V / tol_max 2.0350 V, both PASS) and the 100 % MC yield.\n\n### 5. Additional findings (advisory, not auto-applied)\n- **LC post-filter is underdamped:** Q ≈ 2.35 (Z0 0.469 Ω ÷ (DCR+ESR) 0.2 Ω) → **+7.9 dB peaking at ~3.4 kHz** on VFILT. Load-release transient shows 8.25 mV ring (+0.25 %) — benign at this level; an RC snubber would flatten it if a sensitive ADC reference follows.\n- **PDN on VFILT:** Z_peak = 1.86 Ω @ 100 MHz vs 0.5 Ω target (single 100 µF electrolytic, SRF 290 kHz). A ~4.2 nF 0402/0603 MLCC would suppress the ESL-dominated peak.\n\n📄 **Report:** `runs/official_v122_minimax/minimax_official_MiniMax-M4/case1_power_regulator/report.html`",
+  "passed": true,
+  "turns": 15,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "check_environment",
+      "arguments": {},
+      "result_summary": "{\"version\":\"1.2.2\",\"lceda_cli_path\":\"D:/lceda-pro/lceda-pro.EXE\",\"ngspice_path\":\".tools/ngspice/Spice64/bin/ngspice_con.exe\",\"offline_eprj3_ready\":true,\"ngspice_ready\":true}",
+      "ok": true,
+      "duration_ms": 716.11
+    },
+    {
+      "step": 2,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3"
+      },
+      "result_summary": "components=8, nets=5",
+      "ok": true,
+      "duration_ms": 18.97
+    },
+    {
+      "step": 3,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "seed_designators": [
+          "R1",
+          "R2",
+          "R_LOAD",
+          "C3"
+        ],
+        "max_hops": 1
+      },
+      "result_summary": "components=6, nets=4",
+      "ok": true,
+      "duration_ms": 5.93
+    },
+    {
+      "step": 4,
+      "tool_name": "resolve_spice_models",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3"
+      },
+      "result_summary": "{\"models\":[{\"designator\":\"C1\",\"raw_value\":\"10uF\",\"part_type\":\"capacitor\",\"spice_prefix\":\"C\",\"model_name\":\"10u\",\"subckt_or_model_card\":\"\",\"confidence\":\"passive_native\",\"assumptions\":[],\"pin_order\":[\"1\",\"2\"]},{\"designator\":\"U1\",\"raw_value\"...",
+      "ok": true,
+      "duration_ms": 5.25
+    },
+    {
+      "step": 5,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "max_hops": 0,
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "seed_nets": [
+          "VOUT"
+        ]
+      },
+      "result_summary": "components=3, nets=3",
+      "ok": true,
+      "duration_ms": 9.14
+    },
+    {
+      "step": 6,
+      "tool_name": "run_circuit_simulation",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "sim_type": "op",
+        "stimuli": [
+          {
+            "name": "V1",
+            "node_pos": "VIN",
+            "node_neg": "0",
+            "kind": "dc",
+            "params": {
+              "dc": 5.0
+            }
+          }
+        ],
+        "probe_nodes": [
+          "VIN",
+          "VREG_3V3",
+          "VFILT",
+          "VOUT"
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"sim_type\":\"op\",\"netlist\":\"* QingPingDiao SPICE netlist - case1_power_regulator\\n.temp 25\\n* --- Components ---\\nC1 VIN C1_esr 10u\\nR_ESR_C1 C1_esr 0 0.017\\nX_U1 VIN 0 VREG_3V3 X_AMS1117_3V3\\nL1 VREG_3V3 L1_dcr 22u\\nR_DCR_L1 L...",
+      "ok": true,
+      "duration_ms": 73.57
+    },
+    {
+      "step": 7,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "sim_type": "op",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VIN",
+            "params": {
+              "dc": 5.0
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "dc_voltage",
+            "node": "VOUT",
+            "target_value": 2.0,
+            "unit": "V",
+            "tolerance_pct": 3.0
+          },
+          {
+            "name": "dc_voltage",
+            "node": "VREG_3V3",
+            "target_value": 3.3,
+            "unit": "V",
+            "tolerance_pct": 5.0
+          }
+        ],
+        "supply_v": 5.0
+      },
+      "result_summary": "ok=True, metrics=2, topology_findings=0",
+      "ok": true,
+      "duration_ms": 1407.42
+    },
+    {
+      "step": 8,
+      "tool_name": "optimize_circuit",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "series": "E24",
+        "sim_type": "op",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VIN",
+            "params": {
+              "dc": 5.0
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "dc_voltage",
+            "node": "VOUT",
+            "target_value": 2.0,
+            "unit": "V",
+            "tolerance_pct": 3.0
+          },
+          {
+            "name": "dc_voltage",
+            "node": "VREG_3V3",
+            "target_value": 3.3,
+            "unit": "V",
+            "tolerance_pct": 5.0
+          }
+        ],
+        "tunable_designators": [
+          "R1"
+        ]
+      },
+      "result_summary": "ok=True, tuned={'R1': '620'}",
+      "ok": true,
+      "duration_ms": 3536.52
+    },
+    {
+      "step": 9,
+      "tool_name": "apply_eco_and_verify",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "updates": {
+          "R1": 620
+        },
+        "sim_type": "op",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VIN",
+            "params": {
+              "dc": 5.0
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "dc_voltage",
+            "node": "VOUT",
+            "target_value": 2.0,
+            "unit": "V",
+            "tolerance_pct": 3.0
+          },
+          {
+            "name": "dc_voltage",
+            "node": "VREG_3V3",
+            "target_value": 3.3,
+            "unit": "V",
+            "tolerance_pct": 5.0
+          }
+        ],
+        "backup": true
+      },
+      "result_summary": "verified=True, metrics=2/2 passed",
+      "ok": true,
+      "duration_ms": 1941.19
+    },
+    {
+      "step": 10,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "max_hops": 0,
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "seed_designators": [
+          "R1"
+        ]
+      },
+      "result_summary": "components=1, nets=2",
+      "ok": true,
+      "duration_ms": 4.75
+    },
+    {
+      "step": 11,
+      "tool_name": "run_circuit_simulation",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "probe_nodes": [
+          "VIN",
+          "VREG_3V3",
+          "VFILT",
+          "VOUT"
+        ],
+        "sim_type": "temp_sweep",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VIN",
+            "params": {
+              "dc": 5.0
+            }
+          }
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"sim_type\":\"temp_sweep\",\"netlist\":\"* QingPingDiao SPICE netlist - case1_power_regulator\\n.temp 25\\n* --- Components ---\\nC1 VIN C1_esr 10u\\nR_ESR_C1 C1_esr 0 0.017\\nX_U1 VIN 0 VREG_3V3 X_AMS1117_3V3\\nL1 VREG_3V3 L1_dcr 22u\\nR_...",
+      "ok": true,
+      "duration_ms": 52.26
+    },
+    {
+      "step": 12,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "sim_type": "op",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VIN",
+            "params": {
+              "dc": 5.0
+            }
+          }
+        ],
+        "supply_v": 5.0,
+        "targets": [
+          {
+            "name": "dc_voltage",
+            "node": "VOUT",
+            "target_value": 2.0,
+            "unit": "V",
+            "tolerance_pct": 3.0
+          },
+          {
+            "name": "dc_voltage",
+            "node": "VREG_3V3",
+            "target_value": 3.3,
+            "unit": "V",
+            "tolerance_pct": 5.0
+          }
+        ]
+      },
+      "result_summary": "ok=True, metrics=2, topology_findings=0",
+      "ok": true,
+      "duration_ms": 1146.78
+    },
+    {
+      "step": 13,
+      "tool_name": "run_circuit_simulation",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "probe_nodes": [
+          "VIN",
+          "VREG_3V3",
+          "VFILT",
+          "VOUT"
+        ],
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VIN",
+            "params": {
+              "dc": 5.0
+            }
+          },
+          {
+            "kind": "load_step",
+            "name": "VSTEP",
+            "node_neg": "0",
+            "node_pos": "VOUT",
+            "params": {
+              "dc": 0,
+              "i_step": 0.01,
+              "t_step": "100u"
+            }
+          }
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"sim_type\":\"tran\",\"netlist\":\"* QingPingDiao SPICE netlist - case1_power_regulator\\n.temp 25\\n* --- Components ---\\nC1 VIN C1_esr 10u\\nR_ESR_C1 C1_esr 0 0.017\\nX_U1 VIN 0 VREG_3V3 X_AMS1117_3V3\\nL1 VREG_3V3 L1_dcr 22u\\nR_DCR_L1...",
+      "ok": true,
+      "duration_ms": 183.81
+    },
+    {
+      "step": 14,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "sim_type": "op",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VIN",
+            "params": {
+              "dc": 5.0
+            }
+          }
+        ],
+        "supply_v": 5.0,
+        "targets": [
+          {
+            "name": "dc_voltage",
+            "node": "VOUT",
+            "target_value": 2.0,
+            "unit": "V",
+            "tolerance_pct": 3.0
+          }
+        ]
+      },
+      "result_summary": "ok=True, metrics=1, topology_findings=0",
+      "ok": true,
+      "duration_ms": 1075.66
+    },
+    {
+      "step": 15,
+      "tool_name": "run_circuit_simulation",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "probe_nodes": [
+          "VREG_3V3",
+          "VFILT",
+          "VOUT"
+        ],
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VIN",
+            "params": {
+              "dc": 5.0
+            }
+          },
+          {
+            "kind": "load_step",
+            "name": "ISTEP",
+            "node_neg": "0",
+            "node_pos": "VFILT",
+            "params": {
+              "dc": 0,
+              "i_step": 0.02,
+              "t_step": "1m"
+            }
+          }
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"sim_type\":\"tran\",\"netlist\":\"* QingPingDiao SPICE netlist - case1_power_regulator\\n.temp 25\\n* --- Components ---\\nC1 VIN C1_esr 10u\\nR_ESR_C1 C1_esr 0 0.017\\nX_U1 VIN 0 VREG_3V3 X_AMS1117_3V3\\nL1 VREG_3V3 L1_dcr 22u\\nR_DCR_L1...",
+      "ok": true,
+      "duration_ms": 142.11
+    },
+    {
+      "step": 16,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VIN",
+            "params": {
+              "dc": 5.0
+            }
+          },
+          {
+            "kind": "load_step",
+            "name": "ISTEP",
+            "node_neg": "0",
+            "node_pos": "VFILT",
+            "params": {
+              "dc": 0,
+              "i_step": 0.02,
+              "t_step": "1m"
+            }
+          }
+        ],
+        "supply_v": 5.0,
+        "targets": [
+          {
+            "name": "ripple_vpp",
+            "node": "VOUT",
+            "target_value": 0.005,
+            "unit": "V",
+            "max_value": 0.05,
+            "tolerance_pct": 50.0
+          },
+          {
+            "name": "overshoot_pct",
+            "node": "VOUT",
+            "target_value": 1.0,
+            "unit": "%",
+            "max_value": 5.0,
+            "tolerance_pct": 100.0
+          }
+        ]
+      },
+      "result_summary": "ok=True, metrics=2, topology_findings=0",
+      "ok": true,
+      "duration_ms": 2819.03
+    },
+    {
+      "step": 17,
+      "tool_name": "run_circuit_simulation",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "probe_nodes": [
+          "VREG_3V3",
+          "VFILT",
+          "VOUT"
+        ],
+        "sim_type": "ac",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VIN",
+            "params": {
+              "dc": 5.0
+            }
+          },
+          {
+            "kind": "ac",
+            "name": "VAC",
+            "node_neg": "0",
+            "node_pos": "VREG_3V3",
+            "params": {
+              "dc": 3.2982,
+              "mag": 1.0
+            }
+          }
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"sim_type\":\"ac\",\"netlist\":\"* QingPingDiao SPICE netlist - case1_power_regulator\\n.temp 25\\n* --- Components ---\\nC1 VIN C1_esr 10u\\nR_ESR_C1 C1_esr 0 0.017\\nX_U1 VIN 0 VREG_3V3 X_AMS1117_3V3\\nL1 VREG_3V3 L1_dcr 22u\\nR_DCR_L1 L...",
+      "ok": true,
+      "duration_ms": 108.43
+    },
+    {
+      "step": 18,
+      "tool_name": "run_circuit_simulation",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "probe_nodes": [
+          "VFILT",
+          "VOUT"
+        ],
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VIN",
+            "params": {
+              "dc": 5.0
+            }
+          },
+          {
+            "kind": "load_step",
+            "name": "ISTEP",
+            "node_neg": "0",
+            "node_pos": "VFILT",
+            "params": {
+              "dc": 0.02,
+              "i_step": 0.0,
+              "t_step": "1m"
+            }
+          }
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"sim_type\":\"tran\",\"netlist\":\"* QingPingDiao SPICE netlist - case1_power_regulator\\n.temp 25\\n* --- Components ---\\nC1 VIN C1_esr 10u\\nR_ESR_C1 C1_esr 0 0.017\\nX_U1 VIN 0 VREG_3V3 X_AMS1117_3V3\\nL1 VREG_3V3 L1_dcr 22u\\nR_DCR_L1...",
+      "ok": true,
+      "duration_ms": 176.72
+    },
+    {
+      "step": 19,
+      "tool_name": "run_circuit_simulation",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "probe_nodes": [
+          "VOUT"
+        ],
+        "sim_type": "monte_carlo",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VIN",
+            "params": {
+              "dc": 5.0
+            }
+          }
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"sim_type\":\"monte_carlo\",\"netlist\":\"* QingPingDiao SPICE netlist - case1_power_regulator\\n.temp 25\\n* --- Components ---\\nC1 VIN C1_esr 10u\\nR_ESR_C1 C1_esr 0 0.017\\nX_U1 VIN 0 VREG_3V3 X_AMS1117_3V3\\nL1 VREG_3V3 L1_dcr 22u\\nR...",
+      "ok": true,
+      "duration_ms": 1356.7
+    },
+    {
+      "step": 20,
+      "tool_name": "run_circuit_simulation",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "probe_nodes": [
+          "VFILT",
+          "VOUT"
+        ],
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VIN",
+            "params": {
+              "dc": 5.0
+            }
+          },
+          {
+            "kind": "load_step",
+            "name": "ISTEP",
+            "node_neg": "0",
+            "node_pos": "VFILT",
+            "params": {
+              "i_step": -0.02,
+              "t_step": "1m"
+            }
+          }
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"sim_type\":\"tran\",\"netlist\":\"* QingPingDiao SPICE netlist - case1_power_regulator\\n.temp 25\\n* --- Components ---\\nC1 VIN C1_esr 10u\\nR_ESR_C1 C1_esr 0 0.017\\nX_U1 VIN 0 VREG_3V3 X_AMS1117_3V3\\nL1 VREG_3V3 L1_dcr 22u\\nR_DCR_L1...",
+      "ok": true,
+      "duration_ms": 355.4
+    },
+    {
+      "step": 21,
+      "tool_name": "analyze_post_layout_and_yield",
+      "arguments": {
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "mc_runs": 30,
+        "sim_type": "op",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VIN",
+            "params": {
+              "dc": 5.0
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "dc_voltage",
+            "node": "VOUT",
+            "target_value": 2.0,
+            "unit": "V",
+            "tolerance_pct": 3.0
+          }
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"pcb_found\":null,\"post_layout\":null,\"monte_carlo\":[{\"metric_name\":\"dc_voltage\",\"node\":\"VOUT\",\"unit\":\"V\",\"total_runs\":30,\"pass_count\":30,\"yield_pct\":100.0,\"mean\":2.033981,\"std\":0.003929,\"min_val\":2.024124,\"max_val\":2.040288,\"p5...",
+      "ok": true,
+      "duration_ms": 2302.3
+    },
+    {
+      "step": 22,
+      "tool_name": "analyze_multidomain",
+      "arguments": {
+        "ambient_temp_c": 85,
+        "path": "benchmarks/case1_power_regulator/case1_power_regulator.eprj3",
+        "rail_net": "VFILT",
+        "target_z_ohm": 0.5
+      },
+      "result_summary": "{\"ok\":true,\"project_name\":\"case1_power_regulator\",\"simulation_ok\":true,\"simulation_error\":null,\"rail_net\":\"VFILT\",\"pcb_found\":null,\"thermal\":{\"ambient_temp_c\":85.0,\"max_junction_temp_c\":106.73,\"hottest_designator\":\"R_LOAD\",\"total_power_w...",
+      "ok": true,
+      "duration_ms": 119.03
+    },
+    {
+      "step": 23,
+      "tool_name": "generate_diagnostic_report",
+      "arguments": {
+        "output_path": "runs/official_v122_minimax/minimax_official_MiniMax-M4/case1_power_regulator/report.html",
+        "report_data": {
+          "project_name": "case1_power_regulator",
+          "goal_summary": "Tune R1 (0603, E24) so VOUT = 2.0 V (±3%) from 5 V VIN with realistic L1 22uH DCR (50 mOhm) and C_OUT 100uF electrolytic ESR (150 mOhm); verify 0603/0805 SOA derating and -40/25/85 C corners; apply surgical ECO write-back. RESULT: PASS - R1 1.5k -> 620 Ohm (E24), VOUT 1.3186 V -> 2.0349 V (+1.74%), all 30/30 Monte Carlo trials pass (Cpk 2.21), R1/R2 0603 SOA PASS, -40/25/85 C corners PASS. Open advisory: R_LOAD (0805) dissipates 0.1087 W vs 0.075 W derated limit and reaches Tj 106.7 C at 85 C ambient - upgrade to 1206/0.25 W.",
+          "passed": true
+        }
+      },
+      "result_summary": "ok=True, output_path=runs/official_v122_minimax/minimax_official_MiniMax-M4/case1_power_regulator/report.html, bytes=223644",
+      "ok": true,
+      "duration_ms": 6.5
+    }
+  ],
+  "report_path": "runs/official_v122_minimax/minimax_official_MiniMax-M4/case1_power_regulator/report.html",
+  "eco_applied": true,
+  "error": null,
+  "duration_s": 130.087
+}

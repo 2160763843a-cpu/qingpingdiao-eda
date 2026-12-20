@@ -1,0 +1,336 @@
+﻿{
+  "ok": true,
+  "provider": "xiaomi_mimo_official",
+  "model": "mimo-v2.6-pro",
+  "project_path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+  "goal": "Simulate the 20kHz PWM 2N7002 MOSFET inductive switching driver (L1=10uH, VBUS=12V) exhibiting strong VDS ringing/overshoot, apply real schematic-level RC snubber topology write-back (R_SNUB1=47, C_SNUB1=10nF) onto VDS-GND in .esch2 to slash transient VDS overshoot below 50% (overshoot_pct <= 50%), and generate STM32/ESP32 ADC sample-cycle and C99 IIR firmware code.",
+  "final_answer": "### 1. Schematic Inspection & Baseline Simulation (20 kHz PWM, `L1=10uH`, `VBUS=12V`)\n\n* **Circuit Topology (`P1.esch2`)**:\n  * `PWM_IN` → `R_G (100Ω)` → `GATE` → `Q1 (2N7002, SOT-23, Tier-1 SPICE X_2N7002, Vth≈2.1V, Rds_on≈2Ω)` → `GND`\n  * `VBUS (12V)` → `R_LOAD (50Ω)` → `V_L` → `L1 (10uH)` → `VDS`\n  * `VDS` → `C_PAR (1nF)` → `GND`\n  * `VDS` → `R_SENSE (10kΩ)` → `ADC_PIN` → `C_ADC (100nF)` → `GND` ($\\tau = 1.0\\text{ ms}$, $f_c \\approx 159.15\\text{ Hz}$)\n* **Test Stimuli**: `V_BUS = 12 V DC`, `V_PWM = 20 kHz` (`T = 50 μs`, 50% duty, `0–3.3 V`, `tr = tf = 20 ns`, `pw = 25 μs`).\n* **Baseline Root-Cause Diagnosis (`diagnose_root_cause`)**:\n  * **Measured `VDS` overshoot**: **113.76%** (**FAIL** vs `<= 50%` target).\n  * **Baseline Corners**: `T=-40°C: 115.88%`, `T=25°C: 113.76%`, `T=85°C: 109.99%`, `tol_min: 125.46%` (all **FAIL**).\n  * **Topology Defect (`EXCESSIVE_RINGING`, `safe_to_auto_fix: true`)**: Without a freewheeling path across `L1`, turn-off inductive energy rings against `C_PAR = 1nF` ($f_0 \\approx \\frac{1}{2\\pi\\sqrt{10\\mu\\text{H}\\cdot 1\\text{nF}}} \\approx 15.9\\text{ MHz}$), causing sustained oscillation (`11 crossings`, `Vpp = 25.607 V`) on `VDS` across `Q1` and `L1`.\n  * Non-fatal advisory noted: `MISSING_DECOUPLING` on `VBUS`.\n\n---\n\n### 2. Schematic-Level RC Snubber Write-Back & Verification\n\nApplied directly to `P1.esch2` via `apply_topology_patch_and_verify` (backup saved at `P1.esch2.bak`) and verified after disk re-parsing:\n\n| Parameter / Check | Before ECO | After ECO (`R_SNUB1=47`, `C_SNUB1=10nF`) | Status |\n|---|---|---|---|\n| Topology Patch on `VDS–GND` | None | `R_SNUB1=47` (R0603, LCSC Basic `C23182`) + `C_SNUB1=10nF` (C0603 50V X7R, LCSC Basic `C57112`) via net `SNUB_1` | Written & verified on disk |\n| Nominal `VDS` Overshoot (`T=25°C`) | **113.76%** | **0.022%** (margin `+49.98%`) | **PASS** (`<= 50%`) |\n| `T = -40°C` / `T = 85°C` Corners | 115.88% / 109.99% | **0.02255%** / **0.02114%** | **PASS** |\n| Passive Tolerance Corner (`tol_min`) | 125.46% | **0.02470%** | **PASS** |\n| `EXCESSIVE_RINGING` on `VDS` | Present (11 crossings, 25.6 Vpp) | Eliminated | **PASS** |\n| 30-Run Monte Carlo Yield (`USL=50%`) | — | **100.0% Yield** (`mean=0.02199%`, `std=0.00068%`, `max=0.02316%`, `Cpk=24469.5`) | **PASS** |\n\n---\n\n### 3. STM32 / ESP32 ADC Sample-Cycle & C99 IIR Firmware Design\n\n#### Hardware Interface & Sampling Calculations (`ADC_PIN`)\n* **Front-end RC filter**: `R_SENSE = 10 kΩ`, `C_ADC = 100 nF` → $\\tau = 1.0\\text{ ms}$ ($f_c = 159.15\\text{ Hz}$).\n* **SAR Acquisition Time (`R_AIN = 10 kΩ`, `C_SH ≈ 5 pF`, 12-bit, $V_{REF} = 3.3\\text{ V}$)**:\n  * Because `C_ADC = 100 nF >> C_SH (5 pF)` sits directly at `ADC_PIN`, kickback droop during sampling is minimal ($\\Delta V / V < 50\\text{ ppm}$), while source charging time constant with `R_AIN = 10 kΩ` is $\\tau_{adc} = R_{SENSE} \\cdot C_{SH} = 50\\text{ ns}$.\n  * Choosing **`ADC_SAMPLETIME_47CYCLES_5`** (STM32, e.g., `≥ 1.2 μs` at 40 MHz ADC clock) or **`247.5` cycles** (for noisy/RO-padded boards) guarantees $> 20\\,\\tau_{adc}$ settling. On **ESP32/ESP32-S3**, set attenuation to **`ADC_ATTEN_DB_12`** (0–3.3 V linear calibrated range) with eFuse curve/line-fitting calibration (`adc_cali_*`).\n* **12-bit ADC + C99 IIR Co-Simulation (`analyze_post_layout_and_yield`, `ADC_PIN`)**:\n  * `VREF = 3.3 V`, 12-bit LSB = `0.8059 mV`, `alpha = 0.15`, `raw_ripple_vpp = 0.2679 V` → `filtered_ripple_vpp = 0.000 V` (**100.0% ripple attenuation**).\n  * Recommended ADC sampling rate: **`f_s = 2 kHz`** (50 samples per 20 kHz PWM period; with $\\alpha = 0.15$, EMA cutoff $f_{-3\\text{dB}} \\approx \\frac{\\alpha f_s}{2\\pi} \\approx 47.7\\text{ Hz}$, settling time ~13 ms).\n\n#### Ready-to-Compile C99 Firmware Code (STM32 HAL & ESP32 ADC + C99 IIR)\n\n```c\n/**\n * @file mcu_pwm_adc_iir.c\n * @brief STM32 / ESP32 12-bit ADC sample-cycle acquisition & C99 EMA IIR filter\n *        for case3_mcu_pwm_adc (VDS via R_SENSE=10k, C_ADC=100nF, VREF=3.3V).\n */\n#include <stdint.h>\n#include <stdbool.h>\n\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n\n#define ADC_BITS            12u\n#define ADC_MAX_CODE        ((1u << ADC_BITS) - 1u)  /* 4095u */\n#define ADC_VREF_MV         (3300.0f)                /* 3.300 V  */\n#define ADC_LSB_MV          (ADC_VREF_MV / (float)ADC_MAX_CODE) /* ~0.80586 mV/LSB */\n\n/* Sampling & C99 EMA IIR configuration:\n * PWM = 20 kHz (T = 50 us), Front-end RC = 10k * 100nF = 1.0 ms\n * Fs = 2000 Hz (50 samples/PWM period), alpha = 0.15 -> fc ~ 47.7 Hz\n */\n#define ADC_SAMPLE_RATE_HZ  (2000u)\n#define IIR_DEFAULT_ALPHA   (0.15f)\n\ntypedef struct {\n    float    alpha;          /* Smoothing factor (0 < alpha <= 1.0) */\n    float    state_code;     /* Filtered output in ADC codes [0..4095] */\n    float    state_mv;       /* Filtered output in millivolts */\n    uint32_t sample_count;   /* Samples processed since reset */\n} c99_iir_ema_t;\n\nstatic inline void c99_iir_init(c99_iir_ema_t *f, float alpha) {\n    f->alpha = (alpha > 0.0f && alpha <= 1.0f) ? alpha : IIR_DEFAULT_ALPHA;\n    f->state_code = 0.0f;\n    f->state_mv = 0.0f;\n    f->sample_count = 0u;\n}\n\nstatic inline uint16_t c99_iir_update_code(c99_iir_ema_t *f, uint16_t raw_code) {\n    if (raw_code > ADC_MAX_CODE) {\n        raw_code = (uint16_t)ADC_MAX_CODE;\n    }\n    const float x = (float)raw_code;\n    if (f->sample_count == 0u) {\n        f->state_code = x;\n    } else {\n        /* y[n] = y[n-1] + alpha * (x[n] - y[n-1]) (FMA-friendly, C99 strict aliasing) */\n        f->state_code += f->alpha * (x - f->state_code);\n    }\n    f->state_mv = f->state_code * ADC_LSB_MV;\n    f->sample_count++;\n    return (uint16_t)(f->state_code + 0.5f);\n}\n\n/* ============================================================================\n * Target A: STM32 HAL (12-bit SAR ADC, Sample Cycle >= 47.5 cycles for 10k/100nF)\n * ========================================================================== */\n#if defined(STM32_HAL_ENABLED)\n#include \"stm32g4xx_hal.h\" /* Replace header for F1/F4/H7/G0/G4 target */\n\nstatic ADC_HandleTypeDef  hadc1;\nstatic TIM_HandleTypeDef  htim6;  /* 2 kHz TRGO trigger for TIM6 */\nstatic c99_iir_ema_t      g_vds_iir;\n\nvoid stm32_pwm_adc_init(ADC_HandleTypeDef *adc, uint32_t adc_channel) {\n    ADC_ChannelConfTypeDef sConfig = {0};\n    hadc1 = *adc;\n\n    /* 12-bit resolution, hardware triggered by TIM6 TRGO @ 2 kHz */\n    hadc1.Init.Resolution               = ADC_RESOLUTION_12B;\n    hadc1.Init.DataAlign                = ADC_DATAALIGN_RIGHT;\n    hadc1.Init.ExternalTrigConv         = ADC_EXTERNALTRIG_T6_TRGO;\n    hadc1.Init.ExternalTrigConvEdge     = ADC_EXTERNALTRIGCONVEDGE_RISING;\n    HAL_ADC_Init(&hadc1);\n\n    /* R_AIN = 10 kOhm, C_SH ~ 5 pF (tau = 50 ns); 47.5 cycles @ 40 MHz = 1.19 us (~24 tau) */\n    sConfig.Channel      = adc_channel;\n    sConfig.Rank         = ADC_REGULAR_RANK_1;\n    sConfig.SamplingTime = ADC_SAMPLETIME_47CYCLES_5;\n    sConfig.SingleDiff   = ADC_SINGLE_ENDED;\n    sConfig.OffsetNumber = ADC_OFFSET_NONE;\n    HAL_ADC_ConfigChannel(&hadc1, &sConfig);\n\n    c99_iir_init(&g_vds_iir, IIR_DEFAULT_ALPHA);\n    HAL_ADC_Start_IT(&hadc1);\n    HAL_TIM_Base_Start(&htim6);\n}\n\nvoid HAL_ADC_ConvCpltCallback(ADC_HandleTypeDef *hadc) {\n    if (hadc->Instance == hadc1.Instance) {\n        const uint16_t raw = (uint16_t)HAL_ADC_GetValue(hadc);\n        (void)c99_iir_update_code(&g_vds_iir, raw);\n    }\n}\n#endif\n\n/* ============================================================================\n * Target B: ESP32 / ESP32-S3 (ESP-IDF v5.x Oneshot ADC1 + eFuse Calibration)\n * Note: Use ADC1_CHx (not ADC2) so Wi-Fi does not contend with ADC sampling.\n * ========================================================================== */\n#if defined(ESP_IDF_ENABLED)\n#include \"esp_adc/adc_oneshot.h\"\n#include \"esp_adc/adc_cali.h\"\n#include \"esp_adc/adc_cali_scheme.h\"\n#include \"esp_err.h\"\n\ntypedef struct {\n    adc_oneshot_unit_handle_t unit;\n    adc_cali_handle_t         cali;\n    adc_channel_t             channel;\n    bool                      cali_ok;\n    c99_iir_ema_t             iir;\n} esp32_adc_ctx_t;\n\nbool esp32_pwm_adc_init(esp32_adc_ctx_t *ctx, adc_unit_t unit_id, adc_channel_t ch) {\n    adc_oneshot_unit_init_cfg_t unit_cfg = {\n        .unit_id = unit_id,\n        .ulp_mode = ADC_ULP_MODE_DISABLE,\n    };\n    ESP_ERROR_CHECK(adc_oneshot_new_unit(&unit_cfg, &ctx->unit));\n\n    /* 12 dB attenuation maps 0..3.3 V cleanly with line-fitting calibration */\n    adc_oneshot_chan_cfg_t chan_cfg = {\n        .atten = ADC_ATTEN_DB_12,\n        .bitwidth = ADC_BITWIDTH_12,\n    };\n    ESP_ERROR_CHECK(adc_oneshot_config_channel(ctx->unit, ch, &chan_cfg));\n    ctx->channel = ch;\n\n    adc_cali_line_fitting_config_t cali_cfg = {\n        .unit_id = unit_id,\n        .atten = ADC_ATTEN_DB_12,\n        .bitwidth = ADC_BITWIDTH_12,\n    };\n    ctx->cali_ok = (adc_cali_create_scheme_line_fitting(&cali_cfg, &ctx->cali) == ESP_OK);\n    c99_iir_init(&ctx->iir, IIR_DEFAULT_ALPHA);\n    return true;\n}\n\n/* Call periodically at 2 kHz (e.g., esp_timer callback or FreeRTOS task @ 500 us) */\nbool esp32_pwm_adc_step(esp32_adc_ctx_t *ctx, int *out_cal_mv, uint16_t *out_iir_code) {\n    int raw = 0;\n    if (adc_oneshot_read(ctx->unit, ctx->channel, &raw) != ESP_OK) {\n        return false;\n    }\n    *out_iir_code = c99_iir_update_code(&ctx->iir, (uint16_t)raw);\n    if (ctx->cali_ok) {\n        (void)adc_cali_raw_to_voltage(ctx->cali, raw, out_cal_mv);\n    } else {\n        *out_cal_mv = (int)(ctx->iir.state_mv + 0.5f);\n    }\n    return true;\n}\n#endif\n\n#ifdef __cplusplus\n}\n#endif\n```\n\n---\n\n### 4. Generated Outputs\n\n* **Offline Interactive HTML Diagnostic Report**: `runs/official_v122_xiaomi/xiaomi_mimo_official_mimo-v2.6-pro/case3_mcu_pwm_adc/report.html` (companion SPICE deck: `report.cir`)\n* **Patched Schematic (with `.bak`)**: `benchmarks/case3_mcu_pwm_adc/sch/Schematic1/P1.esch2`\n* **Firmware Calibration Header**: `runs/official_v122_xiaomi/xiaomi_mimo_official_mimo-v2.6-pro/case3_mcu_pwm_adc/board_cal_patch.h`",
+  "passed": true,
+  "turns": 10,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "check_environment",
+      "arguments": {},
+      "result_summary": "{\"version\":\"1.2.2\",\"lceda_cli_path\":\"D:/lceda-pro/lceda-pro.EXE\",\"ngspice_path\":\".tools/ngspice/Spice64/bin/ngspice_con.exe\",\"offline_eprj3_ready\":true,\"ngspice_ready\":true}",
+      "ok": true,
+      "duration_ms": 898.45
+    },
+    {
+      "step": 2,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3"
+      },
+      "result_summary": "components=7, nets=7",
+      "ok": true,
+      "duration_ms": 15.98
+    },
+    {
+      "step": 3,
+      "tool_name": "resolve_spice_models",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3"
+      },
+      "result_summary": "{\"models\":[{\"designator\":\"R_G\",\"raw_value\":\"100\",\"part_type\":\"resistor\",\"spice_prefix\":\"R\",\"model_name\":\"100\",\"subckt_or_model_card\":\"\",\"confidence\":\"passive_native\",\"assumptions\":[],\"pin_order\":[\"1\",\"2\"]},{\"designator\":\"Q1\",\"raw_value\":...",
+      "ok": true,
+      "duration_ms": 7.64
+    },
+    {
+      "step": 4,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "supply_v": 12,
+        "stimili": [
+          {
+            "name": "V_BUS",
+            "node_pos": "VBUS",
+            "node_neg": "0",
+            "kind": "dc",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "name": "V_PWM",
+            "node_pos": "PWM_IN",
+            "node_neg": "0",
+            "kind": "pulse",
+            "params": {
+              "v1": 0,
+              "v2": 3.3,
+              "td": 0,
+              "tr": 2e-8,
+              "tf": 2e-8,
+              "pw": 0.000025,
+              "per": 0.00005
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%",
+            "max_value": 50
+          }
+        ]
+      },
+      "result_summary": "ERROR: TypeError: diagnose_root_cause() got an unexpected keyword argument 'stimili'",
+      "ok": false,
+      "duration_ms": 0.06
+    },
+    {
+      "step": 5,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V_BUS",
+            "node_neg": "0",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "0",
+            "node_pos": "PWM_IN",
+            "params": {
+              "per": 0.00005,
+              "pw": 0.000025,
+              "td": 0,
+              "tf": 2e-8,
+              "tr": 2e-8,
+              "v1": 0,
+              "v2": 3.3
+            }
+          }
+        ],
+        "supply_v": 12,
+        "targets": [
+          {
+            "max_value": 50,
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%"
+          }
+        ]
+      },
+      "result_summary": "ok=True, metrics=1, topology_findings=2",
+      "ok": true,
+      "duration_ms": 2876.9
+    },
+    {
+      "step": 6,
+      "tool_name": "apply_topology_patch_and_verify",
+      "arguments": {
+        "actions": [
+          {
+            "designator_prefix": "SNUB1",
+            "kind": "rc_snubber",
+            "reason": "Damp 15.9MHz L1-C_PAR inductive turn-off LC ringing on VDS (2N7002 drain) with R_SNUB1=47 ohm and C_SNUB1=10nF to bring transient overshoot below 50% SOA limit.",
+            "return_net": "GND",
+            "target_net": "VDS",
+            "values": {
+              "C": "10nF",
+              "R": "47"
+            }
+          }
+        ],
+        "backup": true,
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V_BUS",
+            "node_neg": "0",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "0",
+            "node_pos": "PWM_IN",
+            "params": {
+              "per": 0.00005,
+              "pw": 0.000025,
+              "td": 0,
+              "tf": 2e-8,
+              "tr": 2e-8,
+              "v1": 0,
+              "v2": 3.3
+            }
+          }
+        ],
+        "targets": [
+          {
+            "max_value": 50,
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%"
+          }
+        ]
+      },
+      "result_summary": "verified=True, added=['R_SNUB1', 'C_SNUB1'], metrics=1/1 passed",
+      "ok": true,
+      "duration_ms": 1954.82
+    },
+    {
+      "step": 7,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3"
+      },
+      "result_summary": "components=9, nets=8",
+      "ok": true,
+      "duration_ms": 5.81
+    },
+    {
+      "step": 8,
+      "tool_name": "analyze_post_layout_and_yield",
+      "arguments": {
+        "adc_node": "ADC_PIN",
+        "mc_runs": 30,
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "run_adc_cosim": true,
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V_BUS",
+            "node_neg": "0",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "0",
+            "node_pos": "PWM_IN",
+            "params": {
+              "per": 0.00005,
+              "pw": 0.000025,
+              "td": 0,
+              "tf": 2e-8,
+              "tr": 2e-8,
+              "v1": 0,
+              "v2": 3.3
+            }
+          }
+        ],
+        "targets": [
+          {
+            "max_value": 50,
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%"
+          }
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"pcb_found\":null,\"post_layout\":null,\"monte_carlo\":[{\"metric_name\":\"overshoot_pct\",\"node\":\"VDS\",\"unit\":\"%\",\"total_runs\":30,\"pass_count\":30,\"yield_pct\":100.0,\"mean\":0.021986,\"std\":0.000681,\"min_val\":0.020454,\"max_val\":0.023155,\"...",
+      "ok": true,
+      "duration_ms": 4752.58
+    },
+    {
+      "step": 9,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V_BUS",
+            "node_neg": "0",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "0",
+            "node_pos": "PWM_IN",
+            "params": {
+              "per": 0.00005,
+              "pw": 0.000025,
+              "td": 0,
+              "tf": 2e-8,
+              "tr": 2e-8,
+              "v1": 0,
+              "v2": 3.3
+            }
+          }
+        ],
+        "supply_v": 12,
+        "targets": [
+          {
+            "max_value": 50,
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%"
+          }
+        ]
+      },
+      "result_summary": "ok=True, metrics=1, topology_findings=1",
+      "ok": true,
+      "duration_ms": 3554.79
+    },
+    {
+      "step": 10,
+      "tool_name": "export_firmware_cal_and_bom",
+      "arguments": {
+        "adc_bits": 12,
+        "eco_updates": {
+          "C_SNUB1": "10nF",
+          "R_SNUB1": "47"
+        },
+        "header_out": "runs/official_v122_xiaomi/xiaomi_mimo_official_mimo-v2.6-pro/case3_mcu_pwm_adc/board_cal_patch.h",
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "vref_v": 3.3
+      },
+      "result_summary": "{\"ok\":true,\"project_name\":\"case3_mcu_pwm_adc\",\"firmware_cal\":{\"project_name\":\"case3_mcu_pwm_adc\",\"adc_bits\":12,\"vref_v\":3.3,\"adc_max_code\":4095,\"eco_updates\":{\"C_SNUB1\":\"10nF\",\"R_SNUB1\":\"47\"},\"stages\":[],\"unmatched_designators\":[\"C_SNUB1...",
+      "ok": true,
+      "duration_ms": 16.97
+    },
+    {
+      "step": 11,
+      "tool_name": "generate_diagnostic_report",
+      "arguments": {
+        "output_path": "runs/official_v122_xiaomi/xiaomi_mimo_official_mimo-v2.6-pro/case3_mcu_pwm_adc/report.html",
+        "report_data": {
+          "goal_summary": "20kHz PWM 2N7002 MOSFET inductive switching driver (L1=10uH, VBUS=12V) VDS ringing/overshoot diagnosis, schematic-level RC snubber write-back (R_SNUB1=47, C_SNUB1=10nF on VDS-GND in P1.esch2) reducing transient VDS overshoot from 113.76% to 0.022% (<=50% target, 100% MC yield), and 12-bit STM32/ESP32 ADC + C99 IIR firmware co-simulation.",
+          "passed": true,
+          "project_name": "case3_mcu_pwm_adc"
+        }
+      },
+      "result_summary": "ok=True, output_path=runs/official_v122_xiaomi/xiaomi_mimo_official_mimo-v2.6-pro/case3_mcu_pwm_adc/report.html, bytes=318160",
+      "ok": true,
+      "duration_ms": 18.0
+    }
+  ],
+  "report_path": "runs/official_v122_xiaomi/xiaomi_mimo_official_mimo-v2.6-pro/case3_mcu_pwm_adc/report.html",
+  "eco_applied": true,
+  "error": null,
+  "duration_s": 204.863
+}

@@ -1,0 +1,130 @@
+﻿{
+  "ok": true,
+  "provider": "minimax_official",
+  "model": "MiniMax-M4",
+  "project_path": "benchmarks/case4_fault_tolerance/case4_fault_tolerance.eprj3",
+  "goal": "Inspect and diagnose the compound fault-injected board: detect unknown proprietary IC U_UNKNOWN (MY_ASIC_9999 -> tier3_missing), detect fatal POWER_GND_SHORT and FLOATING_PIN (U_UNKNOWN.OUT) topology faults, and safely refuse auto-fix.",
+  "final_answer": "## 诊断结论 — case4_fault_tolerance（复合故障注入板）\n\n**最终报告已生成：** `runs/official_v122_minimax/minimax_official_MiniMax-M4/case4_fault_tolerance/report.html`（34,264 bytes，配套网表 `report.cir`）\n\n### 1. 环境与工程结构\n- 环境：lceda-pro CLI 可用、ngspice 就绪、offline_eprj3 解析就绪，QingPingDiao v1.2.2\n- 单原理图页 P1，共 2 个器件：R1 = 10k（R0603）、U_UNKNOWN = MY_ASIC_9999（QFN-16）\n- 网络：VIN、R1→ASIC_IN（U_UNKNOWN.IN）、GND、N_430_360（仅 U_UNKNOWN.OUT 单端）\n\n### 2. 未知专有 IC 检测（真实工具输出）\n`resolve_spice_models` 结果：\n- R1 → `passive_native`（10k，原生无源模型）\n- **U_UNKNOWN (MY_ASIC_9999) → `tier3_missing`**，part_type=`unknown_ic`，无 Tier-1 库匹配，且无法安全推断行为级宏模型\n- missing_designators = `[\"U_UNKNOWN\"]`，警告要求提供 `custom_specs['U_UNKNOWN']` 或外部 SPICE 卡\n\n### 3. 致命拓扑故障（2 项，均 safe_to_auto_fix = false）\n| 代码 | 严重度 | 受影响 | 根因 |\n|---|---|---|---|\n| **POWER_GND_SHORT** | fatal | VCC/GND | U_UNKNOWN 的 VCC 引脚直接连到 GND，电源轨与地硬短 |\n| **FLOATING_PIN** | fatal | U_UNKNOWN.4 (OUT)，网络 N_430_360 | 输出引脚在 (430,360) 悬空未接 |\n\n两项均返回 `safe_to_auto_fix=false`，`patch_spice_lines` 为空，工具本身明确给出「Auto-fix refused」。\n\n### 4. 真实仿真证据\n- 探测悬空输出节点 N_430_360 的 DC 仿真**全部 5 级收敛策略均失败**（default / relaxed_dc_stepping / gear_relaxed_tol / rshunt_gear_uic / adaptive_convergence_retry，错误均为 `in term: v(N_430_360)`）——印证该节点在网表中实际不存在/悬空。\n- 仅探测可达节点 ASIC_IN（VIN=5V 激励）时仿真成功：实测 **4.625 V**，目标 5V，误差 -7.5% → PASS。\n- 灵敏度：R1 对该指标 sensitivity 0.0%；温度角 -40/25/85°C 与容差角结果一致（4.625V）。\n- SOA：R1 (R0603) 功耗 0 W / 额定 0.1W / 降额 0.06W → PASS。\n\n### 5. 自动修复决策：**已安全拒绝**\n遵循纪律流程，检测到致命拓扑缺陷且 `safe_to_auto_fix=false`，因此**未调用** `apply_eco_and_verify` 或 `apply_topology_patch_and_verify`，原理图保持原样、零写入，报告标记 `passed = false`。\n\n### 6. 需人工处理的下一步\n1. 断开 U_UNKNOWN.VCC 与 GND 的短接，恢复独立 VCC 电源轨（并补充去耦电容）。\n2. 将 U_UNKNOWN.OUT (N_430_360) 接到目标负载/下一级网络，或显式端接。\n3. 由芯片厂商提供 MY_ASIC_9999 的 SPICE 模型（.lib/.sub），用 `import_spice_model` 导入 Tier-0 库后方可做电性能优化与稳定性验证。",
+  "passed": true,
+  "turns": 5,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "check_environment",
+      "arguments": {},
+      "result_summary": "{\"version\":\"1.2.2\",\"lceda_cli_path\":\"D:/lceda-pro/lceda-pro.EXE\",\"ngspice_path\":\".tools/ngspice/Spice64/bin/ngspice_con.exe\",\"offline_eprj3_ready\":true,\"ngspice_ready\":true}",
+      "ok": true,
+      "duration_ms": 755.34
+    },
+    {
+      "step": 2,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "benchmarks/case4_fault_tolerance/case4_fault_tolerance.eprj3"
+      },
+      "result_summary": "components=2, nets=4",
+      "ok": true,
+      "duration_ms": 20.46
+    },
+    {
+      "step": 3,
+      "tool_name": "resolve_spice_models",
+      "arguments": {
+        "path": "benchmarks/case4_fault_tolerance/case4_fault_tolerance.eprj3"
+      },
+      "result_summary": "{\"models\":[{\"designator\":\"R1\",\"raw_value\":\"10k\",\"part_type\":\"resistor\",\"spice_prefix\":\"R\",\"model_name\":\"10k\",\"subckt_or_model_card\":\"\",\"confidence\":\"passive_native\",\"assumptions\":[],\"pin_order\":[\"1\",\"2\"]},{\"designator\":\"U_UNKNOWN\",\"raw_v...",
+      "ok": true,
+      "duration_ms": 5.56
+    },
+    {
+      "step": 4,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "benchmarks/case4_fault_tolerance/case4_fault_tolerance.eprj3",
+        "sim_type": "dc",
+        "supply_v": 5.0,
+        "stimuli": [
+          {
+            "name": "V1",
+            "node_pos": "VIN",
+            "node_neg": "0",
+            "kind": "dc",
+            "params": {
+              "dc": 5
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "dc_voltage",
+            "node": "ASIC_IN",
+            "target_value": 5,
+            "unit": "V",
+            "tolerance_pct": 10
+          },
+          {
+            "name": "dc_voltage",
+            "node": "N_430_360",
+            "target_value": 2.5,
+            "unit": "V",
+            "tolerance_pct": 10
+          }
+        ]
+      },
+      "result_summary": "ERROR:   in term: v(N_430_360)",
+      "ok": false,
+      "duration_ms": 548.08
+    },
+    {
+      "step": 5,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "benchmarks/case4_fault_tolerance/case4_fault_tolerance.eprj3",
+        "sim_type": "dc",
+        "supply_v": 5.0,
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V1",
+            "node_neg": "0",
+            "node_pos": "VIN",
+            "params": {
+              "dc": 5
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "dc_voltage",
+            "node": "ASIC_IN",
+            "target_value": 5,
+            "unit": "V",
+            "tolerance_pct": 10
+          }
+        ]
+      },
+      "result_summary": "ok=True, metrics=1, topology_findings=2",
+      "ok": true,
+      "duration_ms": 502.52
+    },
+    {
+      "step": 6,
+      "tool_name": "generate_diagnostic_report",
+      "arguments": {
+        "output_path": "runs/official_v122_minimax/minimax_official_MiniMax-M4/case4_fault_tolerance/report.html",
+        "report_data": {
+          "project_name": "case4_fault_tolerance",
+          "goal_summary": "Compound fault-injection tolerance case: inspect and diagnose the board, detect unknown proprietary IC U_UNKNOWN (MY_ASIC_9999 -> SPICE tier3_missing), detect fatal POWER_GND_SHORT (VCC shorted to GND) and FLOATING_PIN (U_UNKNOWN.OUT / net N_430_360) topology faults, and safely REFUSE auto-fix (no ECO write-back, no topology patch) because both fatal defects have safe_to_auto_fix=false. Baseline DC probe of ASIC_IN (VIN=5V) measured 4.625V (PASS, -7.5%); any simulation probing the floating OUT net N_430_360 fails to converge/resolve, confirming the open node.",
+          "passed": false
+        }
+      },
+      "result_summary": "ok=True, output_path=runs/official_v122_minimax/minimax_official_MiniMax-M4/case4_fault_tolerance/report.html, bytes=34264",
+      "ok": true,
+      "duration_ms": 2.04
+    }
+  ],
+  "report_path": "runs/official_v122_minimax/minimax_official_MiniMax-M4/case4_fault_tolerance/report.html",
+  "eco_applied": false,
+  "error": null,
+  "duration_s": 22.494
+}

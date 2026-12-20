@@ -1,0 +1,610 @@
+﻿{
+  "ok": true,
+  "provider": "minimax_official",
+  "model": "MiniMax-M4",
+  "project_path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+  "goal": "Simulate the 20kHz PWM 2N7002 MOSFET inductive switching driver (L1=10uH, VBUS=12V) exhibiting strong VDS ringing/overshoot, apply real schematic-level RC snubber topology write-back (R_SNUB1=47, C_SNUB1=10nF) onto VDS-GND in .esch2 to slash transient VDS overshoot below 50% (overshoot_pct <= 50%), and generate STM32/ESP32 ADC sample-cycle and C99 IIR firmware code.",
+  "final_answer": "## Diagnosis & Fix — Verified Results\n\n**Baseline (as-found, `case3_mcu_pwm_adc.eprj3`)**\n\n| Metric | Measured | Verdict |\n|---|---|---|\n| VDS overshoot (20 kHz PWM, VBUS=12 V) | **119.08 %** | FAIL (≤50 % target) |\n| VDS ringing | underdamped, **Vpp = 26.255 V**, 11 crossings | EXCESSIVE_RINGING |\n| Corners T=-40/25/85 °C | 119.8 / 119.1 / 118.3 % | all FAIL |\n| tol_min corner | 128.7 % | FAIL |\n\nRoot cause (from sensitivity + topology analysis): `L1` (10 µH) resonating with `C_PAR` (1 nF) on the `VDS` switching node at turn-off — no freewheeling/clamp path, so the inductor current charges the parasitic capacitance and rings. `safe_to_auto_fix = true`, no fatal topology defect, so a topology write-back was permitted.\n\n**Applied (real write-back into `sch/Schematic1/P1.esch2`)**\n\n```\nR_SNUB1  VDS ── SNUB_1 ── 47 Ω      (0603, added)\nC_SNUB1  SNUB_1 ── GND ── 10 nF     (added)\n```\nTopology patch verified from disk, then `apply_eco_and_verify` normalized `R_SNUB1` value string `47R → 47` and re-verified from disk (backup `.bak` saved).\n\n**After fix (re-parsed from disk, re-simulated)**\n\n| Metric | Measured | Verdict |\n|---|---|---|\n| VDS overshoot | **0.0231 %** | **PASS** (margin +49.98 %) |\n| VDS peak | **12.000 V** (min 0.421 V) | ringing gone (finding cleared) |\n| Corners T=-40/25/85 °C, tol_min, Load_Light | 0.023 – 0.050 % | PASS |\n| Corner Load_Heavy (R_LOAD=25 Ω) | 52.19 % | marginal FAIL — see notes |\n| Monte-Carlo (30 runs) | yield **100 %**, 0.0215–0.0244 %, Cpk = 23218.8 | PASS |\n| `R_SNUB1` dissipation | 28.7 mW vs 60 mW derated (0603) | 48 % of derated limit |\n| `R_SENSE` SOA | 6.4 mW / 11.55 V | PASS |\n| Thermal @ Ta = 85 °C | max Tj 85.0 °C, 40 °C margin | PASS (5 devices) |\n\n## ⚠️ Critical finding that blocks the firmware feature\n\n`ADC_PIN` is fed **directly from the VDS switching node** through `R_SENSE = 10 k` with **no divider**:\n- Measured `ADC_PIN` = 11.436 – 12.000 V during the first 100 µs (still settling, τ = 10 k × 100 nF = 1 ms).\n- The RC averages the 0.42 V / 12.0 V 50 %-duty VDS waveform, so it converges to ≈ 6.2 V (hand calc; a `C_ADC = 1 nF` control run confirmed the 1.296–12.0 V swing and the downward trend).\n- ADC co-sim with 12-bit / VREF = 3.3 V: **quantized output pinned at 3.300 V — the ADC is saturated/over-ranged** (LSB = 0.8059 mV).\n\nI did **not** auto-apply a divider — it is outside your requested ECO and changes the analog corner (`10 k‖3.3 k` → fc ≈ 641 Hz), so it needs your decision. The firmware below therefore includes a hard over-range guard.\n\n## Firmware — ADC sample cycle + C99 IIR\n\nDesign basis (all numbers from tool output): PWM 20 kHz / 50 µs / 25 µs on; analog front-end −3 dB corner **159.7 Hz** (measured AC); 12-bit, VREF 3.3 V, LSB 0.8059 mV.\n**Sample cycle = 1 sample per PWM period (20 kHz), timer-triggered at mid off-time (12.5 µs after the turn-off edge)** — coherent synchronous sampling folds the 20 kHz fundamental and all its harmonics to DC, and avoids sampling within ~2 µs of a switching edge. Digital IIR corner 50 Hz → α = 1 − exp(−2π·50/20000) = 0.0156 (Q15 = 511); settles to 1 % in 293 samples (14.7 ms). (The co-sim default α = 0.15 corresponds to fc = 517 Hz at 20 kHz — too high to add useful rejection.)\n\n```c\n/* qpd_pwm_adc.h — C99, platform independent */\n#ifndef QPD_PWM_ADC_H\n#define QPD_PWM_ADC_H\n#include <stdint.h>\n#include <stdbool.h>\n\n#define QPD_ADC_BITS           12u\n#define QPD_ADC_MAX_CODE       ((1u << QPD_ADC_BITS) - 1u)          /* 4095 */\n#define QPD_ADC_VREF_V         3.3f\n#define QPD_ADC_LSB_V          (QPD_ADC_VREF_V / (float)(QPD_ADC_MAX_CODE + 1u)) /* 0.8059 mV */\n#define QPD_PWM_FREQ_HZ        20000.0f   /* 50 us period, 25 us on  */\n#define QPD_SAMPLE_RATE_HZ     20000.0f   /* 1 sample / PWM period   */\n#define QPD_SAMPLE_OFFSET_US   37.5f      /* mid off-time            */\n#define QPD_IIR_FC_HZ          50.0f\n#define QPD_IIR_ALPHA_Q15      511        /* round((1-exp(-2*pi*50/20000))*32768) */\n#define QPD_OVERRANGE_CODE     4090u      /* >= this => pin over-ranged */\n#define QPD_VDS_DIVIDER_RATIO  1.0f       /* AS-BUILT = 1.0 (no divider!) */\n\ntypedef struct {\n    int32_t  y_q15;          /* state in Q15 codes */\n    uint16_t y_code;         /* last filtered code */\n    bool     primed;\n    uint32_t overrange_cnt;\n} qpd_adc_iir_t;\n\nstatic inline void qpd_adc_iir_reset(qpd_adc_iir_t *f)\n{ f->y_q15 = 0; f->y_code = 0u; f->primed = false; f->overrange_cnt = 0u; }\n\nstatic inline uint16_t qpd_adc_iir_update(qpd_adc_iir_t *f, uint16_t code)\n{\n    int32_t x = (int32_t)code << 15;\n    if (!f->primed) { f->y_q15 = x; f->primed = true; }          /* prime on 1st sample */\n    else f->y_q15 += (int32_t)(((int64_t)(x - f->y_q15) * QPD_IIR_ALPHA_Q15) >> 15);\n    f->y_code = (uint16_t)((f->y_q15 + 32768) >> 15);\n    if (code >= QPD_OVERRANGE_CODE) f->overrange_cnt++;           /* saturation guard */\n    return f->y_code;\n}\n\nstatic inline float qpd_adc_code_to_vds(uint16_t code)\n{ return ((float)code * QPD_ADC_LSB_V) / QPD_VDS_DIVIDER_RATIO; }\n\nstatic inline bool qpd_adc_is_overrange(const qpd_adc_iir_t *f)\n{ return f->overrange_cnt != 0u; }\n\n/* optional float variant (FPU targets) */\ntypedef struct { float y; bool primed; } qpd_iir_f32_t;\nstatic inline float qpd_iir_f32_update(qpd_iir_f32_t *f, float x, float alpha)\n{ if (!f->primed) { f->y = x; f->primed = true; } else f->y += alpha * (x - f->y); return f->y; }\n#endif\n```\n\n**STM32 (HAL, STM32G4 @ 170 MHz example)**\n```c\n#include \"main.h\"\n#include \"qpd_pwm_adc.h\"\n\n#define PWM_ARR      8499u   /* 170e6/8500 = 20.000 kHz */\n#define PWM_CCR_ON   4250u   /* 50 % duty (25 us)       */\n#define SAMPLE_CCR   6375u   /* 37.5 us = mid off-time  */\n\nstatic uint16_t       g_dma[64];\nstatic qpd_adc_iir_t  g_filt;\nstatic volatile float g_vds;\n\n/* TIM1 CH1 = PWM_IN, CH4 = ADC trigger (TRGO/CC4), ADC1 in DMA circular mode */\nvoid app_start(void)\n{\n    qpd_adc_iir_reset(&g_filt);\n    HAL_TIM_PWM_Start(&htim1, TIM_CHANNEL_1);\n    HAL_ADC_Start_DMA(&hadc1, (uint32_t *)g_dma, 64);\n}\n\nvoid HAL_ADC_ConvHalfCpltCallback(ADC_HandleTypeDef *h)   /* also ConvCplt */\n{\n    for (uint32_t i = 0; i < 32u; i++) {\n        uint16_t y = qpd_adc_iir_update(&g_filt, g_dma[i]);\n        g_vds = qpd_adc_code_to_vds(y);\n    }\n    if (qpd_adc_is_overrange(&g_filt)) { /* VBUS/VDS divider missing -> fault */ }\n}\n```\n\n**ESP32 (ESP-IDF v5.x, ADC continuous/DMA @ 20 kHz)**\n```c\n#include \"driver/ledc.h\"\n#include \"esp_adc/adc_oneshot.h\"\n#include \"esp_adc/adc_continuous.h\"\n#include \"freertos/FreeRTOS.h\"\n#include \"freertos/task.h\"\n#include \"qpd_pwm_adc.h\"\n\nstatic adc_continuous_handle_t s_adc;\nstatic qpd_adc_iir_t s_filt;\n\nvoid app_main(void)\n{\n    ledc_timer_config_t t = { .speed_mode = LEDC_LOW_SPEED_MODE, .timer_num = LEDC_TIMER_0,\n        .duty_resolution = LEDC_TIMER_10_BIT, .freq_hz = 20000, .clk_cfg = LEDC_AUTO_CLK };\n    ledc_timer_config(&t);\n    ledc_channel_config_t c = { .gpio_num = 18, .speed_mode = LEDC_LOW_SPEED_MODE,\n        .channel = LEDC_CHANNEL_0, .timer_sel = LEDC_TIMER_0, .duty = 512 };  /* 50 % */\n    ledc_channel_config(&c);\n\n    adc_continuous_handle_cfg_t hcfg = { .max_store_buf_size = 1024, .conv_frame_size = 64 };\n    adc_continuous_new_handle(&hcfg, &s_adc);\n    adc_continuous_config_t cfg = { .sample_freq_hz = 20000, .conv_mode = ADC_CONV_SINGLE_UNIT,\n        .format = ADC_DIGI_OUTPUT_FORMAT_TYPE1 };\n    adc_continuous_config(s_adc, &cfg);\n    adc_continuous_start(s_adc);\n    qpd_adc_iir_reset(&s_filt);\n\n    uint8_t buf[128];\n    uint32_t n = 0;\n    for (;;) {\n        if (adc_continuous_read(s_adc, buf, sizeof buf, &n, 100) == ESP_OK) {\n            for (uint32_t i = 0; i < n; i += 4) {                    /* TYPE1: 12-bit in [11:0] */\n                uint16_t code = (((uint16_t)buf[i + 1] & 0x0F) << 8) | buf[i];\n                uint16_t y = qpd_adc_iir_update(&s_filt, code);\n                float vds = qpd_adc_code_to_vds(y);\n                (void)vds;\n            }\n        }\n        vTaskDelay(pdMS_TO_TICKS(1));\n    }\n}\n```\n\n## Artifacts written\n\n- `report.html` (594 KB, interactive offline) → `runs/official_v122_minimax/minimax_official_MiniMax-M4/case3_mcu_pwm_adc/report.html`\n- `P1.esch2` — snubber inserted + `R_SNUB1 = 47` (backup `P1.esch2.bak`)\n- `board_cal_patch.h`, `jlcpcb_bom_eco.csv` (`R_SNUB1` 47 Ω → LCSC **C23182**, 0603WAF470JT5E, basic library)\n- `multidomain_report.html`, `board_audit_report.html`\n\n## Follow-ups (not auto-applied)\n\n1. **ADC front end** — add a divider + clamp (e.g. `R_SENSE 10 k` + `3.3 k` to GND → 12 V ⇒ 2.98 V, plus a Schottky to 3V3), then set `QPD_VDS_DIVIDER_RATIO = 0.2481` and re-run the diagnosis (corner moves to ≈641 Hz). *Not simulated — verify.*\n2. **VBUS decoupling** — PDN scan found **0 capacitors**, Z peak 125.66 Ω @ 100 MHz vs 0.5 Ω target (FAIL). Add 10 µF + 100 nF close to the switch loop.\n3. **Heavy-load corner** — at `R_LOAD = 25 Ω` overshoot is 52.19 %; increase `C_SNUB1` (e.g. 22 nF) if that load is real. *Not simulated — verify.*\n4. **Snubber power** — 28.7 mW on a 0603 (60 mW derated); use 0805/1206 if load or duty grows.\n5. **EMI** — GATE node still shows a 1.40 MHz component at 119.2 dBµV (≈907 mV) per the FFT scan; this was measured only after the patch, so no before/after claim is made.\n6. The `.esch2` format validator reports 473 pre-existing schema errors (missing `color`/`fontSize` on original library symbols) — unrelated to this ECO.",
+  "passed": true,
+  "turns": 16,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "check_environment",
+      "arguments": {},
+      "result_summary": "{\"version\":\"1.2.2\",\"lceda_cli_path\":\"D:/lceda-pro/lceda-pro.EXE\",\"ngspice_path\":\".tools/ngspice/Spice64/bin/ngspice_con.exe\",\"offline_eprj3_ready\":true,\"ngspice_ready\":true}",
+      "ok": true,
+      "duration_ms": 800.34
+    },
+    {
+      "step": 2,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3"
+      },
+      "result_summary": "components=7, nets=7",
+      "ok": true,
+      "duration_ms": 22.96
+    },
+    {
+      "step": 3,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/sch/Schematic1/P1.esch2"
+      },
+      "result_summary": "components=7, nets=7",
+      "ok": true,
+      "duration_ms": 4.57
+    },
+    {
+      "step": 4,
+      "tool_name": "resolve_spice_models",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3"
+      },
+      "result_summary": "{\"models\":[{\"designator\":\"R_G\",\"raw_value\":\"100\",\"part_type\":\"resistor\",\"spice_prefix\":\"R\",\"model_name\":\"100\",\"subckt_or_model_card\":\"\",\"confidence\":\"passive_native\",\"assumptions\":[],\"pin_order\":[\"1\",\"2\"]},{\"designator\":\"Q1\",\"raw_value\":...",
+      "ok": true,
+      "duration_ms": 6.05
+    },
+    {
+      "step": 5,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "name": "V_VBUS",
+            "node_pos": "VBUS",
+            "node_neg": "GND",
+            "kind": "dc",
+            "params": {
+              "dc": 12.0
+            }
+          },
+          {
+            "name": "V_PWM",
+            "node_pos": "PWM_IN",
+            "node_neg": "GND",
+            "kind": "pulse",
+            "params": {
+              "v1": 0,
+              "v2": 5,
+              "td": "2u",
+              "tr": "10n",
+              "tf": "10n",
+              "pw": "25u",
+              "per": "50u"
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%",
+            "max_value": 50
+          }
+        ],
+        "supply_v": 12
+      },
+      "result_summary": "ok=True, metrics=1, topology_findings=2",
+      "ok": true,
+      "duration_ms": 2620.77
+    },
+    {
+      "step": 6,
+      "tool_name": "apply_topology_patch_and_verify",
+      "arguments": {
+        "actions": [
+          {
+            "kind": "rc_snubber",
+            "target_net": "VDS",
+            "return_net": "GND",
+            "values": {
+              "R": 47,
+              "C": "10nF"
+            },
+            "designator_prefix": "SNUB1",
+            "reason": "Damp L1(10uH)-C_PAR(1nF) LC resonance on VDS switching node; clamp inductive flyback overshoot below 50% of nominal VDS to protect Q1 (2N7002 BV=60V) and reduce radiated EMI."
+          }
+        ],
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V_VBUS",
+            "node_neg": "GND",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12.0
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "GND",
+            "node_pos": "PWM_IN",
+            "params": {
+              "v1": 0,
+              "v2": 5,
+              "td": "2u",
+              "tr": "10n",
+              "tf": "10n",
+              "pw": "25u",
+              "per": "50u"
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%",
+            "max_value": 50
+          }
+        ],
+        "backup": true
+      },
+      "result_summary": "ERROR: ValidationError: 1 validation error for TopologyPatchAction\nvalues.R\n  Input should be a valid string [type=string_type, input_value=47, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type",
+      "ok": false,
+      "duration_ms": 10.99
+    },
+    {
+      "step": 7,
+      "tool_name": "apply_topology_patch_and_verify",
+      "arguments": {
+        "actions": [
+          {
+            "designator_prefix": "SNUB1",
+            "kind": "rc_snubber",
+            "reason": "Damp L1(10uH)-C_PAR(1nF) LC resonance on VDS switching node; clamp inductive flyback overshoot below 50% of nominal VDS to protect Q1 (2N7002 BV=60V) and reduce radiated EMI.",
+            "return_net": "GND",
+            "target_net": "VDS",
+            "values": {
+              "R": 47,
+              "C": "10nF"
+            }
+          }
+        ],
+        "backup": true,
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V_VBUS",
+            "node_neg": "GND",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12.0
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "GND",
+            "node_pos": "PWM_IN",
+            "params": {
+              "v1": 0,
+              "v2": 5,
+              "td": "2u",
+              "tr": "10n",
+              "tf": "10n",
+              "pw": "25u",
+              "per": "50u"
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%",
+            "max_value": 50
+          }
+        ]
+      },
+      "result_summary": "ERROR: ValidationError: 1 validation error for TopologyPatchAction\nvalues.R\n  Input should be a valid string [type=string_type, input_value=47, input_type=int]\n    For further information visit https://errors.pydantic.dev/2.14/v/string_type",
+      "ok": false,
+      "duration_ms": 7.48
+    },
+    {
+      "step": 8,
+      "tool_name": "apply_topology_patch_and_verify",
+      "arguments": {
+        "actions": [
+          {
+            "designator_prefix": "SNUB1",
+            "kind": "rc_snubber",
+            "reason": "Damp L1(10uH)-C_PAR(1nF) LC resonance on VDS switching node; clamp inductive flyback overshoot below 50% of nominal VDS to protect Q1 (2N7002 BV=60V) and reduce radiated EMI.",
+            "return_net": "GND",
+            "target_net": "VDS",
+            "values": {
+              "C": "10nF",
+              "R": "47R"
+            }
+          }
+        ],
+        "backup": true,
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V_VBUS",
+            "node_neg": "GND",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12.0
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "GND",
+            "node_pos": "PWM_IN",
+            "params": {
+              "v1": 0,
+              "v2": 5,
+              "td": "2u",
+              "tr": "10n",
+              "tf": "10n",
+              "pw": "25u",
+              "per": "50u"
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%",
+            "max_value": 50
+          }
+        ]
+      },
+      "result_summary": "verified=True, added=['R_SNUB1', 'C_SNUB1'], metrics=1/1 passed",
+      "ok": true,
+      "duration_ms": 1881.03
+    },
+    {
+      "step": 9,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/sch/Schematic1/P1.esch2"
+      },
+      "result_summary": "components=9, nets=8",
+      "ok": true,
+      "duration_ms": 6.03
+    },
+    {
+      "step": 10,
+      "tool_name": "resolve_spice_models",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3"
+      },
+      "result_summary": "{\"models\":[{\"designator\":\"R_G\",\"raw_value\":\"100\",\"part_type\":\"resistor\",\"spice_prefix\":\"R\",\"model_name\":\"100\",\"subckt_or_model_card\":\"\",\"confidence\":\"passive_native\",\"assumptions\":[],\"pin_order\":[\"1\",\"2\"]},{\"designator\":\"Q1\",\"raw_value\":...",
+      "ok": true,
+      "duration_ms": 6.67
+    },
+    {
+      "step": 11,
+      "tool_name": "run_circuit_simulation",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "probe_nodes": [
+          "VDS",
+          "GATE",
+          "V_L",
+          "ADC_PIN",
+          "SNUB_1"
+        ],
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V_VBUS",
+            "node_neg": "GND",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12.0
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "GND",
+            "node_pos": "PWM_IN",
+            "params": {
+              "per": "50u",
+              "pw": "25u",
+              "td": "2u",
+              "tf": "10n",
+              "tr": "10n",
+              "v1": 0,
+              "v2": 5
+            }
+          }
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"sim_type\":\"tran\",\"netlist\":\"* QingPingDiao SPICE netlist - case3_mcu_pwm_adc\\n.temp 25\\n* --- Components ---\\nR_G PWM_IN GATE 100\\nX_Q1 VDS GATE 0 X_2N7002\\nR_LOAD VBUS V_L 50\\nL1 V_L L1_dcr 10u\\nR_DCR_L1 L1_dcr VDS 0.05\\nC_P...",
+      "ok": true,
+      "duration_ms": 203.11
+    },
+    {
+      "step": 12,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V_VBUS",
+            "node_neg": "GND",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12.0
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "GND",
+            "node_pos": "PWM_IN",
+            "params": {
+              "per": "50u",
+              "pw": "25u",
+              "td": "2u",
+              "tf": "10n",
+              "tr": "10n",
+              "v1": 0,
+              "v2": 5
+            }
+          }
+        ],
+        "supply_v": 12,
+        "targets": [
+          {
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%",
+            "max_value": 50
+          },
+          {
+            "name": "dc_voltage",
+            "node": "ADC_PIN",
+            "target_value": 12,
+            "unit": "V",
+            "tolerance_pct": 10
+          }
+        ]
+      },
+      "result_summary": "ok=True, metrics=2, topology_findings=1",
+      "ok": true,
+      "duration_ms": 3590.34
+    },
+    {
+      "step": 13,
+      "tool_name": "apply_eco_and_verify",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V_VBUS",
+            "node_neg": "GND",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12.0
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "GND",
+            "node_pos": "PWM_IN",
+            "params": {
+              "per": "50u",
+              "pw": "25u",
+              "td": "2u",
+              "tf": "10n",
+              "tr": "10n",
+              "v1": 0,
+              "v2": 5
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%",
+            "max_value": 50
+          }
+        ],
+        "updates": {
+          "R_SNUB1": 47
+        },
+        "backup": true
+      },
+      "result_summary": "verified=True, metrics=1/1 passed",
+      "ok": true,
+      "duration_ms": 2907.97
+    },
+    {
+      "step": 14,
+      "tool_name": "analyze_post_layout_and_yield",
+      "arguments": {
+        "adc_node": "ADC_PIN",
+        "mc_runs": 30,
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "run_adc_cosim": true,
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V_VBUS",
+            "node_neg": "GND",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12.0
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "GND",
+            "node_pos": "PWM_IN",
+            "params": {
+              "per": "50u",
+              "pw": "25u",
+              "td": "2u",
+              "tf": "10n",
+              "tr": "10n",
+              "v1": 0,
+              "v2": 5
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "unit": "%",
+            "max_value": 50
+          }
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"pcb_found\":null,\"post_layout\":null,\"monte_carlo\":[{\"metric_name\":\"overshoot_pct\",\"node\":\"VDS\",\"unit\":\"%\",\"total_runs\":30,\"pass_count\":30,\"yield_pct\":100.0,\"mean\":0.02313,\"std\":0.000717,\"min_val\":0.021513,\"max_val\":0.024364,\"p...",
+      "ok": true,
+      "duration_ms": 4634.61
+    },
+    {
+      "step": 15,
+      "tool_name": "analyze_multidomain",
+      "arguments": {
+        "ambient_temp_c": 85,
+        "html_out": "runs/official_v122_minimax/minimax_official_MiniMax-M4/case3_mcu_pwm_adc/multidomain_report.html",
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "target_z_ohm": 0.5
+      },
+      "result_summary": "{\"ok\":true,\"project_name\":\"case3_mcu_pwm_adc\",\"simulation_ok\":true,\"simulation_error\":null,\"rail_net\":\"VBUS\",\"pcb_found\":null,\"thermal\":{\"ambient_temp_c\":85.0,\"max_junction_temp_c\":85.0,\"hottest_designator\":\"Q1\",\"total_power_w\":0.0,\"stat...",
+      "ok": true,
+      "duration_ms": 167.97
+    },
+    {
+      "step": 16,
+      "tool_name": "export_firmware_cal_and_bom",
+      "arguments": {
+        "adc_bits": 12,
+        "bom_csv_out": "runs/official_v122_minimax/minimax_official_MiniMax-M4/case3_mcu_pwm_adc/jlcpcb_bom_eco.csv",
+        "eco_updates": {
+          "R_SNUB1": 47
+        },
+        "header_out": "runs/official_v122_minimax/minimax_official_MiniMax-M4/case3_mcu_pwm_adc/board_cal_patch.h",
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "vref_v": 3.3
+      },
+      "result_summary": "{\"ok\":true,\"project_name\":\"case3_mcu_pwm_adc\",\"firmware_cal\":{\"project_name\":\"case3_mcu_pwm_adc\",\"adc_bits\":12,\"vref_v\":3.3,\"adc_max_code\":4095,\"eco_updates\":{\"R_SNUB1\":\"47\"},\"stages\":[],\"unmatched_designators\":[\"R_SNUB1\"],\"notes\":[\"本次硬件...",
+      "ok": true,
+      "duration_ms": 14.58
+    },
+    {
+      "step": 17,
+      "tool_name": "audit_board",
+      "arguments": {
+        "html_out": "runs/official_v122_minimax/minimax_official_MiniMax-M4/case3_mcu_pwm_adc/board_audit_report.html",
+        "max_modules": 6,
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "run_eva": true
+      },
+      "result_summary": "{\"project_name\":\"case3_mcu_pwm_adc\",\"project_path\":\"benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3\",\"read_only\":true,\"auto_fix_applied\":false,\"total_components\":9,\"to...",
+      "ok": true,
+      "duration_ms": 1989.69
+    },
+    {
+      "step": 18,
+      "tool_name": "run_circuit_simulation",
+      "arguments": {
+        "param_overrides": {
+          "C_ADC": "1nF"
+        },
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "probe_nodes": [
+          "ADC_PIN",
+          "VDS"
+        ],
+        "sim_type": "tran",
+        "stimuli": [
+          {
+            "kind": "dc",
+            "name": "V_VBUS",
+            "node_neg": "GND",
+            "node_pos": "VBUS",
+            "params": {
+              "dc": 12.0
+            }
+          },
+          {
+            "kind": "pulse",
+            "name": "V_PWM",
+            "node_neg": "GND",
+            "node_pos": "PWM_IN",
+            "params": {
+              "per": "50u",
+              "pw": "25u",
+              "td": "2u",
+              "tf": "10n",
+              "tr": "10n",
+              "v1": 0,
+              "v2": 5
+            }
+          }
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"sim_type\":\"tran\",\"netlist\":\"* QingPingDiao SPICE netlist - case3_mcu_pwm_adc\\n.temp 25\\n* --- Components ---\\nR_G PWM_IN GATE 100\\nX_Q1 VDS GATE 0 X_2N7002\\nR_LOAD VBUS V_L 50\\nL1 V_L L1_dcr 10u\\nR_DCR_L1 L1_dcr VDS 0.05\\nC_P...",
+      "ok": true,
+      "duration_ms": 133.94
+    },
+    {
+      "step": 19,
+      "tool_name": "generate_diagnostic_report",
+      "arguments": {
+        "output_path": "runs/official_v122_minimax/minimax_official_MiniMax-M4/case3_mcu_pwm_adc/report.html",
+        "report_data": {
+          "project_name": "case3_mcu_pwm_adc",
+          "goal_summary": "20kHz PWM (50us period, 50% duty) 2N7002 inductive low-side driver (L1=10uH, R_LOAD=50, VBUS=12V). Baseline VDS overshoot measured 119.08% (underdamped L1-C_PAR ringing, Vpp=26.255V, 11 crossings, FAIL vs <=50%). Applied real schematic-level RC snubber topology write-back into P1.esch2: R_SNUB1=47 ohm + C_SNUB1=10nF from VDS to GND (via net SNUB_1), then ECO-normalized R_SNUB1 to 47. Post-fix VDS overshoot = 0.023% (PASS, margin +49.98%), VDS peak clamped to 12.000V, Monte Carlo yield 100% (30 runs, 0.0215-0.0244%), Cpk=23218.8. WARNING: ADC_PIN is fed from the VDS switching node (0.42V-12.0V) through R_SENSE=10k with NO divider, so the 3.3V MCU ADC input is over-ranged/saturated (co-sim quantized output pinned at 3.300V) - divider + clamp required before firmware use.",
+          "passed": true
+        }
+      },
+      "result_summary": "ok=True, output_path=runs/official_v122_minimax/minimax_official_MiniMax-M4/case3_mcu_pwm_adc/report.html, bytes=594332",
+      "ok": true,
+      "duration_ms": 18.85
+    },
+    {
+      "step": 20,
+      "tool_name": "resolve_spice_models",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3"
+      },
+      "result_summary": "{\"models\":[{\"designator\":\"R_G\",\"raw_value\":\"100\",\"part_type\":\"resistor\",\"spice_prefix\":\"R\",\"model_name\":\"100\",\"subckt_or_model_card\":\"\",\"confidence\":\"passive_native\",\"assumptions\":[],\"pin_order\":[\"1\",\"2\"]},{\"designator\":\"Q1\",\"raw_value\":...",
+      "ok": true,
+      "duration_ms": 17.68
+    }
+  ],
+  "report_path": "runs/official_v122_minimax/minimax_official_MiniMax-M4/case3_mcu_pwm_adc/report.html",
+  "eco_applied": true,
+  "error": null,
+  "duration_s": 218.163
+}

@@ -316,6 +316,30 @@ class AgentOrchestrator:
         evidence.append((tool_name, raw_result))
         return _redact_secrets(truncated_json, self._api_key), ok, raw_result
 
+    def _post_with_retry(
+        self,
+        client: httpx.Client,
+        url: str,
+        headers: dict[str, str],
+        payload: dict[str, Any],
+        *,
+        max_retries: int = 3,
+    ) -> httpx.Response:
+        """POST JSON payload with bounded backoff retry on HTTP 429 rate limits."""
+        resp = client.post(url, headers=headers, json=payload)
+        for attempt in range(max_retries):
+            if resp.status_code != 429:
+                break
+            retry_after_raw = resp.headers.get("Retry-After", "").strip()
+            try:
+                delay = min(60.0, max(1.0, float(retry_after_raw))) if retry_after_raw else 22.0 * (attempt + 1)
+            except ValueError:
+                delay = 22.0 * (attempt + 1)
+            time.sleep(delay)
+            resp = client.post(url, headers=headers, json=payload)
+        resp.raise_for_status()
+        return resp
+
     def _run_openai_loop(
         self,
         client: httpx.Client,
@@ -343,8 +367,7 @@ class AgentOrchestrator:
                 "tool_choice": "auto",
                 "temperature": self.provider.temperature,
             }
-            resp = client.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
+            resp = self._post_with_retry(client, url, headers, payload)
             data = resp.json()
 
             choices = data.get("choices") or []
@@ -445,8 +468,7 @@ class AgentOrchestrator:
                 "tools": tools,
                 "messages": messages,
             }
-            resp = client.post(url, headers=headers, json=payload)
-            resp.raise_for_status()
+            resp = self._post_with_retry(client, url, headers, payload)
             data = resp.json()
 
             content_blocks = data.get("content") or []

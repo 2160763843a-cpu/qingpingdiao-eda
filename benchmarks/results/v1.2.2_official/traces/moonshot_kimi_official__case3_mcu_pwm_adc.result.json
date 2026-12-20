@@ -1,0 +1,266 @@
+﻿{
+  "ok": true,
+  "provider": "moonshot_kimi_official",
+  "model": "kimi-k3.1-pro",
+  "project_path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+  "goal": "Simulate the 20kHz PWM 2N7002 MOSFET inductive switching driver (L1=10uH, VBUS=12V) exhibiting strong VDS ringing/overshoot, apply real schematic-level RC snubber topology write-back (R_SNUB1=47, C_SNUB1=10nF) onto VDS-GND in .esch2 to slash transient VDS overshoot below 50% (overshoot_pct <= 50%), and generate STM32/ESP32 ADC sample-cycle and C99 IIR firmware code.",
+  "final_answer": "## Completed\n\n| Measurement | Result |\n|---|---:|\n| Baseline VDS overshoot | **118.011% — FAIL** |\n| After RC snubber | **0.02308% — PASS** |\n| Required maximum | **50%** |\n| Monte Carlo verification | **30/30 passed**, maximum 0.024306% |\n\nThe following series RC snubber was physically inserted from **VDS to GND**:\n\n- `R_SNUB1 = 47 Ω`\n- `C_SNUB1 = 10 nF`\n- Intermediate net: `SNUB_1`\n\nModified schematic:\n\n`benchmarks/case3_mcu_pwm_adc/sch/Schematic1/P1.esch2`\n\nA `.bak` backup was created alongside it. The read-only optimizer later suggested 43 Ω, but this was **not applied**; the requested 47 Ω/10 nF design remains on disk.\n\n### Generated artifacts\n\n- **Final HTML report:**  \n  `runs/official_v122_kimi/moonshot_kimi_official_kimi-k3.1-pro/case3_mcu_pwm_adc/report.html`\n- **Firmware calibration header:**  \n  `.../case3_mcu_pwm_adc/firmware/board_cal_patch.h`\n- **Snubber BOM ECO:**  \n  `.../case3_mcu_pwm_adc/firmware/snubber_eco_bom.csv`\n\n## ADC/IIR firmware\n\nTool-derived settings: **12-bit ADC, 3.3 V reference, 14 MHz ADC clock, 15 sample cycles, 10 kS/s, IIR α = 0.239057**. The calculated 0.5-LSB settling requirement was 0.721 µs.\n\n### Portable C99 filter\n\n```c\n#include <stdint.h>\n\n#define QPD_ADC_MAX_CODE       4095u\n#define QPD_ADC_VREF_V         3.3f\n#define QPD_ADC_CLOCK_HZ       14000000u\n#define QPD_ADC_SAMPLE_CYCLES  15u\n#define QPD_SAMPLE_RATE_HZ     10000.0f\n#define QPD_IIR_ALPHA          0.239057f\n\ntypedef struct {\n    float y;\n    uint8_t initialized;\n} qpd_iir_t;\n\n/* Returns filtered voltage at ADC_PIN, not calibrated VDS voltage. */\nstatic inline float qpd_iir_update_code(qpd_iir_t *f, uint16_t code)\n{\n    const float x = ((float)code * QPD_ADC_VREF_V) /\n                    (float)QPD_ADC_MAX_CODE;\n\n    if (!f->initialized) {\n        f->y = x;\n        f->initialized = 1u;\n    } else {\n        f->y += QPD_IIR_ALPHA * (x - f->y);\n    }\n    return f->y;\n}\n```\n\n### STM32 HAL acquisition\n\nFor STM32 families providing a 15-cycle sampling option:\n\n```c\nADC_ChannelConfTypeDef sConfig = {0};\nstatic qpd_iir_t adc_filter;\n\n/* Configure ADC clock for 14 MHz before channel configuration. */\nsConfig.Channel     = ADC_CHANNEL_0;       /* Replace with actual channel */\nsConfig.Rank        = 1;\nsConfig.SamplingTime = ADC_SAMPLETIME_15CYCLES;\nHAL_ADC_ConfigChannel(&hadc1, &sConfig);\n\nfloat qpd_stm32_sample(void)\n{\n    HAL_ADC_Start(&hadc1);\n    if (HAL_ADC_PollForConversion(&hadc1, 2u) != HAL_OK) {\n        return adc_filter.y;\n    }\n\n    uint16_t raw = (uint16_t)HAL_ADC_GetValue(&hadc1);\n    return qpd_iir_update_code(&adc_filter, raw);\n}\n```\n\nFor other STM32 families, select the nearest available sampling setting providing **at least 0.721 µs** acquisition time.\n\n### ESP32 Arduino acquisition\n\n```c\n#include <Arduino.h>\n\nstatic qpd_iir_t adc_filter;\nstatic const uint8_t ADC_GPIO = 1; /* Replace with an ADC-capable GPIO */\n\nvoid qpd_adc_begin(void)\n{\n    analogSetWidth(12);\n    analogSetCycles(15);\n    analogSetPinAttenuation(ADC_GPIO, ADC_11db);\n}\n\nfloat qpd_esp32_sample(void)\n{\n    uint16_t raw = (uint16_t)analogRead(ADC_GPIO);\n    return qpd_iir_update_code(&adc_filter, raw);\n}\n```\n\n## Important ADC warning\n\nThe ADC co-simulation showed `ADC_PIN` at approximately **11.4368–12.0 V** during the simulated 0–100 µs window, with the quantized ADC output saturated at 3.3 V. **Do not connect this signal directly to an STM32/ESP32 ADC.** A suitably rated divider/protection network must be added and simulated before the firmware can produce meaningful VDS measurements; IIR filtering cannot recover saturated samples.\n\nThe strict `.esch2` validator also reported unrelated symbol-schema/image-BLOB issues, but the patched sheet successfully reparsed and passed ngspice verification. The missing VBUS decoupling warning remains documented in the report.",
+  "passed": true,
+  "turns": 8,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3"
+      },
+      "result_summary": "components=7, nets=7",
+      "ok": true,
+      "duration_ms": 13.53
+    },
+    {
+      "step": 2,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "supply_v": 12,
+        "stimuli": [
+          {
+            "name": "VBUS",
+            "node_pos": "VBUS",
+            "node_neg": "GND",
+            "kind": "dc",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "name": "PWM_IN",
+            "node_pos": "PWM_IN",
+            "node_neg": "GND",
+            "kind": "pulse",
+            "params": {
+              "v1": 0,
+              "v2": 5,
+              "td": 1e-6,
+              "tr": 1e-7,
+              "tf": 1e-7,
+              "pw": 0.0000249,
+              "per": 0.00005
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "max_value": 50,
+            "unit": "%"
+          }
+        ]
+      },
+      "result_summary": "ok=True, metrics=1, topology_findings=2",
+      "ok": true,
+      "duration_ms": 2766.03
+    },
+    {
+      "step": 3,
+      "tool_name": "apply_topology_patch_and_verify",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "backup": true,
+        "sim_type": "tran",
+        "actions": [
+          {
+            "kind": "rc_snubber",
+            "target_net": "VDS",
+            "return_net": "GND",
+            "designator_prefix": "SNUB1",
+            "values": {
+              "R": "47",
+              "C": "10nF"
+            },
+            "reason": "Damp the 2N7002 drain/L1/C_PAR LC ringing and reduce transient VDS overshoot to <=50% at 20kHz PWM with VBUS=12V."
+          }
+        ],
+        "stimuli": [
+          {
+            "name": "VBUS",
+            "node_pos": "VBUS",
+            "node_neg": "GND",
+            "kind": "dc",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "name": "PWM_IN",
+            "node_pos": "PWM_IN",
+            "node_neg": "GND",
+            "kind": "pulse",
+            "params": {
+              "v1": 0,
+              "v2": 5,
+              "td": 1e-6,
+              "tr": 1e-7,
+              "tf": 1e-7,
+              "pw": 0.0000249,
+              "per": 0.00005
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "max_value": 50,
+            "unit": "%"
+          }
+        ]
+      },
+      "result_summary": "verified=True, added=['R_SNUB1', 'C_SNUB1'], metrics=1/1 passed",
+      "ok": true,
+      "duration_ms": 1960.93
+    },
+    {
+      "step": 4,
+      "tool_name": "export_firmware_cal_and_bom",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "eco_updates": {
+          "R_SNUB1": "47",
+          "C_SNUB1": "10nF"
+        },
+        "adc_bits": 12,
+        "vref_v": 3.3,
+        "header_out": "runs/official_v122_kimi/moonshot_kimi_official_kimi-k3.1-pro/case3_mcu_pwm_adc/firmware/board_cal_patch.h",
+        "bom_csv_out": "runs/official_v122_kimi/moonshot_kimi_official_kimi-k3.1-pro/case3_mcu_pwm_adc/firmware/snubber_eco_bom.csv"
+      },
+      "result_summary": "{\"ok\":true,\"project_name\":\"case3_mcu_pwm_adc\",\"firmware_cal\":{\"project_name\":\"case3_mcu_pwm_adc\",\"adc_bits\":12,\"vref_v\":3.3,\"adc_max_code\":4095,\"eco_updates\":{\"R_SNUB1\":\"47\",\"C_SNUB1\":\"10nF\"},\"stages\":[],\"unmatched_designators\":[\"C_SNUB1...",
+      "ok": true,
+      "duration_ms": 12.64
+    },
+    {
+      "step": 5,
+      "tool_name": "analyze_post_layout_and_yield",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "adc_node": "ADC_PIN",
+        "run_adc_cosim": true,
+        "mc_runs": 30,
+        "stimuli": [
+          {
+            "name": "VBUS",
+            "node_pos": "VBUS",
+            "node_neg": "GND",
+            "kind": "dc",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "name": "PWM_IN",
+            "node_pos": "PWM_IN",
+            "node_neg": "GND",
+            "kind": "pulse",
+            "params": {
+              "v1": 0,
+              "v2": 5,
+              "td": 1e-6,
+              "tr": 1e-7,
+              "tf": 1e-7,
+              "pw": 0.0000249,
+              "per": 0.00005
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "max_value": 50,
+            "unit": "%"
+          }
+        ]
+      },
+      "result_summary": "{\"ok\":true,\"pcb_found\":null,\"post_layout\":null,\"monte_carlo\":[{\"metric_name\":\"overshoot_pct\",\"node\":\"VDS\",\"unit\":\"%\",\"total_runs\":30,\"pass_count\":30,\"yield_pct\":100.0,\"mean\":0.023073,\"std\":0.000715,\"min_val\":0.021463,\"max_val\":0.024306,\"...",
+      "ok": true,
+      "duration_ms": 8193.76
+    },
+    {
+      "step": 6,
+      "tool_name": "optimize_circuit",
+      "arguments": {
+        "path": "benchmarks/case3_mcu_pwm_adc/case3_mcu_pwm_adc.eprj3",
+        "sim_type": "tran",
+        "include_embedded": true,
+        "series": "E24",
+        "tunable_designators": [
+          "R_SNUB1"
+        ],
+        "stimuli": [
+          {
+            "name": "VBUS",
+            "node_pos": "VBUS",
+            "node_neg": "GND",
+            "kind": "dc",
+            "params": {
+              "dc": 12
+            }
+          },
+          {
+            "name": "PWM_IN",
+            "node_pos": "PWM_IN",
+            "node_neg": "GND",
+            "kind": "pulse",
+            "params": {
+              "v1": 0,
+              "v2": 5,
+              "td": 1e-6,
+              "tr": 1e-7,
+              "tf": 1e-7,
+              "pw": 0.0000249,
+              "per": 0.00005
+            }
+          }
+        ],
+        "targets": [
+          {
+            "name": "overshoot_pct",
+            "node": "VDS",
+            "target_value": 50,
+            "max_value": 50,
+            "unit": "%"
+          }
+        ]
+      },
+      "result_summary": "ok=True, tuned={'R_SNUB1': '43'}",
+      "ok": true,
+      "duration_ms": 8070.74
+    },
+    {
+      "step": 7,
+      "tool_name": "generate_diagnostic_report",
+      "arguments": {
+        "output_path": "runs/official_v122_kimi/moonshot_kimi_official_kimi-k3.1-pro/case3_mcu_pwm_adc/report.html",
+        "report_data": {
+          "project_name": "case3_mcu_pwm_adc",
+          "goal_summary": "20 kHz PWM 2N7002 inductive driver (L1=10uH, VBUS=12V): baseline VDS overshoot 118.011%; applied real series RC snubber R_SNUB1=47 ohm + C_SNUB1=10nF from VDS to GND in P1.esch2; verified VDS overshoot 0.02308% <= 50%, with 30/30 Monte Carlo passes. Embedded recommendation: 12-bit ADC, 14MHz ADC clock, 15 sample cycles, C99 IIR alpha=0.239057. Separate warning: ADC_PIN exceeds 3.3V full scale in the simulated window and requires an analog front-end correction.",
+          "passed": true
+        }
+      },
+      "result_summary": "ok=True, output_path=runs/official_v122_kimi/moonshot_kimi_official_kimi-k3.1-pro/case3_mcu_pwm_adc/report.html, bytes=533358",
+      "ok": true,
+      "duration_ms": 78.14
+    }
+  ],
+  "report_path": "runs/official_v122_kimi/moonshot_kimi_official_kimi-k3.1-pro/case3_mcu_pwm_adc/report.html",
+  "eco_applied": true,
+  "error": null,
+  "duration_s": 346.59
+}

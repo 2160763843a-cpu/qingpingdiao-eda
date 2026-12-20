@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import httpx
+import pytest
 
 from qingpingdiao.agent.orchestrator import (
     DEFAULT_SYSTEM_PROMPT,
@@ -936,3 +937,56 @@ def test_openai_loop_sanitizes_malformed_tool_call_arguments_in_history(tmp_path
     assert len(seen_history_args) == 2
     assert seen_history_args[0] == "{}"
     assert "_malformed_raw" in seen_history_args[1]
+
+
+def test_openai_loop_retries_on_http_429_rate_limit(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """HTTP 429 rate-limit responses are retried with Retry-After backoff."""
+    project_copy = tmp_path / "rc_filter_demo"
+    shutil.copytree(RC_DEMO_DIR, project_copy)
+
+    sleeps: list[float] = []
+    monkeypatch.setattr("qingpingdiao.agent.orchestrator.time.sleep", lambda s: sleeps.append(s))
+
+    attempts = {"n": 0}
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        attempts["n"] += 1
+        if attempts["n"] == 1:
+            return httpx.Response(
+                429,
+                headers={"Retry-After": "3"},
+                json={"error": {"message": "Rate limit exceeded"}},
+            )
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": "Completed after 429 retry.",
+                        }
+                    }
+                ]
+            },
+        )
+
+    provider = ProviderConfig(
+        name="mock-kimi",
+        model="kimi-k3.1-pro",
+        base_url="https://api.moonshot.cn/v1",
+        api_key_env="MOONSHOT_API_KEY",
+        protocol="openai",
+        temperature=1.0,
+    )
+
+    with httpx.Client(transport=httpx.MockTransport(handler)) as client:
+        orchestrator = AgentOrchestrator(provider, api_key="sk-mock-key", http_client=client)
+        result = orchestrator.run(str(project_copy), "Inspect the board.")
+
+    assert result.ok is True
+    assert attempts["n"] == 2
+    assert sleeps == [3.0]

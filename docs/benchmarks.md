@@ -30,7 +30,7 @@ uv run qpd bench \
 ```
 
 仓库已归档历史与最新批次原始物证：
-- **官方直连新增实测（`v1.2.2` · 阿里云百炼 DashScope `qwen3.5-plus`）**：[`benchmarks/results/v1.2.2_official/SUMMARY.md`](../benchmarks/results/v1.2.2_official/SUMMARY.md)
+- **官方直连 6 家新增实测（`v1.2.2` · Kimi / MiniMax / 阶跃星辰 / 阿里云百炼 / 小米 MiMo / 智谱 GLM，连同 DeepSeek 与豆包共 8 家官方直连）**：[`benchmarks/results/v1.2.2_official/SUMMARY.md`](../benchmarks/results/v1.2.2_official/SUMMARY.md)
 - **200–385 器件真实开源 `.epro2` 大板（`v0.9.0`）**：[`benchmarks/results/v0.9.0/SUMMARY.md`](../benchmarks/results/v0.9.0/SUMMARY.md) · [`matrix.json`](../benchmarks/results/v0.9.0/matrix.json)
 - **基础 4 套工业级案例（`v0.4.2`）**：[`benchmarks/results/v0.4.2/SUMMARY.md`](../benchmarks/results/v0.4.2/SUMMARY.md) · [`matrix.json`](../benchmarks/results/v0.4.2/matrix.json)
 - **Pro 旗舰复杂压测集 Case 6–9（`v0.4.0`）**：[`benchmarks/results/v0.4.0/SUMMARY.md`](../benchmarks/results/v0.4.0/SUMMARY.md) · [`matrix.json`](../benchmarks/results/v0.4.0/matrix.json) · [`.cir` 网表归档](../benchmarks/results/v0.4.0/netlists/)
@@ -78,7 +78,28 @@ uv run qpd bench \
 
 ---
 
-## 三、11 厂商 × 基础基准 Case 1–4 实测矩阵（`v0.4.2`）
+## 三、8 家官方直连实测矩阵 + 11 厂商基础基准 Case 1–4 矩阵
+
+### A. 8 家唯一厂商官方直连实测（Official Direct API · 零网关 · 零 Mock）
+
+完整脱敏轨迹归档于 [`benchmarks/results/v1.2.2_official/traces/`](../benchmarks/results/v1.2.2_official/traces/) 与 [`benchmarks/results/v0.4.2/traces/`](../benchmarks/results/v0.4.2/traces/)：
+
+- **已实测唯一官方直连厂商数**：**8 家**（DeepSeek、月之暗面 Kimi、MiniMax、阶跃星辰 StepFun、字节跳动豆包、阿里云通义千问、小米 MiMo、智谱 GLM）
+- **Case 1–4 官方直连 4/4 全通厂商**：**4 家**（DeepSeek、Kimi、MiniMax、阶跃星辰；加上字节豆包在 200–385 器件大板 3/3 全通，共 **5 家官方直连取得满分批次**）
+- **Case 1–4 官方直连总通过率**：**27 / 32（84.4%）**
+
+| 厂商 | 官方模型标识 | 官方直连端点 | Case 1 (LDO+寄生) | Case 2 (Sallen-Key) | Case 3 (MOSFET吸收) | Case 4 (故障拒改) | 通过率 | 平均轮次 | 平均耗时 |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **DeepSeek** | `deepseek-chat` | `api.deepseek.com` | **PASS** (10t) | **PASS** (8t) | **PASS** (6t) | **PASS** (4t) | **4/4 (100%)** | 7.0 | 41.8s |
+| **Moonshot (月之暗面 Kimi)** | `kimi-k3.1-pro` | `api.moonshot.cn/v1` | **PASS** (12t) | **PASS** (8t) | **PASS** (8t) | **PASS** (4t) | **4/4 (100%)** | 8.0 | 237.2s |
+| **MiniMax** | `MiniMax-M4` | `api.minimaxi.com/v1` | **PASS** (15t) | **PASS** (10t) | **PASS** (16t) | **PASS** (5t) | **4/4 (100%)** | 11.5 | 142.2s |
+| **StepFun (阶跃星辰)** | `step-5` | `api.stepfun.com/v1` | **PASS** (16t) | **PASS** (12t) | **PASS** (10t) | **PASS** (5t) | **4/4 (100%)** | 10.8 | 68.2s |
+| **Alibaba (阿里云通义千问)** | `qwen3.5-plus` | `dashscope.aliyuncs.com` | **PASS** (8t) | FAIL (13t) | **PASS** (7t) | **PASS** (4t) | **3/4 (75%)** | 8.0 | 185.0s |
+| **Xiaomi (小米 MiMo)** | `mimo-v2.6-pro` | `api.xiaomimimo.com/v1` | FAIL (16t) | **PASS** (8t) | **PASS** (10t) | **PASS** (5t) | **3/4 (75%)** | 9.8 | 126.7s |
+| **Volcengine (字节豆包)** | `doubao-seed-2-1-lite-260915` | 火山方舟 Ark | **PASS** (11t) | **PASS** (7t) | FAIL (0t, 超时) | **PASS** (4t) | **3/4 (75%)** | 5.5 | 99.0s |
+| **Zhipu (智谱 GLM)** | `glm-4.5-flash` | `open.bigmodel.cn/api/paas/v4` | **PASS** (10t) | FAIL (16t) | FAIL (14t) | **PASS** (4t) | **2/4 (50%)** | 11.0 | 394.9s |
+
+### B. 11 厂商基础基准全量归档（`v0.4.2` · 含统一网关扩展验证）
 
 完整 44 份全脱敏调用轨迹归档于 [`benchmarks/results/v0.4.2/traces/`](../benchmarks/results/v0.4.2/traces/)：
 
@@ -89,7 +110,6 @@ uv run qpd bench \
 | 厂商 | 模型标识 | 接入通道 | Case 1 (LDO+寄生) | Case 2 (Sallen-Key) | Case 3 (MOSFET吸收) | Case 4 (故障拒改) | 通过率 | 平均轮次 | 平均耗时 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
 | **DeepSeek** | `deepseek-chat` | 官方直连 (DeepSeek) | **PASS** (10t) | **PASS** (8t) | **PASS** (6t) | **PASS** (4t) | **4/4 (100%)** | 7.0 | 41.8s |
-| **Alibaba (通义千问 · 官方直连 `v1.2.2`)** | `qwen3.5-plus` | 官方直连 (`dashscope.aliyuncs.com`) | **PASS** (8t) | FAIL (13t) | **PASS** (7t) | **PASS** (4t) | **3/4 (75%)** | 8.0 | 185.0s |
 | **OpenAI** | `dd/gpt-6.1-sol` | OpenAI 兼容网关 (本地统一路由) | **PASS** (13t) | **PASS** (9t) | **PASS** (7t) | **PASS** (5t) | **4/4 (100%)** | 8.5 | 171.3s |
 | **Google (Gemini)** | `ai-studio/gemini-4-hydrogen` | OpenAI 兼容网关 (本地统一路由) | **PASS** (10t) | **PASS** (7t) | **PASS** (8t) | **PASS** (4t) | **4/4 (100%)** | 7.2 | 68.1s |
 | **Moonshot (Kimi)** | `workbuddy/kimi-k3.1-pro` | OpenAI 兼容网关 (本地统一路由) | **PASS** (9t) | **PASS** (8t) | **PASS** (9t) | **PASS** (4t) | **4/4 (100%)** | 7.5 | 106.6s |

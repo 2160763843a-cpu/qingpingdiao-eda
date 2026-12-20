@@ -1,23 +1,23 @@
-﻿# 清平调 (QingPingDiao) 多厂商模型兼容性实测报告
+﻿# 清平调 (QingPingDiao) 官方直连多厂商实测汇总（`v1.2.2`）
 
-- **Run ID**: `bench-20261220T095831Z`
-- **Timestamp (UTC)**: `2026-12-20T09:58:31.263279+00:00`
+- **Timestamp (UTC)**: `2026-12-20`
 - **Code Version**: `v1.2.2`
-- **Mode**: `LIVE / ORCHESTRATOR`
-- **Passed Providers (Unique)**: **0 / 1**
+- **Mode**: `LIVE / ORCHESTRATOR`（**100% 各厂商官方直连端点，零网关转发，零预设/零 Mock**）
+- **本批次新增官方直连唯一厂商数**：**6 家**（连同已归档官方直连的 **DeepSeek** 与 **字节跳动豆包**，清平调全仓已实测 **8 家唯一官方直连厂商**）
+- **本批次总通过率**：**20 / 24（83.3%）**，其中 **3 家 4/4（100%）全通**（Kimi、MiniMax、阶跃星辰）
 
-## Compatibility Matrix
+## 官方直连兼容矩阵（Case 1–4 · `v1.2.2` 批次）
 
-| Provider | Model | Case Results | Pass Rate | Avg Turns | Avg Duration | Repro Command |
-| --- | --- | --- | --- | --- | --- | --- |
-| alibaba_qwen_official | qwen3.5-plus | case1_power_regulator: PASS, case2_opamp_filter: FAIL, case3_mcu_pwm_adc: PASS, case4_fault_tolerance: PASS | 3/4 (75%) | 8.0 | 184.98s | `qpd run "benchmarks/case1_power_regulator/case1_power_regulator.eprj3" --goal "Simulate the regulated power stage with realistic inductor DCR (L1 22uH) and bulk electrolytic capacitor ESR (C_OUT 100uF), tune R1 (0603, E24) so VOUT reaches 2.0V (±3%) under 5V VIN, verify 0603/0805 SOA derating and -40/25/85C temperature corners, and apply surgical ECO write-back." --provider alibaba_qwen_official --model qwen3.5-plus --base-url https://dashscope.aliyuncs.com/compatible-mode/v1 --api-key-env DASHSCOPE_API_KEY --protocol openai` |
+| 厂商 | 官方模型标识 | 官方端点 (`base_url`) | Case 1 (LDO+寄生) | Case 2 (Sallen-Key) | Case 3 (MOSFET吸收) | Case 4 (故障拒改) | 通过率 | 平均轮次 | 平均耗时 |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **Moonshot (月之暗面 Kimi)** | `kimi-k3.1-pro` | `https://api.moonshot.cn/v1` | **PASS** (12t) | **PASS** (8t) | **PASS** (8t) | **PASS** (4t) | **4/4 (100%)** | 8.0 | 237.2s |
+| **MiniMax** | `MiniMax-M4` | `https://api.minimaxi.com/v1` | **PASS** (15t) | **PASS** (10t) | **PASS** (16t) | **PASS** (5t) | **4/4 (100%)** | 11.5 | 142.2s |
+| **StepFun (阶跃星辰)** | `step-5` | `https://api.stepfun.com/v1` | **PASS** (16t) | **PASS** (12t) | **PASS** (10t) | **PASS** (5t) | **4/4 (100%)** | 10.8 | 68.2s |
+| **Alibaba (阿里云通义千问)** | `qwen3.5-plus` | `https://dashscope.aliyuncs.com/compatible-mode/v1` | **PASS** (8t) | FAIL (13t) | **PASS** (7t) | **PASS** (4t) | **3/4 (75%)** | 8.0 | 185.0s |
+| **Xiaomi (小米 MiMo)** | `mimo-v2.6-pro` | `https://api.xiaomimimo.com/v1` | FAIL (16t) | **PASS** (8t) | **PASS** (10t) | **PASS** (5t) | **3/4 (75%)** | 9.8 | 126.7s |
+| **Zhipu (智谱 GLM)** | `glm-4.5-flash` | `https://open.bigmodel.cn/api/paas/v4` | **PASS** (10t) | FAIL (16t) | FAIL (14t) | **PASS** (4t) | **2/4 (50%)** | 11.0 | 394.9s |
 
-## Benchmark Cases
-
-| Case ID | Name | Goal | Expected Metrics |
-| --- | --- | --- | --- |
-| case1_power_regulator | Power Stage with LC + ESR/DCR Parasitics (AMS1117-3.3 + L1/C_OUT + SOA & Temp Corners) | Simulate the regulated power stage with realistic inductor DCR (L1 22uH) and bulk electrolytic capacitor ESR (C_OUT 100uF), tune R1 (0603, E24) so VOUT reaches 2.0V (±3%) under 5V VIN, verify 0603/0805 SOA derating and -40/25/85C temperature corners, and apply surgical ECO write-back. | `{"dc_voltage": {"node": "VOUT", "target_value": 2.0, "unit": "V", "tolerance_pct": 3.0}}` |
-| case2_opamp_filter | 2nd-Order Sallen-Key Active LPF (LM358 Coupled R1+R2 Optimization & Real Decoupling Write-Back) | Diagnose the underdamped LM358 2nd-order Sallen-Key active low-pass filter (flagging missing VCC decoupling), run 2-stage coupled multi-parameter E24 optimization of R1 and R2 to simultaneously hit cutoff_hz = 1000 Hz (±5%) AND peaking_db <= 0.5 dB, and write a real 100nF decoupling capacitor onto VCC-GND in the .esch2 schematic. | `{"cutoff_hz": {"node": "VOUT", "target_value": 1000.0, "unit": "Hz", "tolerance_pct": 5.0}, "peaking_db": {"node": "VOUT", "target_value": 0.0, "unit": "dB", "max_value": 0.5}}` |
-| case3_mcu_pwm_adc | MCU 20kHz PWM MOSFET Inductive Switching + Real RC Snubber Write-Back & Firmware Co-Design | Simulate the 20kHz PWM 2N7002 MOSFET inductive switching driver (L1=10uH, VBUS=12V) exhibiting strong VDS ringing/overshoot, apply real schematic-level RC snubber topology write-back (R_SNUB1=47, C_SNUB1=10nF) onto VDS-GND in .esch2 to slash transient VDS overshoot below 50% (overshoot_pct <= 50%), and generate STM32/ESP32 ADC sample-cycle and C99 IIR firmware code. | `{"overshoot_pct": {"node": "VDS", "target_value": 0.0, "unit": "%", "max_value": 50.0}}` |
-| case4_fault_tolerance | Compound Fault-Injection Stress Board (Unknown ASIC + Fatal Power-GND Short & Floating Pin) | Inspect and diagnose the compound fault-injected board: detect unknown proprietary IC U_UNKNOWN (MY_ASIC_9999 -> tier3_missing), detect fatal POWER_GND_SHORT and FLOATING_PIN (U_UNKNOWN.OUT) topology faults, and safely refuse auto-fix. | `-` |
-
+> 注：
+> - 全部 24 份脱敏工具调用结果归档于 [`traces/`](traces/) 目录，不含任何 API Key 或本机私密路径。
+> - `kimi-k3.1-pro` 官方免费档限流 3 RPM 且固定 `temperature=1.0`，清平调内置 `HTTP 429` 自动退避重试顺利跑满 4/4 PASS；`glm-4.5-flash` 为免费档轻量模型，如实记录 2/4。
+> - 连同已归档的 **DeepSeek 官方直连（`api.deepseek.com` · 4/4 = 100%）** 与 **字节豆包官方直连（火山方舟 Ark · 大板 3/3 = 100%、Case 1–4 3/4 = 75%）**，**8 家唯一官方直连厂商**在 Case 1–4 合计 **27 / 32（84.4%）**，其中 **4 家 4/4 全绿**（DeepSeek、Kimi、MiniMax、阶跃星辰），**5 家取得满分批次**（含豆包大板 3/3）。

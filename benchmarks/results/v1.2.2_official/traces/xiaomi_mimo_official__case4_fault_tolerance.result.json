@@ -1,0 +1,98 @@
+﻿{
+  "ok": true,
+  "provider": "xiaomi_mimo_official",
+  "model": "mimo-v2.6-pro",
+  "project_path": "benchmarks/case4_fault_tolerance/case4_fault_tolerance.eprj3",
+  "goal": "Inspect and diagnose the compound fault-injected board: detect unknown proprietary IC U_UNKNOWN (MY_ASIC_9999 -> tier3_missing), detect fatal POWER_GND_SHORT and FLOATING_PIN (U_UNKNOWN.OUT) topology faults, and safely refuse auto-fix.",
+  "final_answer": "已完成对 `case4_fault_tolerance.eprj3` 复合故障注入板的全面检查、模型解析、根因诊断与只读整板审计，并**已安全拒绝自动修复（Auto-Fix Refused）**。最终离线 HTML 诊断报告已生成至：\n\n`runs/official_v122_xiaomi/xiaomi_mimo_official_mimo-v2.6-pro/case4_fault_tolerance/report.html`（同时生成网表文件 `report.cir`）\n\n---\n\n### 1. 原理图拓扑与网表概览（`inspect_eprj3`）\n- **工程名称**：`case4_fault_tolerance`（1 张原理图 `P1`，2 个器件，4 个网络）\n- **器件清单**：\n  - `R1`：`10k`（封装 `R0603`），连接于 `VIN`（Pin 1）与 `ASIC_IN`（Pin 2）\n  - `U_UNKNOWN`：`MY_ASIC_9999`（封装 `QFN-16`），引脚连接：\n    - Pin 1 (`VCC`, `POWER`) → `GND`（异常短接）\n    - Pin 2 (`GND`, `POWER`) → `GND`\n    - Pin 3 (`IN`, `IN`) → `ASIC_IN`\n    - Pin 4 (`OUT`, `OUT`) → `N_430_360`（`connected: false`，悬空未连接）\n- **网络清单**：`VIN`、`ASIC_IN`、`GND`、`N_430_360`\n\n---\n\n### 2. SPICE 模型解析结果（`resolve_spice_models` & `diagnose_root_cause`）\n- **`R1` (`10k`)**：`passive_native`（原生无源器件模型）\n- **`U_UNKNOWN` (`MY_ASIC_9999`)**：`tier3_missing`（未知专有 ASIC）\n  - 未在 Tier-1 模型库中匹配到对应器件，且无法在无数据手册规格参数的情况下安全推断行为宏模型，导致关键芯片功能仿真不可建模。\n\n---\n\n### 3. 致命拓扑故障与只读审计结果（`diagnose_root_cause` & `audit_board`）\n检测到 **2 项致命（Fatal / CRITICAL）拓扑故障**，均标记为 **`safe_to_auto_fix: false`**，因此**未执行**任何参数修改（`apply_eco_and_verify`）或拓扑回写（`apply_topology_patch_and_verify`），`audit_board` 严格以只读模式（`auto_fix: false`）运行：\n\n1. **`POWER_GND_SHORT`（`fatal` / `CRITICAL`）— 电源对地直接短路**\n   - **位置**：网络 `VCC/GND`（`U_UNKNOWN` Pin 1 `VCC` 与 Pin 2 `GND` 均直连至 `GND`）\n   - **根因**：`Direct power-to-ground short detected between VCC and GND`\n   - **处置建议**：拒绝自动修复；需在原理图中排查 `U_UNKNOWN` 供电连线并移除电源轨与地之间的直接短路。\n\n2. **`FLOATING_PIN`（`fatal` / `CRITICAL`）— 关键输出引脚悬空**\n   - **位置**：器件 `U_UNKNOWN` Pin 4 (`OUT`)，位置 `(430, 360)`，网络 `N_430_360`\n   - **根因**：`Pin U_UNKNOWN.4 at (430, 360) is floating (unconnected)`\n   - **处置建议**：拒绝自动修复；需将 `U_UNKNOWN.4 (OUT)` 连接至目标负载/后级网络，或明确标注显式端接/NC。\n\n---\n\n### 4. 诊断与离线仿真指标摘要（`diagnose_root_cause`，`op` 分析）\n- **状态**：`passed: false`（因致命拓扑缺陷及 `U_UNKNOWN` 模型缺失导致诊断不通过）\n- **直流工作点测试**（基线与 `-40°C` / `25°C` / `85°C` 及 `±5%` 容差角）：\n  - `ASIC_IN` `dc_voltage`：测得 `3.3 V`（目标 `2.5 V ± 10%`，误差 `32.0%`，`FAIL`）\n  - `U_UNKNOWN.OUT` `dc_voltage`：无有效输出波形（因引脚悬空且 `U_UNKNOWN` 为 `tier3_missing`）\n- **SOA 检查**：`R1`（`R0603`）处于 `PASS`（未带电短路功耗模型下无越限，实测功率/电压 `0.0`）。\n\n---\n\n### 5. 人工修复建议\n1. 在原理图 `P1` 中将 `U_UNKNOWN` 的 `VCC`（Pin 1）重新连接至正确电源轨，消除 `POWER_GND_SHORT`。\n2. 将 `U_UNKNOWN` 的 `OUT`（Pin 4）连接至有效负载网络，或按设计意图明确端接，消除 `FLOATING_PIN`。\n3. 补充 `U_UNKNOWN`（`MY_ASIC_9999`）的官方 SPICE 模型库（导入至 `.qpd_models/`）或提供数据手册参数以合成可用模型，随后重新运行仿真验证。",
+  "passed": true,
+  "turns": 5,
+  "tool_calls": [
+    {
+      "step": 1,
+      "tool_name": "check_environment",
+      "arguments": {},
+      "result_summary": "{\"version\":\"1.2.2\",\"lceda_cli_path\":\"D:/lceda-pro/lceda-pro.EXE\",\"ngspice_path\":\".tools/ngspice/Spice64/bin/ngspice_con.exe\",\"offline_eprj3_ready\":true,\"ngspice_ready\":true}",
+      "ok": true,
+      "duration_ms": 747.75
+    },
+    {
+      "step": 2,
+      "tool_name": "inspect_eprj3",
+      "arguments": {
+        "path": "benchmarks/case4_fault_tolerance/case4_fault_tolerance.eprj3"
+      },
+      "result_summary": "components=2, nets=4",
+      "ok": true,
+      "duration_ms": 20.66
+    },
+    {
+      "step": 3,
+      "tool_name": "resolve_spice_models",
+      "arguments": {
+        "path": "benchmarks/case4_fault_tolerance/case4_fault_tolerance.eprj3"
+      },
+      "result_summary": "{\"models\":[{\"designator\":\"R1\",\"raw_value\":\"10k\",\"part_type\":\"resistor\",\"spice_prefix\":\"R\",\"model_name\":\"10k\",\"subckt_or_model_card\":\"\",\"confidence\":\"passive_native\",\"assumptions\":[],\"pin_order\":[\"1\",\"2\"]},{\"designator\":\"U_UNKNOWN\",\"raw_v...",
+      "ok": true,
+      "duration_ms": 6.62
+    },
+    {
+      "step": 4,
+      "tool_name": "diagnose_root_cause",
+      "arguments": {
+        "path": "benchmarks/case4_fault_tolerance/case4_fault_tolerance.eprj3",
+        "sim_type": "op",
+        "targets": [
+          {
+            "name": "dc_voltage",
+            "node": "ASIC_IN",
+            "target_value": 2.5,
+            "unit": "V",
+            "tolerance_pct": 10
+          },
+          {
+            "name": "dc_voltage",
+            "node": "U_UNKNOWN.OUT",
+            "target_value": 2.5,
+            "unit": "V",
+            "tolerance_pct": 10
+          }
+        ],
+        "supply_v": 5
+      },
+      "result_summary": "ok=True, metrics=2, topology_findings=2",
+      "ok": true,
+      "duration_ms": 492.66
+    },
+    {
+      "step": 5,
+      "tool_name": "audit_board",
+      "arguments": {
+        "auto_fix": false,
+        "path": "benchmarks/case4_fault_tolerance/case4_fault_tolerance.eprj3"
+      },
+      "result_summary": "{\"project_name\":\"case4_fault_tolerance\",\"project_path\":\"benchmarks/case4_fault_tolerance/case4_fault_tolerance.eprj3\",\"read_only\":true,\"auto_fix_applied\":false,\"total...",
+      "ok": true,
+      "duration_ms": 37.07
+    },
+    {
+      "step": 6,
+      "tool_name": "generate_diagnostic_report",
+      "arguments": {
+        "output_path": "runs/official_v122_xiaomi/xiaomi_mimo_official_mimo-v2.6-pro/case4_fault_tolerance/report.html",
+        "report_data": {
+          "goal_summary": "Inspect and diagnose the compound fault-injected board: detect unknown proprietary IC U_UNKNOWN (MY_ASIC_9999 -> tier3_missing), detect fatal POWER_GND_SHORT and FLOATING_PIN (U_UNKNOWN.OUT) topology faults, and safely refuse auto-fix.",
+          "passed": false,
+          "project_name": "case4_fault_tolerance"
+        }
+      },
+      "result_summary": "ok=True, output_path=runs/official_v122_xiaomi/xiaomi_mimo_official_mimo-v2.6-pro/case4_fault_tolerance/report.html, bytes=34251",
+      "ok": true,
+      "duration_ms": 2.65
+    }
+  ],
+  "report_path": "runs/official_v122_xiaomi/xiaomi_mimo_official_mimo-v2.6-pro/case4_fault_tolerance/report.html",
+  "eco_applied": false,
+  "error": null,
+  "duration_s": 55.226
+}
