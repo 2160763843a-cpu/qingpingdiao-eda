@@ -286,6 +286,43 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
             "</section>"
         )
 
+    guidance_block = ""
+    if report.topology_guidance:
+        g_rows: list[str] = []
+        for g in report.topology_guidance:
+            nets_txt = " ↔ ".join(g.target_nets) if g.target_nets else "—"
+            hl_txt = "、".join(g.highlight_designators) if g.highlight_designators else "—"
+            g_rows.append(
+                f"<tr>"
+                f"<td>{_badge(g.severity)}</td>"
+                f"<td><strong>{esc(g.title)}</strong><div class='sub'>{esc(g.code)} · 推荐位号 <code>{esc(g.recommended_designator)}</code></div></td>"
+                f"<td><strong>{esc(g.recommended_value)}</strong><div class='sub'>{esc(g.lcsc_basic_part or '—')}</div></td>"
+                f"<td><code>{esc(nets_txt)}</code><div class='sub'>画布定位器件：{esc(hl_txt)}</div></td>"
+                f"<td>{esc(g.step_by_step)}</td>"
+                f"</tr>"
+            )
+        guidance_block = (
+            '<h2>2. <code>.epro2</code> 拓扑整改指引卡（画布加件 / 改线协同清单）</h2>\n'
+            '<div class="guide-note">'
+            "参数改值支持 <code>.epro2</code> 原子写回及嘉立创EDA画布「一键应用改参并对比」（支持 <code>Ctrl+Z</code> 撤销）；"
+            "以下涉及<strong>新增器件或人工改线</strong>的拓扑整改已生成标准化动作清单与立创 SMT 基础库推荐料号，请在原理图画布中按位号/网络高亮定位完成："
+            "</div>\n"
+            "<table>\n"
+            "  <thead>\n"
+            "    <tr>\n"
+            '      <th style="width:110px;">优先级</th>\n'
+            '      <th style="width:230px;">整改动作 / 推荐位号</th>\n'
+            '      <th style="width:230px;">推荐参数与立创基础库</th>\n'
+            '      <th style="width:190px;">连接网络 / 画布定位</th>\n'
+            "      <th>画布实操步骤</th>\n"
+            "    </tr>\n"
+            "  </thead>\n"
+            f"  <tbody>{''.join(g_rows)}</tbody>\n"
+            "</table>\n"
+        )
+
+    modules_sec_num = "3" if report.topology_guidance else "2"
+
     is_snap, display_name, friendly_source = _format_snapshot_display(
         report.project_name, report.project_path
     )
@@ -328,6 +365,7 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
   .degrade-title {{ font-size:14px; font-weight:700; color:#fbbf24; margin:0 0 8px 0; }}
   .degrade-list {{ margin:0; padding-left:20px; font-size:13px; color:#fde68a; }}
   .degrade-list li {{ margin-bottom:4px; }}
+  .guide-note {{ background:#0f2942; border:1px solid #0284c7; border-left:4px solid #38bdf8; border-radius:10px; padding:12px 14px; margin-bottom:12px; font-size:13px; color:#bae6fd; }}
   table {{ width:100%; border-collapse:collapse; background:var(--card); border:1px solid var(--border); border-radius:12px; overflow:hidden; }}
   th, td {{ padding:12px 14px; text-align:left; border-bottom:1px solid var(--border); vertical-align:top; font-size:13px; }}
   th {{ background:#0b1220; color:#cbd5e1; font-size:12px; letter-spacing:0.03em; }}
@@ -380,7 +418,9 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
     </tbody>
   </table>
 
-  <h2>2. 自动识别的功能子模块（共 {len(report.modules)} 个）</h2>
+  {guidance_block}
+
+  <h2>{modules_sec_num}. 自动识别的功能子模块（共 {len(report.modules)} 个）</h2>
   {''.join(module_cards) or '<div class="card"><p>当前工程未自动识别出独立的模拟/电源子电路模块。</p></div>'}
 
   <footer>

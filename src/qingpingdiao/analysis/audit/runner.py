@@ -17,6 +17,7 @@ from qingpingdiao.analysis.audit.checks import (
     _make_action_command,
     _run_ac_checks,
     _run_eva_checks,
+    build_epro2_topology_guidance,
 )
 from qingpingdiao.analysis.audit.discovery import (
     _build_module_stimuli,
@@ -542,6 +543,7 @@ def audit_board_project(
             )
 
     dedup_degradation = list(dict.fromkeys(degradation_notes))
+    topology_guidance = build_epro2_topology_guidance(schematic, target, all_risks)
     report = BoardAuditReport(
         project_name=schematic.project_name or target.stem,
         project_path=target.as_posix(),
@@ -555,6 +557,7 @@ def audit_board_project(
         modules=module_results,
         risks=all_risks,
         risk_counts=risk_counts,
+        topology_guidance=topology_guidance,
         notes=notes,
         degradation_notes=dedup_degradation,
     )

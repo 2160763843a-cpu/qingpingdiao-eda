@@ -10,7 +10,7 @@ description: >-
   Codex, OpenCode, or Antigravity.
 ---
 
-# 清平调 · QingPingDiao Agent Skill (`v1.2.1`)
+# 清平调 · QingPingDiao Agent Skill (`v1.2.2`)
 
 Use this skill when working with **JLCEDA Pro / EasyEDA Pro** hardware projects (`.epro2`, `.epru`, `.eprj3`, `.esch2`, `.epcb2`, including schematic-only `.epro2` boards without a PCB). All measurements, risk rankings, and waveforms MUST come from real parsed schematics and real `ngspice` simulations — never fabricate, mock, or silently guess unparsed component values.
 
@@ -168,7 +168,8 @@ Or from a local source checkout:
 
 ## 3. Explicit Engineering Boundaries & Safety Rules
 
-- **`.epro2` / `.epru` V3 Archive Support**: Native parsing (`DEVICE` & `FOOTPRINT` + `PCB PAD_NET` cross-sheet connectivity + schematic-only Y-DOWN coordinate/rotation/mirror parsing), BFS subcircuit extraction, real `ngspice` simulation, **atomic parameter write-back** (preserving unrelated ZIP entries byte-for-byte with first-time `.epro2.bak` or `--out` + round-trip verification), and offline HTML + interactive SVG report delivery.
+- **`.epro2` / `.epru` V3 Archive Support**: Native parsing (`DEVICE` & `FOOTPRINT` + `PCB PAD_NET` cross-sheet connectivity + schematic-only Y-DOWN coordinate/rotation/mirror parsing), BFS subcircuit extraction, real `ngspice` simulation, **atomic parameter write-back** (preserving unrelated ZIP entries byte-for-byte with first-time `.epro2.bak` or `--out` + round-trip verification), offline HTML + interactive SVG report delivery, and actionable **`.epro2` Topology Guidance Cards** (`topology_guidance` with recommended designators, JLCPCB SMT Basic Parts, target nets, and canvas lookup steps for defects requiring new parts or rewiring).
+- **Zero-Clone Demo**: Run `uvx --from qingpingdiao qpd demo` (or `qpd demo --no-open`) to verify the full `.epro2` audit → E24 optimization → atomic ECO write-back → diff closed loop on the bundled `sallen_key_demo.epro2`.
 - **No Silent Value Guessing / No Fake PASS**: Unparsed passive R/C/L components are explicitly skipped and reported in `SimulationResult.skipped_unparsed` (never defaulted to `10k`/`100n`/`10u`); unconverged thermal audits report `N/A` rather than `PASS`.
 - **Topology Patch Insertion**: Adding new schematic components and wires (e.g., `rc_snubber`, `decoupling_cap`) targets `.eprj3` / `.esch2` projects.
 - **Strict Fatal-Hazard Refusal**: Projects with fatal electrical faults such as `POWER_GND_SHORT` or unmarked `FLOATING_PIN` (e.g., `case4_fault_tolerance`) MUST be refused (`safe_to_auto_fix=False`) — never auto-modify disk files on fatal hazards.

@@ -67,6 +67,28 @@ class ModuleAuditResult(BaseModel):
     svg_topology: str = ""
 
 
+class TopologyGuidanceItem(BaseModel):
+    """Actionable canvas topology guidance card item (especially for `.epro2`/`.epru` half-closed-loop)."""
+
+    guidance_id: str
+    code: str
+    severity: RiskSeverity
+    action_kind: Literal[
+        "add_decoupling_cap",
+        "add_rc_snubber",
+        "add_series_damping",
+        "manual_fix_fatal",
+    ]
+    title: str
+    recommended_designator: str
+    recommended_value: str
+    lcsc_basic_part: str = ""
+    target_nets: list[str] = Field(default_factory=list)
+    highlight_designators: list[str] = Field(default_factory=list)
+    step_by_step: str = ""
+    is_epro2_manual_topology: bool = True
+
+
 class PcbAuditSummary(BaseModel):
     """Companion PCB parasitic summary when an .epcb2 or .epro2 PCB block is present."""
 
@@ -92,6 +114,7 @@ class BoardAuditReport(BaseModel):
     modules: list[ModuleAuditResult] = Field(default_factory=list)
     risks: list[AuditRisk] = Field(default_factory=list)
     risk_counts: dict[str, int] = Field(default_factory=dict)
+    topology_guidance: list[TopologyGuidanceItem] = Field(default_factory=list)
     html_path: str | None = None
     json_path: str | None = None
     notes: list[str] = Field(default_factory=list)

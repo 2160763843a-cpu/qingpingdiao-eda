@@ -28,6 +28,7 @@ from qingpingdiao.cli.core_cmds import (
     sim,
     version,
 )
+from qingpingdiao.cli.demo_cmd import demo_cmd
 from qingpingdiao.cli.ext_and_model_cmds import (
     model_import_cmd,
     model_synth_cmd,
@@ -73,6 +74,7 @@ app.command(name="model-import")(model_import_cmd)
 app.command(name="model-synth")(model_synth_cmd)
 app.command(name="diff")(diff_cmd)
 app.command(name="serve-ext")(serve_ext_cmd)
+app.command(name="demo")(demo_cmd)
 
 
 def main() -> None:
@@ -97,6 +99,7 @@ __all__ = [
     "audit_cmd",
     "bench",
     "console",
+    "demo_cmd",
     "detect_eda_cli",
     "diff_cmd",
     "doctor",

@@ -15,7 +15,12 @@ from qingpingdiao.analysis.audit.discovery import (
     _is_opamp_ic,
     _is_power_ic,
 )
-from qingpingdiao.analysis.audit.schemas import AuditRisk, DiscoveredModule, RiskSeverity
+from qingpingdiao.analysis.audit.schemas import (
+    AuditRisk,
+    DiscoveredModule,
+    RiskSeverity,
+    TopologyGuidanceItem,
+)
 from qingpingdiao.analysis.metrics import extract_ac_cutoff_hz, extract_ac_peaking_db
 from qingpingdiao.analysis.optimizer import check_soa_derating
 from qingpingdiao.analysis.root_cause import hunt_worst_corners, rank_sensitivity
@@ -215,6 +220,109 @@ def _convert_static_and_topology_risks(
         )
 
     return risks
+
+
+def build_epro2_topology_guidance(
+    schematic: SchematicModel,
+    project_path: Path,
+    risks: list[AuditRisk],
+) -> list[TopologyGuidanceItem]:
+    """Build actionable `.epro2`/`.epru` canvas topology guidance cards for defects requiring new parts or rewiring.
+
+    `.epro2` / `.epru` supports native atomic parameter ECO write-back, whereas adding brand-new
+    components or wires in JLCEDA Pro is best performed interactively on the schematic canvas
+    guided by exact net names, highlight designators, and JLCPCB SMT Basic Parts.
+    """
+    if project_path.suffix.lower() not in {".epro2", ".epru"}:
+        return []
+
+    ground_net = next(
+        (name for name, net in schematic.nets.items() if net.is_ground),
+        "GND",
+    )
+    items: list[TopologyGuidanceItem] = []
+    seen_keys: set[tuple[str, tuple[str, ...]]] = set()
+    dec_idx = 1
+    snub_idx = 1
+
+    for r in risks:
+        code = r.code.upper()
+        key = (code, tuple(sorted(r.affected_nets or r.affected_designators)))
+        if key in seen_keys:
+            continue
+
+        if code == "MISSING_DECOUPLING":
+            seen_keys.add(key)
+            rail = r.affected_nets[0] if r.affected_nets else "VCC"
+            des = f"C_DEC{dec_idx}"
+            dec_idx += 1
+            hl = list(r.affected_designators)
+            hl_hint = f"（定位附近芯片：{', '.join(hl[:4])}）" if hl else ""
+            items.append(
+                TopologyGuidanceItem(
+                    guidance_id=f"TOPO_GUIDE_{len(items) + 1}",
+                    code=code,
+                    severity=r.severity,
+                    action_kind="add_decoupling_cap",
+                    title=f"为电源轨 {rail} 就近补齐高频去耦电容",
+                    recommended_designator=des,
+                    recommended_value="100nF (50V X7R 0402/0603)",
+                    lcsc_basic_part="C1525 (0402) / C14663 (0603) · 立创 SMT 基础库",
+                    target_nets=[rail, ground_net],
+                    highlight_designators=hl,
+                    step_by_step=(
+                        f"在嘉立创EDA原理图画布中按 `Ctrl+F` 搜索网络 `{rail}`{hl_hint}，"
+                        f"放置去耦电容 `{des} = 100nF`，两端分别连接 `{rail}` 与 `{ground_net}`，"
+                        "保存后再次运行「清平调 → 一键全板体检」复验。"
+                    ),
+                )
+            )
+        elif code == "SWITCH_RINGING":
+            seen_keys.add(key)
+            sw_net = r.affected_nets[0] if r.affected_nets else "SW"
+            r_des = f"R_SNUB{snub_idx}"
+            c_des = f"C_SNUB{snub_idx}"
+            snub_idx += 1
+            items.append(
+                TopologyGuidanceItem(
+                    guidance_id=f"TOPO_GUIDE_{len(items) + 1}",
+                    code=code,
+                    severity=r.severity,
+                    action_kind="add_rc_snubber",
+                    title=f"为开关节点 {sw_net} 增加 RC 吸收网络抑制过冲振铃",
+                    recommended_designator=f"{r_des} + {c_des}",
+                    recommended_value="47Ω (0805) 串联 10nF (50V X7R 0603)",
+                    lcsc_basic_part="C17713 (47Ω 0805) + C1589 (10nF 0603) · 立创 SMT 基础库",
+                    target_nets=[sw_net, ground_net],
+                    highlight_designators=list(r.affected_designators),
+                    step_by_step=(
+                        f"在画布中定位开关网络 `{sw_net}`，串联放置 `{r_des} (47Ω)` 与 `{c_des} (10nF)`"
+                        f" 跨接于 `{sw_net}` 与 `{ground_net}` 之间，随后运行瞬态/EMI 复验。"
+                    ),
+                )
+            )
+        elif code in {"POWER_GND_SHORT", "FLOATING_PIN", "REVERSED_POLARITY"}:
+            seen_keys.add(key)
+            target_desc = "、".join(r.affected_designators or r.affected_nets) or "异常节点"
+            items.append(
+                TopologyGuidanceItem(
+                    guidance_id=f"TOPO_GUIDE_{len(items) + 1}",
+                    code=code,
+                    severity=r.severity,
+                    action_kind="manual_fix_fatal",
+                    title=f"人工核查并修正致命拓扑异常（{target_desc}）",
+                    recommended_designator=",".join(r.affected_designators) or "-",
+                    recommended_value="人工改线 / 极性核查（安全拒改保护）",
+                    lcsc_basic_part="无需新增物料",
+                    target_nets=list(r.affected_nets),
+                    highlight_designators=list(r.affected_designators),
+                    step_by_step=(
+                        f"清平调已触发安全拒改机制。请在画布中按 `Ctrl+F` 高亮定位 `{target_desc}`，"
+                        f"核查原因：{r.root_cause} 人工修正连线或器件方向后重新执行体检。"
+                    ),
+                )
+            )
+    return items
 
 
 def _check_soa_risks(

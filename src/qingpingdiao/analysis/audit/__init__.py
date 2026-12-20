@@ -12,6 +12,7 @@ from qingpingdiao.analysis.audit.schemas import (
     ModuleCategory,
     PcbAuditSummary,
     RiskSeverity,
+    TopologyGuidanceItem,
 )
 
 __all__ = [
@@ -22,6 +23,7 @@ __all__ = [
     "ModuleCategory",
     "PcbAuditSummary",
     "RiskSeverity",
+    "TopologyGuidanceItem",
     "audit_board_project",
     "discover_functional_modules",
     "render_board_audit_html",

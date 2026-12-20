@@ -39,30 +39,41 @@ uv run qpd bench \
 
 ## 二、11 厂商 × 200–385 器件真实开源大板实测矩阵（`v0.9.0` · `.epro2` 真板）
 
-全部 33 次均为真实 `.epro2` 开源大板 + 真实 `ngspice-47` 端到端闭环实跑（**零预设 / 零 Mock**），脱敏轨迹归档于 [`benchmarks/results/v0.9.0/traces/`](../benchmarks/results/v0.9.0/traces/)：
+全部 33 次均为真实 `.epro2` 开源大板 + 真实 `ngspice-47` 端到端闭环实跑（**零预设 / 零 Mock**），脱敏轨迹归档于 [`benchmarks/results/v0.9.0/traces/`](../benchmarks/results/v0.9.0/traces/)。为保证评审透明度，下表严格区分为 **A. 官方直连实测** 与 **B. OpenAI 兼容统一网关扩展测试** 两栏：
 
-- **已实测唯一厂商数**：**11 家**（含 2 家官方直连：DeepSeek、字节豆包；以及 OpenAI、Google Gemini、通义千问 Qwen、月之暗面 Kimi、智谱 GLM、MiniMax、阶跃星辰 StepFun、腾讯混元、小米 MiMo）
-- **全量 3/3 通过厂商数（同一厂商仅计一次）**：**10 / 11（90.9%）**
+- **已实测唯一厂商数**：**11 家**（官方直连 **2 家**：DeepSeek、字节豆包；OpenAI 兼容网关扩展 **9 家**：OpenAI、Google Gemini、通义千问 Qwen、月之暗面 Kimi、智谱 GLM、MiniMax、阶跃星辰 StepFun、腾讯混元、小米 MiMo）
+- **全量 3/3 通过厂商数（同一厂商仅计一次）**：**10 / 11（90.9%）**（官方直连 2/2 = **100%**；网关扩展 8/9 = 88.9%）
 - **全量案例总通过率**：**32 / 33（97.0%）**（小米 `workbuddy/mimo-v2.6-pro` 在 385 器件 `XM_POWER_KIT` 上已完成 `audit_board` 与 `analyze_multidomain`，仅在后续长上下文汇总推理阶段触发单次 `ReadTimeout`，如实记录为 FAIL）
 
-| 厂商 | 模型标识 | 接入通道 | HiFi 功放 (200 器件) | STM32G4 FOC (334 器件) | XM_POWER_KIT (385 器件) | 通过率 | 平均轮次 | 平均耗时 |
-| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **DeepSeek** | `deepseek-chat` | 官方直连 (DeepSeek) | **PASS** (8t) | **PASS** (7t) | **PASS** (7t) | **3/3 (100%)** | 7.3 | 87.8s |
-| **Volcengine (字节豆包)** | `doubao-seed-2-1-lite-260915` | 官方直连 (火山方舟) | **PASS** (6t) | **PASS** (6t) | **PASS** (5t) | **3/3 (100%)** | 5.7 | 101.3s |
-| **OpenAI** | `dd/gpt-6.1-sol` | OpenAI 兼容网关 (本地统一路由) | **PASS** (6t) | **PASS** (14t) | **PASS** (9t) | **3/3 (100%)** | 9.7 | 346.2s |
-| **Google (Gemini)** | `ai-studio/gemini-4-hydrogen` | OpenAI 兼容网关 (本地统一路由) | **PASS** (6t) | **PASS** (11t) | **PASS** (6t) | **3/3 (100%)** | 7.7 | 82.3s |
-| **Alibaba (通义千问)** | `qwen-cn/qwen4-max` | OpenAI 兼容网关 (本地统一路由) | **PASS** (6t) | **PASS** (6t) | **PASS** (9t) | **3/3 (100%)** | 7.0 | 119.3s |
-| **Moonshot (Kimi)** | `workbuddy/kimi-k3.1-pro` | OpenAI 兼容网关 (本地统一路由) | **PASS** (6t) | **PASS** (7t) | **PASS** (9t) | **3/3 (100%)** | 7.3 | 151.7s |
-| **Zhipu (智谱 GLM)** | `workbuddy/glm-5.4` | OpenAI 兼容网关 (本地统一路由) | **PASS** (6t) | **PASS** (7t) | **PASS** (7t) | **3/3 (100%)** | 6.7 | 100.8s |
-| **MiniMax** | `workbuddy/minimax-m4` | OpenAI 兼容网关 (本地统一路由) | **PASS** (9t) | **PASS** (9t) | **PASS** (7t) | **3/3 (100%)** | 8.3 | 94.5s |
-| **StepFun (阶跃星辰)** | `workbuddy/step-5` | OpenAI 兼容网关 (本地统一路由) | **PASS** (6t) | **PASS** (8t) | **PASS** (14t) | **3/3 (100%)** | 9.3 | 99.3s |
-| **Tencent (混元)** | `workbuddy/hy4std` | OpenAI 兼容网关 (本地统一路由) | **PASS** (6t) | **PASS** (6t) | **PASS** (9t) | **3/3 (100%)** | 7.0 | 126.6s |
-| Xiaomi (MiMo) | `workbuddy/mimo-v2.6-pro` | OpenAI 兼容网关 (本地统一路由) | **PASS** (7t) | **PASS** (7t) | FAIL (0t, 超时) | 2/3 (66.7%) | 4.7 | 145.5s |
+### A. 官方直连实测（Official Direct API）
 
-> **v1.2.0 大板引擎收敛能力进一步跃升（无需 LLM，纯物理仿真确定性实测）**：
-> - **纯原理图 `.epro2` 引脚匹配率**：`HiFi` `16.7% → 100.0%`、`PWM-Fan-Controlx4` `53.9% → 98.7%`、`XM_POWER_KIT` `52.4% → 92.8%`、`FOC` `26.2% → 91.2%`；
-> - **电源域分区并行热-电结温收敛**：`XM_POWER_KIT` 8/8 轨收敛（`Tj = 92.0°C`）、`FOC` 7/7 轨收敛（`Tj = 90.3°C`）、`HiFi` 8/8 轨收敛（`Tj = 85.7°C`）；
-> - **全板体检与 AC 断环环路稳定性**：`XM_POWER_KIT` 全板体检 `1/6 → 6/6 PASS`；`FOC`（`U10 PM=90.0°`）、`HiFi`（`U8 PM=90.0°`）、`XM_POWER_KIT`（`U25 PM=90.0°`）与 `case2`（`U1 PM=90.1°`）4 套工程全部 `PASS`。
+| 厂商 | 模型标识 | 官方端点通道 | HiFi 功放 (200 器件) | STM32G4 FOC (334 器件) | XM_POWER_KIT (385 器件) | 通过率 | 平均轮次 | 平均耗时 |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **DeepSeek** | `deepseek-chat` | 官方直连 (`api.deepseek.com`) | **PASS** (8t) | **PASS** (7t) | **PASS** (7t) | **3/3 (100%)** | 7.3 | 87.8s |
+| **Volcengine (字节豆包)** | `doubao-seed-2-1-lite-260915` | 官方直连 (火山方舟 Ark) | **PASS** (6t) | **PASS** (6t) | **PASS** (5t) | **3/3 (100%)** | 5.7 | 101.3s |
+
+### B. OpenAI 兼容统一网关扩展测试（Gateway-Routed Compatibility）
+
+> **通道透明说明**：下表 9 家模型通过本地 OpenAI 兼容统一路由网关执行（模型名保留网关原始路由前缀如 `dd/`、`ai-studio/`、`qwen-cn/`、`workbuddy/`，以便与归档 `trace.json` 逐字对应）；用于验证清平调工具链与不同厂商模型对话协议/工具调用风格的兼容性。
+
+| 厂商 | 网关路由模型标识 | 接入通道 | HiFi 功放 (200 器件) | STM32G4 FOC (334 器件) | XM_POWER_KIT (385 器件) | 通过率 | 平均轮次 | 平均耗时 |
+| :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
+| **OpenAI** | `dd/gpt-6.1-sol` | OpenAI 兼容网关 | **PASS** (6t) | **PASS** (14t) | **PASS** (9t) | **3/3 (100%)** | 9.7 | 346.2s |
+| **Google (Gemini)** | `ai-studio/gemini-4-hydrogen` | OpenAI 兼容网关 | **PASS** (6t) | **PASS** (11t) | **PASS** (6t) | **3/3 (100%)** | 7.7 | 82.3s |
+| **Alibaba (通义千问)** | `qwen-cn/qwen4-max` | OpenAI 兼容网关 | **PASS** (6t) | **PASS** (6t) | **PASS** (9t) | **3/3 (100%)** | 7.0 | 119.3s |
+| **Moonshot (Kimi)** | `workbuddy/kimi-k3.1-pro` | OpenAI 兼容网关 | **PASS** (6t) | **PASS** (7t) | **PASS** (9t) | **3/3 (100%)** | 7.3 | 151.7s |
+| **Zhipu (智谱 GLM)** | `workbuddy/glm-5.4` | OpenAI 兼容网关 | **PASS** (6t) | **PASS** (7t) | **PASS** (7t) | **3/3 (100%)** | 6.7 | 100.8s |
+| **MiniMax** | `workbuddy/minimax-m4` | OpenAI 兼容网关 | **PASS** (9t) | **PASS** (9t) | **PASS** (7t) | **3/3 (100%)** | 8.3 | 94.5s |
+| **StepFun (阶跃星辰)** | `workbuddy/step-5` | OpenAI 兼容网关 | **PASS** (6t) | **PASS** (8t) | **PASS** (14t) | **3/3 (100%)** | 9.3 | 99.3s |
+| **Tencent (混元)** | `workbuddy/hy4std` | OpenAI 兼容网关 | **PASS** (6t) | **PASS** (6t) | **PASS** (9t) | **3/3 (100%)** | 7.0 | 126.6s |
+| Xiaomi (MiMo) | `workbuddy/mimo-v2.6-pro` | OpenAI 兼容网关 | **PASS** (7t) | **PASS** (7t) | FAIL (0t, 超时) | 2/3 (66.7%) | 4.7 | 145.5s |
+
+### C. v1.2.x 纯物理引擎大板收敛与纯原理图引脚匹配率透明说明
+
+- **纯原理图 `.epro2`（无 PCB `PAD_NET` 回退）引脚匹配率**：`HiFi` `16.7% → 100.0%`、`PWM-Fan-Controlx4` `53.9% → 98.7%`、`XM_POWER_KIT` `52.4% → 92.8%`、`FOC` `26.2% → 91.2%`；
+  - **未匹配引脚（0%–8.8%）的组成与影响评估**：当 `.epro2` 含有已转 PCB 时，清平调优先通过 `PCB PAD_NET` 实现 **100% 跨页网络连通性重建**；仅在「尚未转 PCB 的纯原理图 `.epro2`」模式下依赖纯几何引脚坐标匹配。实测中剩余 1.3%–8.8% 未命中引脚主要集中在三类非核心模拟节点：① **未连线的空置 GPIO / NC 脚 / 测试点 / 机械定位与屏蔽壳焊盘**（本就不接入模拟子电路网表）；② **异形/非标准栅格自定义符号**（引脚端点与导线存在亚栅格偏移）；③ **纯数字接口排针/接插件**。核心模拟信号链（运放反馈、电源轨、分压采样）未出现因漏连导致的误判，且所有未连接引脚均会如实记录在静态检查中供人工复核。
+- **电源域分区并行热-电结温收敛**：`XM_POWER_KIT` 8/8 轨收敛（`Tj = 92.0°C`）、`FOC` 7/7 轨收敛（`Tj = 90.3°C`）、`HiFi` 8/8 轨收敛（`Tj = 85.7°C`）；
+- **全板体检与 AC 断环环路稳定性**：`XM_POWER_KIT` 全板体检 `1/6 → 6/6 PASS`；`FOC`（`U10 PM=90.0°`）、`HiFi`（`U8 PM=90.0°`）、`XM_POWER_KIT`（`U25 PM=90.0°`）与 `case2`（`U1 PM=90.1°`）4 套工程全部 `PASS`。
 
 ---
 
