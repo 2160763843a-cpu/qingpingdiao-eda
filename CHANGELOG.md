@@ -1,5 +1,12 @@
 # 更新日志（CHANGELOG）
 
+## 1.2.3 (2026-12-20)
+
+### 10 家官方渠道实测归档、多厂商协议自愈加固与矩阵图刷新
+- **新增 6 家官方 API Key 直连实测归档（合计 10 家官方渠道）**：补齐月之暗面 Kimi（`kimi-k3.1-pro` · **4/4**）、MiniMax（`MiniMax-M4` · **4/4**）、阶跃星辰（`step-5` · **4/4**）、阿里云通义千问（`qwen3.5-plus` · **3/4**）、小米 MiMo（`mimo-v2.6-pro` · **3/4**）、智谱 GLM（`glm-4.5-flash` 免费档 · **2/4**）官方直连脱敏轨迹（归档于 `benchmarks/results/v1.2.2_official/`），连同 DeepSeek、字节豆包、Google AI Studio（Gemini）与腾讯 WorkBuddy（混元），共覆盖 **10 家唯一官方渠道厂商**（Case 1–4 合计 35/40 = 87.5%，6 家满分）。
+- **OpenAI 兼容编排器稳定性加固（`orchestrator.py`）**：新增历史 `assistant.tool_calls[].function.arguments` JSON 规范化（彻底消除阿里云百炼严格校验 `HTTP 400`）与 `HTTP 429` 限流退避重试（支持 `Retry-After`，免费档 3 RPM 场景稳定跑满闭环），全量测试增至 **672 项**。
+- **刷新 `docs/assets/multi_vendor_matrix.svg` 与三端同步**：更新 README 多厂商实测总览 SVG 至 `v1.2.3`，同步推送 GitHub、GitHub Release 与 PyPI。
+
 ## 1.2.2 (2026-12-20)
 
 ### 评委 1 行极速复现包（`qpd demo`）、`.epro2` 拓扑整改指引卡与评审透明度加固

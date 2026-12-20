@@ -1,62 +1,74 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 860 440" width="860" height="440" font-family="PingFang SC, Microsoft YaHei, Segoe UI, system-ui, sans-serif">
-  <rect width="860" height="440" rx="12" fill="#0f172a"/>
-  <text x="24" y="34" fill="#f8fafc" font-size="18" font-weight="700">清平调 v0.9.0 百器件真实大板多厂商实测矩阵（11 家厂商 · 10/11 全绿 · 32/33 = 97.0%）</text>
-  <text x="24" y="54" fill="#94a3b8" font-size="12">实测工程：200 器件 HiFi 功放 + 334 器件 FOC 驱动板 + 385 器件 XM_POWER_KIT（绿：官方直连 · 蓝：网关 3/3 · 琥珀：单次读超时）</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 468" width="880" height="468" font-family="PingFang SC, Microsoft YaHei, Segoe UI, system-ui, sans-serif">
+  <rect width="880" height="468" rx="12" fill="#0f172a"/>
+  <text x="24" y="34" fill="#f8fafc" font-size="18" font-weight="700">清平调 v1.2.3 多厂商实测总览（10 家官方渠道 · 11 家唯一厂商 · 零 Mock）</text>
+  <text x="24" y="54" fill="#94a3b8" font-size="12">绿：官方 API 直连（8 家）· 青：官方平台渠道（Google AI Studio / 腾讯 WorkBuddy）· 蓝：网关扩展（OpenAI）</text>
 
-  <text x="24" y="92" fill="#e2e8f0" font-size="12">DeepSeek (deepseek-chat · 官方直连)</text>
-  <rect x="310" y="77" width="420" height="20" rx="5" fill="#1e293b"/>
-  <rect x="310" y="77" width="420" height="20" rx="5" fill="#10b981"/>
-  <text x="744" y="92" fill="#f8fafc" font-size="12" font-weight="600">3/3 (100%)</text>
+  <!-- 1. DeepSeek -->
+  <text x="24" y="92" fill="#e2e8f0" font-size="12">DeepSeek (deepseek-chat · 官方 API)</text>
+  <rect x="330" y="77" width="380" height="20" rx="5" fill="#1e293b"/>
+  <rect x="330" y="77" width="380" height="20" rx="5" fill="#10b981"/>
+  <text x="722" y="92" fill="#f8fafc" font-size="11.5" font-weight="600">4/4 (100%) · 大板 3/3</text>
 
-  <text x="24" y="122" fill="#e2e8f0" font-size="12">Volcengine 字节豆包 (官方直连)</text>
-  <rect x="310" y="107" width="420" height="20" rx="5" fill="#1e293b"/>
-  <rect x="310" y="107" width="420" height="20" rx="5" fill="#10b981"/>
-  <text x="744" y="122" fill="#f8fafc" font-size="12" font-weight="600">3/3 (100%)</text>
+  <!-- 2. Moonshot Kimi -->
+  <text x="24" y="122" fill="#e2e8f0" font-size="12">月之暗面 Kimi (kimi-k3.1-pro · 官方 API)</text>
+  <rect x="330" y="107" width="380" height="20" rx="5" fill="#1e293b"/>
+  <rect x="330" y="107" width="380" height="20" rx="5" fill="#10b981"/>
+  <text x="722" y="122" fill="#f8fafc" font-size="11.5" font-weight="600">4/4 (100%) · 大板 3/3</text>
 
-  <text x="24" y="152" fill="#e2e8f0" font-size="12">Alibaba 通义千问 (qwen4-max)</text>
-  <rect x="310" y="137" width="420" height="20" rx="5" fill="#1e293b"/>
-  <rect x="310" y="137" width="420" height="20" rx="5" fill="#38bdf8"/>
-  <text x="744" y="152" fill="#f8fafc" font-size="12" font-weight="600">3/3 (100%)</text>
+  <!-- 3. MiniMax -->
+  <text x="24" y="152" fill="#e2e8f0" font-size="12">MiniMax (MiniMax-M4 · 官方 API)</text>
+  <rect x="330" y="137" width="380" height="20" rx="5" fill="#1e293b"/>
+  <rect x="330" y="137" width="380" height="20" rx="5" fill="#10b981"/>
+  <text x="722" y="152" fill="#f8fafc" font-size="11.5" font-weight="600">4/4 (100%) · 大板 3/3</text>
 
-  <text x="24" y="182" fill="#e2e8f0" font-size="12">Moonshot Kimi (kimi-k3.1-pro)</text>
-  <rect x="310" y="167" width="420" height="20" rx="5" fill="#1e293b"/>
-  <rect x="310" y="167" width="420" height="20" rx="5" fill="#38bdf8"/>
-  <text x="744" y="182" fill="#f8fafc" font-size="12" font-weight="600">3/3 (100%)</text>
+  <!-- 4. StepFun -->
+  <text x="24" y="182" fill="#e2e8f0" font-size="12">阶跃星辰 StepFun (step-5 · 官方 API)</text>
+  <rect x="330" y="167" width="380" height="20" rx="5" fill="#1e293b"/>
+  <rect x="330" y="167" width="380" height="20" rx="5" fill="#10b981"/>
+  <text x="722" y="182" fill="#f8fafc" font-size="11.5" font-weight="600">4/4 (100%) · 大板 3/3</text>
 
-  <text x="24" y="212" fill="#e2e8f0" font-size="12">Zhipu 智谱 GLM (glm-5.4)</text>
-  <rect x="310" y="197" width="420" height="20" rx="5" fill="#1e293b"/>
-  <rect x="310" y="197" width="420" height="20" rx="5" fill="#38bdf8"/>
-  <text x="744" y="212" fill="#f8fafc" font-size="12" font-weight="600">3/3 (100%)</text>
+  <!-- 5. Google Gemini -->
+  <text x="24" y="212" fill="#e2e8f0" font-size="12">Google Gemini (AI Studio 官方渠道)</text>
+  <rect x="330" y="197" width="380" height="20" rx="5" fill="#1e293b"/>
+  <rect x="330" y="197" width="380" height="20" rx="5" fill="#14b8a6"/>
+  <text x="722" y="212" fill="#f8fafc" font-size="11.5" font-weight="600">4/4 (100%) · 大板 3/3</text>
 
-  <text x="24" y="242" fill="#e2e8f0" font-size="12">Google Gemini (gemini-4-hydrogen)</text>
-  <rect x="310" y="227" width="420" height="20" rx="5" fill="#1e293b"/>
-  <rect x="310" y="227" width="420" height="20" rx="5" fill="#38bdf8"/>
-  <text x="744" y="242" fill="#f8fafc" font-size="12" font-weight="600">3/3 (100%)</text>
+  <!-- 6. Tencent Hunyuan -->
+  <text x="24" y="242" fill="#e2e8f0" font-size="12">腾讯混元 (WorkBuddy 官方渠道)</text>
+  <rect x="330" y="227" width="380" height="20" rx="5" fill="#1e293b"/>
+  <rect x="330" y="227" width="380" height="20" rx="5" fill="#14b8a6"/>
+  <text x="722" y="242" fill="#f8fafc" font-size="11.5" font-weight="600">4/4 (100%) · 大板 3/3</text>
 
-  <text x="24" y="272" fill="#e2e8f0" font-size="12">OpenAI (gpt-6.1-sol)</text>
-  <rect x="310" y="257" width="420" height="20" rx="5" fill="#1e293b"/>
-  <rect x="310" y="257" width="420" height="20" rx="5" fill="#38bdf8"/>
-  <text x="744" y="272" fill="#f8fafc" font-size="12" font-weight="600">3/3 (100%)</text>
+  <!-- 7. Volcengine Doubao -->
+  <text x="24" y="272" fill="#e2e8f0" font-size="12">字节豆包 (火山方舟 Ark · 官方 API)</text>
+  <rect x="330" y="257" width="380" height="20" rx="5" fill="#1e293b"/>
+  <rect x="330" y="257" width="380" height="20" rx="5" fill="#10b981"/>
+  <text x="722" y="272" fill="#f8fafc" font-size="11.5" font-weight="600">大板 3/3 (100%) · 3/4</text>
 
-  <text x="24" y="302" fill="#e2e8f0" font-size="12">MiniMax (minimax-m4)</text>
-  <rect x="310" y="287" width="420" height="20" rx="5" fill="#1e293b"/>
-  <rect x="310" y="287" width="420" height="20" rx="5" fill="#38bdf8"/>
-  <text x="744" y="302" fill="#f8fafc" font-size="12" font-weight="600">3/3 (100%)</text>
+  <!-- 8. Alibaba Qwen -->
+  <text x="24" y="302" fill="#e2e8f0" font-size="12">阿里云通义千问 (qwen3.5-plus · 官方 API)</text>
+  <rect x="330" y="287" width="380" height="20" rx="5" fill="#1e293b"/>
+  <rect x="330" y="287" width="285" height="20" rx="5" fill="#10b981"/>
+  <text x="722" y="302" fill="#f8fafc" font-size="11.5" font-weight="600">3/4 (75%) · 大板 3/3</text>
 
-  <text x="24" y="332" fill="#e2e8f0" font-size="12">StepFun 阶跃星辰 (step-5)</text>
-  <rect x="310" y="317" width="420" height="20" rx="5" fill="#1e293b"/>
-  <rect x="310" y="317" width="420" height="20" rx="5" fill="#38bdf8"/>
-  <text x="744" y="332" fill="#f8fafc" font-size="12" font-weight="600">3/3 (100%)</text>
+  <!-- 9. Xiaomi MiMo -->
+  <text x="24" y="332" fill="#e2e8f0" font-size="12">小米 MiMo (mimo-v2.6-pro · 官方 API)</text>
+  <rect x="330" y="317" width="380" height="20" rx="5" fill="#1e293b"/>
+  <rect x="330" y="317" width="285" height="20" rx="5" fill="#10b981"/>
+  <text x="722" y="332" fill="#f8fafc" font-size="11.5" font-weight="600">3/4 (75%) · 大板 2/3</text>
 
-  <text x="24" y="362" fill="#e2e8f0" font-size="12">Tencent 腾讯混元 (hy4std)</text>
-  <rect x="310" y="347" width="420" height="20" rx="5" fill="#1e293b"/>
-  <rect x="310" y="347" width="420" height="20" rx="5" fill="#38bdf8"/>
-  <text x="744" y="362" fill="#f8fafc" font-size="12" font-weight="600">3/3 (100%)</text>
+  <!-- 10. Zhipu GLM -->
+  <text x="24" y="362" fill="#e2e8f0" font-size="12">智谱 GLM (glm-4.5-flash 免费档 · 官方 API)</text>
+  <rect x="330" y="347" width="380" height="20" rx="5" fill="#1e293b"/>
+  <rect x="330" y="347" width="190" height="20" rx="5" fill="#f59e0b"/>
+  <text x="722" y="362" fill="#f8fafc" font-size="11.5" font-weight="600">2/4 (50%) · 大板 3/3</text>
 
-  <text x="24" y="392" fill="#e2e8f0" font-size="12">Xiaomi 小米 MiMo (mimo-v2.6-pro)</text>
-  <rect x="310" y="377" width="420" height="20" rx="5" fill="#1e293b"/>
-  <rect x="310" y="377" width="280" height="20" rx="5" fill="#f59e0b"/>
-  <text x="744" y="392" fill="#f8fafc" font-size="12" font-weight="600">2/3 (67%)</text>
+  <!-- 11. OpenAI -->
+  <text x="24" y="392" fill="#e2e8f0" font-size="12">OpenAI (gpt-6.1-sol · 兼容网关扩展)</text>
+  <rect x="330" y="377" width="380" height="20" rx="5" fill="#1e293b"/>
+  <rect x="330" y="377" width="380" height="20" rx="5" fill="#38bdf8"/>
+  <text x="722" y="392" fill="#f8fafc" font-size="11.5" font-weight="600">4/4 (100%) · 大板 3/3</text>
 
-  <text x="24" y="424" fill="#64748b" font-size="11">注：基础基准集 v0.4.2（Case 1-4）同步保持 11 厂商 10/11 全绿（43/44 = 97.7%）；所有脱敏轨迹归档于 benchmarks/results/v0.9.0/</text>
+  <text x="24" y="430" fill="#94a3b8" font-size="11">官方渠道 Case 1-4：10 家厂商 35/40 (87.5%)，6 家 4/4 全绿；200-385 器件真实大板：11 厂商 10/11 全绿 (32/33 = 97.0%)</text>
+  <text x="24" y="448" fill="#64748b" font-size="11">脱敏轨迹与可复现命令归档于 benchmarks/results/v1.2.2_official/ · v0.9.0/ · v0.4.2/</text>
 </svg>
