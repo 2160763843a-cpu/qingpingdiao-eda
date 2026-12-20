@@ -26,7 +26,13 @@
 
 ## 一键复现测试
 
+> **干净克隆说明**：7 块第三方开源 `.epro2` 工程因版权归属原作者，**不随本仓库分发**。在干净克隆的机器上直接运行 `pytest` 时，Layer 1（PDN 地网过滤与多轨拓扑回归）会始终执行，Layer 2（7 块真实 `.epro2` 实测）会自动 `skip`。如需完整复现 7 块真实开源大板测试，先运行内置拉取脚本从原作者 GitHub 仓库下载至 `runs/` 即可：
+
 ```bash
-# 运行包含 PDN 地网过滤回归与多轨开源板拓扑的 CI 必跑测试 + 本地 7 块真实开源大板全量验收
+# 1) （可选）自动从原作者公开 GitHub 仓库拉取 7 块开源 .epro2 工程到 runs/
+uv run python scripts/fetch_popular_pcbs.py
+# 检查本地就绪状态（不下载）：uv run python scripts/fetch_popular_pcbs.py --check
+
+# 2) 运行 Layer 1 回归 + Layer 2 本地 7 块真实开源大板全量验收
 uv run pytest tests/test_popular_opensource_pcbs.py -v
 ```

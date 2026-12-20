@@ -95,3 +95,26 @@ def test_mcp_server_initialize_reports_package_version() -> None:
             proc.wait(timeout=3)
         except subprocess.TimeoutExpired:
             proc.kill()
+
+
+def test_audit_action_command_single_quotes_dollar_net_names() -> None:
+    from qingpingdiao.analysis.audit.checks import _make_action_command
+    from qingpingdiao.analysis.audit.schemas import DiscoveredModule
+
+    mod = DiscoveredModule(
+        module_id="M1",
+        name="运放采样级",
+        category="opamp_stage",
+        seed_designators=["R5", "C19"],
+    )
+    proj = Path("D:/EDA agent/runs/foc.epro2")
+
+    tune_cmd = _make_action_command(proj, mod, kind="tune", node="$1N11589", tunables=["R3", "R4"])
+    assert "--node '$1N11589'" in tune_cmd
+    assert '--node "$1N11589"' not in tune_cmd
+
+    sim_cmd = _make_action_command(proj, mod, kind="sim", node="$1N11589", sim_type="ac")
+    assert "--probe '$1N11589'" in sim_cmd
+
+    clean_cmd = _make_action_command(proj, mod, kind="tune", node="VOUT", tunables=["R1"])
+    assert "--node VOUT" in clean_cmd

@@ -23,7 +23,7 @@ Get-Content .env | ForEach-Object { if ($_ -match '^\s*([^#][^=]+)=(.*)$') { [Sy
 ## 逐镜脚本、实操命令与口播稿
 
 ### 第 1 幕（0:00 – 0:30）：痛点引入与实机环境自检
-- **画面**：展示 GitHub 仓库首页（`CI passing`、`672 tests / 87% cov`、PyPI 与嘉立创EDA扩展广场上架徽章、顶部离线中文实测报告图），切到终端执行 `qpd doctor`（或评委 1 行零克隆体验 `uvx --from qingpingdiao qpd demo`）。
+- **画面**：展示 GitHub 仓库首页（`CI passing`、`686 tests / 87% cov`、PyPI 与嘉立创EDA扩展广场上架徽章、顶部离线中文实测报告图），切到终端执行 `qpd doctor`（或评委 1 行零克隆体验 `uvx --from qingpingdiao qpd demo`）。
 - **实操命令**：
   ```powershell
   .\.venv\Scripts\qpd.exe doctor
@@ -114,8 +114,8 @@ Get-Content .env | ForEach-Object { if ($_ -match '^\s*([^#][^=]+)=(.*)$') { [Sy
 ---
 
 ### 第 6 幕（4:00 – 4:30）：10 家官方渠道 / 11 厂商实测矩阵、现有限制与一键复现收尾
-- **画面**：回到 `README.md`，展示 **10 家唯一官方渠道实测**（8 家官方 API 直连 + Google AI Studio Gemini + 腾讯 WorkBuddy 混元）与 **11 家厂商 × 200–385 器件真实大板 10/11 全绿（32/33 = 97.0%）** 实测矩阵图、17 工具 MCP (`qpd-mcp`)、标准 `skills/qingpingdiao/SKILL.md`、能力边界对照表与 `672/672` 全绿测试。
+- **画面**：回到 `README.md`，展示 **10 家唯一官方渠道实测**（8 家官方 API 直连 + Google AI Studio Gemini + 腾讯 WorkBuddy 混元）与 **11 家厂商 × 200–385 器件真实大板 10/11 全绿（32/33 = 97.0%）** 实测矩阵图、17 工具 MCP (`qpd-mcp`)、标准 `skills/qingpingdiao/SKILL.md`、能力边界对照表与 `686/686` 全绿测试。
 - **参考口播（含完成情况、现有限制与复现方法）**：
-  > 对照立项目标，清平调 `v1.2.3` 已正式上架嘉立创EDA官方扩展广场与 PyPI，完成 10 家厂商官方渠道直连实测与 11 家厂商 200–385 器件真板 97.0% 通过率，672 项自动化测试 100% 通过。
+  > 对照立项目标，清平调 `v1.2.3` 已正式上架嘉立创EDA官方扩展广场与 PyPI，完成 10 家厂商官方渠道直连实测与 11 家厂商 200–385 器件真板 97.0% 通过率，686 项自动化测试 100% 通过。
   > 同时我们透明说明当前工程边界：`.epro2` 支持原子参数回写，新增器件通过「拓扑整改指引卡」实现安全半闭环；`LM2596`/`TP4056` 内置为稳态平均化宏模型，高频瞬态可通过 `qpd model-import` 导入厂商 `.lib`；PCB 后仿真为集总 RLC 参数反标，非 3D 全波求解。
   > 评委和硬件工程师无需克隆仓库，直接运行 `uvx --from qingpingdiao qpd demo` 或在嘉立创EDA扩展广场搜索「清平调」即可 3 分钟复现完整闭环，谢谢大家！

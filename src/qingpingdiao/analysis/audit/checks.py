@@ -74,6 +74,22 @@ _NON_SIGNAL_IC_PINS = frozenset(
 )
 
 
+_SHELL_SENSITIVE_NODE_CHARS = frozenset(" \t$&|;()<>'\"`\\")
+
+
+def _quote_cli_node(node: str) -> str:
+    """Safely quote a schematic/SPICE node name for PowerShell and POSIX shells.
+
+    EasyEDA Pro auto-generated net names frequently begin with ``$`` (e.g. ``$1N11589``).
+    In both PowerShell and bash/zsh, double quotes still expand ``$`` variables,
+    whereas single quotes preserve the literal net name verbatim.
+    """
+    if any(ch in _SHELL_SENSITIVE_NODE_CHARS for ch in node):
+        escaped = node.replace("'", "''")
+        return f"'{escaped}'"
+    return node
+
+
 def _make_action_command(
     project_path: Path,
     module: DiscoveredModule,
@@ -85,10 +101,11 @@ def _make_action_command(
 ) -> str:
     proj = project_path.as_posix()
     seed_arg = f" --seed {','.join(module.seed_designators)}" if module.seed_designators else ""
+    q_node = _quote_cli_node(node) if node else ""
     if kind == "sim":
-        probe_arg = f" --probe {node}" if node else ""
+        probe_arg = f" --probe {q_node}" if q_node else ""
         return f'qpd sim "{proj}" --type {sim_type}{seed_arg}{probe_arg}'
-    node_arg = f" --node {node}" if node else ""
+    node_arg = f" --node {q_node}" if q_node else ""
     tunable_arg = "".join(f" --tunable {d}" for d in (tunables or [])[:2])
     return f'qpd tune "{proj}"{seed_arg}{node_arg}{tunable_arg}'
 

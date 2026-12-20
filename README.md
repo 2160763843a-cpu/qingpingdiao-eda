@@ -4,7 +4,7 @@
 [![PyPI](https://img.shields.io/pypi/v/qingpingdiao?color=blue&label=PyPI)](https://pypi.org/project/qingpingdiao/)
 [![JLCEDA Marketplace](https://img.shields.io/badge/嘉立创EDA扩展广场-已正式上架-0ea5e9)](https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao)
 ![Python](https://img.shields.io/badge/python-3.11%2B-3776ab)
-![Tests](https://img.shields.io/badge/pytest-672%20passed%20%7C%2087%25%20cov-22c55e)
+![Tests](https://img.shields.io/badge/pytest-686%20passed%20%7C%2087%25%20cov-22c55e)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
 **参赛赛道：AI Agent 赛道** | #嘉立创EDA AI生态热身赛 #嘉立创EDA CLI API AI硬件开发工具生态热身赛
@@ -187,7 +187,7 @@ uv run ruff check src tests examples extensions
 uv run mypy src/qingpingdiao/pipelines.py src/qingpingdiao/eda/bom_enrichment.py src/qingpingdiao/eda/ext_server.py src/qingpingdiao/spice/cache.py
 ```
 
-> 全量 **672 条**自动化测试（语句覆盖率 **87%**）100% PASS，无跳过；含 `conftest.py` 隔离机制，运行测试不会污染用户主目录下的 `latest_eco.json`。
+> 全量 **686 条**自动化测试（语句覆盖率 **87%**）100% PASS，无跳过；含 `conftest.py` 隔离机制，运行测试不会污染用户主目录下的 `latest_eco.json`。
 
 ---
 
@@ -195,7 +195,7 @@ uv run mypy src/qingpingdiao/pipelines.py src/qingpingdiao/eda/bom_enrichment.py
 
 | 案例 ID | 场景与故障 | 一键复现命令 | 调优/修补前 (Baseline) | 调优/修补后 (Expected) |
 | :--- | :--- | :--- | :--- | :--- |
-| **`case1_power_regulator`** | 含真实 ESR/DCR 寄生稳压电源级 (`AMS1117-3.3`) | `uv run pytest tests/test_benchmarks_e2e.py -k case1 -v` | `VOUT = 1.319 V` (**FAIL**, 目标 `2.0V ±3%`) | E24 调优 `R1: 1.5k → 680`，`VOUT ≈ 1.96 V` (**PASS**, 误差 `<2%`) |
+| **`case1_power_regulator`** | 含真实 ESR/DCR 寄生稳压电源级 (`AMS1117-3.3`) | `uv run pytest tests/test_benchmarks_e2e.py -k case1 -v` | `VOUT = 1.319 V` (**FAIL**, 目标 `2.0V ±3%`) | E24 调优 `R1: 1.5k → 620`，`VOUT ≈ 2.035 V` (**PASS**, 确定性 `seed=42`, 误差 `<2%`；`680` / `1.96 V` 亦 PASS) |
 | **`case2_opamp_filter`** | 二阶 Sallen-Key 有源滤波 (`LM358` + 缺去耦) | `uv run pytest tests/test_benchmarks_e2e.py -k case2 -v` | `fc ≈ 595 Hz`, `peaking ≈ 4.43 dB` (**FAIL**) + `MISSING_DECOUPLING` | `R1=20k, R2=1.5k` 得 `fc ≈ 1004.75 Hz`, `peaking ≈ 0.25 dB` (**PASS**) + 写入 `100nF` 去耦 |
 | **`case4_fault_tolerance`** | 复合致命故障压力板（电源地短路 + 悬空脚 + 未知芯片） | `uv run pytest tests/test_benchmarks_e2e.py -k case4 -v` | 含 `POWER_GND_SHORT` + `FLOATING_PIN` + `MY_ASIC_9999` | 识别 `tier3_missing` 与 `fatal` 故障，返回 `REFUSED (safe_to_auto_fix=False)` **零误改** |
 
@@ -285,7 +285,7 @@ flowchart TB
 
 | 案例 ID | 场景与核心器件 | 验证重点 | 一键复现命令 | 调优/修补前 (Baseline) | 调优/修补后 (Expected) |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **`case1_power_regulator`** | **含真实 LC + ESR/DCR 寄生的稳压电源级**<br>`AMS1117-3.3` + `L1(22uH)` + `C_OUT(100uF)` + `R1(1.5k)`/`R2(1k)` | ESR/DCR 寄生注入、OP 稳态、SOA 降额、三温扫描、E24 调优与 ECO 回写 | `uv run pytest tests/test_benchmarks_e2e.py -k case1 -v` | `VOUT = 1.319 V`（**FAIL**，目标 `2.0V ±3%`）；自动注入 `R_DCR_L1`/`R_ESR_C_OUT` | E24 调优 `R1: 1.5k → 680`；`VOUT ≈ 1.96 V`（**PASS**，误差 `<2%`）；SOA 与三温 PASS |
+| **`case1_power_regulator`** | **含真实 LC + ESR/DCR 寄生的稳压电源级**<br>`AMS1117-3.3` + `L1(22uH)` + `C_OUT(100uF)` + `R1(1.5k)`/`R2(1k)` | ESR/DCR 寄生注入、OP 稳态、SOA 降额、三温扫描、E24 调优与 ECO 回写 | `uv run pytest tests/test_benchmarks_e2e.py -k case1 -v` | `VOUT = 1.319 V`（**FAIL**，目标 `2.0V ±3%`）；自动注入 `R_DCR_L1`/`R_ESR_C_OUT` | E24 调优 `R1: 1.5k → 620`；`VOUT ≈ 2.035 V`（**PASS**，确定性 `seed=42`，误差 `<2%`；`680` / `1.96 V` 亦在容差内）；SOA 与三温 PASS |
 | **`case2_opamp_filter`** | **二阶 Sallen-Key 有源低通滤波器**<br>`LM358` + `R1(10k)`/`R2(10k)` + `C1(100nF)`/`C2(10nF)`（缺去耦） | 两阶段耦合多参数优化（`R1`+`R2`）+ 真实 `.esch2` 去耦电容拓扑回写 + Tornado & MC | `uv run pytest tests/test_benchmarks_e2e.py -k case2 -v` | `fc ≈ 595 Hz`、`peaking_db ≈ 4.43 dB`（**FAIL**，目标 `1000Hz ±5%` & `≤0.5dB`）；检出 `MISSING_DECOUPLING` | 联合调优 `R1=20k, R2=1.5k`（`fc ≈ 1004.75 Hz`, `peaking ≈ 0.25 dB`）或 `R1=20k, R2=510`（`998.9 Hz`, `0.00 dB`）均 **PASS**；写入 `100nF` 去耦电容复验 PASS |
 | **`case3_mcu_pwm_adc`** | **MCU 20kHz PWM MOSFET 感性开关与 RC 吸收**<br>`2N7002` + `L1(10uH)` + `R_LOAD(50Ω)` + `R_SENSE`/`C_ADC` | 感性关断尖峰振铃、真实 `.esch2` `rc_snubber` 回写、重载复验 + C99 固件协同 | `uv run pytest tests/test_benchmarks_e2e.py -k case3 -v` | `VDS` 关断振铃峰值 `≈ 26.2 V`（12V 母线过冲 `>118%`，振铃 `≈ 1.53 MHz`） | 写入 `47Ω + 10nF` RC 吸收网络后 `VDS` 过冲显著压降；自动生成 ADC 采样周期与 `QPD_ADC_FILTER_H` C99 代码 |
 | **`case4_fault_tolerance`** | **复合异常容错压力板**<br>未知芯片 `U_UNKNOWN` + 电源地短路 + 悬空输出 | Tier-3 缺失模型识别、`fatal` 级 `POWER_GND_SHORT` & `FLOATING_PIN` 安全拒改 | `uv run pytest tests/test_benchmarks_e2e.py -k case4 -v` | 含未知芯片、VCC-GND 短路与 `U_UNKNOWN.OUT` 悬空 | 标记 `tier3_missing`；`diagnose_topology()` 报 `fatal` 且 `safe_to_auto_fix=False`；修补返回 `REFUSED (fatal)`，零误改 |
@@ -336,7 +336,7 @@ flowchart TB
 | **4. 全板主动体检、多物理域/稳定性、改版对比与固件联动** | [`analysis/audit/`](https://github.com/2160763843a-cpu/qingpingdiao-eda/tree/main/src/qingpingdiao/analysis/audit)、[`analysis/multidomain/`](https://github.com/2160763843a-cpu/qingpingdiao-eda/tree/main/src/qingpingdiao/analysis/multidomain)、[`stability.py`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/src/qingpingdiao/analysis/stability.py)、[`project_diff.py`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/src/qingpingdiao/analysis/project_diff.py)、[`firmware_cal.py`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/src/qingpingdiao/analysis/firmware_cal.py)、[`topology_svg.py`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/src/qingpingdiao/analysis/topology_svg.py) | `uv run pytest tests/test_board_audit.py tests/test_partitioned_thermal.py tests/test_stability_large_boards.py tests/test_project_diff.py -v` | 100% 离线中文 HTML+SVG 零 CDN 报告；3 块 200–385 器件真板分区热分析 23/23 轨全收敛、AC 环路稳定性 4/4 PASS；自动输出可编译 `board_cal_patch.h` 与 12-bit ADC/C99 联仿（纹波抑制 48.5%） |
 | **5. PCB 后仿真、蒙特卡洛良率与立创基础库闭环** | [`epcb2_parser.py`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/src/qingpingdiao/eda/epcb2_parser.py)、[`post_layout.py`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/src/qingpingdiao/analysis/post_layout.py)、[`lcsc_catalog.py`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/src/qingpingdiao/eda/lcsc_catalog.py) | `uv run qpd post-layout benchmarks/case5_power_amp_adc/case5_power_amp_adc.eprj3 --mc-runs 25`<br>`uv run pytest tests/test_post_layout_yield_cosim.py tests/test_firmware_bom.py -v` | 20 器件多级子系统实测提取 10 铜线 + 11 过孔反标 5 关键网络；输出蒙特卡洛良率直方图/Cpk；优先匹配立创 SMT 基础库并导出 `utf-8-sig` BOM ECO CSV |
 | **6. “一核多端”架构、官方扩展广场上架与多模型兼容** | [`mcp_server.py`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/src/qingpingdiao/mcp_server.py)（17 工具）、[`SKILL.md`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/skills/qingpingdiao/SKILL.md)、[`extensions/jlceda-qingpingdiao/`](https://github.com/2160763843a-cpu/qingpingdiao-eda/tree/main/extensions/jlceda-qingpingdiao)、[`cli/`](https://github.com/2160763843a-cpu/qingpingdiao-eda/tree/main/src/qingpingdiao/cli)、[`agent/`](https://github.com/2160763843a-cpu/qingpingdiao-eda/tree/main/src/qingpingdiao/agent) | `uv run pytest tests/test_ext_server_and_eext.py tests/test_agent_orchestrator.py tests/test_benchmark.py -v` | PyPI 与嘉立创EDA官方扩展广场正式发布；**10 家唯一厂商官方渠道实测**（8 家官方 API 直连 + Google AI Studio Gemini + 腾讯 WorkBuddy 混元，6 家 Case 1–4 满分、7 家取得满分批次）+ 11 厂商真板 32/33（97.0%）PASS；本地桥接回环白名单 + `--token` 鉴权通过 |
-| **7. 工程质量、CI 双平台自动化与一键复现保障** | 全量测试集 [`tests/`](https://github.com/2160763843a-cpu/qingpingdiao-eda/tree/main/tests)、[`qpd demo`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/src/qingpingdiao/cli/demo_cmd.py)、[`examples/rc_filter_closed_loop.py`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/examples/rc_filter_closed_loop.py)、Linux/Windows 双平台 CI 与自动发布流水线 | `uvx --from qingpingdiao qpd demo`<br>`uv run pytest -v --cov=qingpingdiao`<br>`uv run ruff check src tests examples extensions` | **672 项**自动化测试 100% PASS（覆盖率 **87%**）；`qpd demo` 零克隆 1 行命令跑通 `.epro2` 闭环；DeepSeek 旗舰集 4/4 PASS；`ruff` 与核心模块 `mypy` 零告警 |
+| **7. 工程质量、CI 双平台自动化与一键复现保障** | 全量测试集 [`tests/`](https://github.com/2160763843a-cpu/qingpingdiao-eda/tree/main/tests)、[`qpd demo`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/src/qingpingdiao/cli/demo_cmd.py)、[`examples/rc_filter_closed_loop.py`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/examples/rc_filter_closed_loop.py)、Linux/Windows 双平台 CI 与自动发布流水线 | `uvx --from qingpingdiao qpd demo`<br>`uv run pytest -v --cov=qingpingdiao`<br>`uv run ruff check src tests examples extensions` | **686 项**自动化测试 100% PASS（覆盖率 **87%**）；`qpd demo` 零克隆 1 行命令跑通 `.epro2` 闭环；DeepSeek 旗舰集 4/4 PASS；`ruff` 与核心模块 `mypy` 零告警 |
 
 ---
 
