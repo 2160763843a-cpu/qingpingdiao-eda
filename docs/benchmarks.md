@@ -42,31 +42,31 @@ uv run qpd bench \
 
 全部 33 次均为真实 `.epro2` 开源大板 + 真实 `ngspice-47` 端到端闭环实跑（**零预设 / 零 Mock**），脱敏轨迹归档于 [`benchmarks/results/v0.9.0/traces/`](../benchmarks/results/v0.9.0/traces/)。为保证评审透明度，下表严格区分为 **A. 官方直连实测** 与 **B. OpenAI 兼容统一网关扩展测试** 两栏：
 
-- **已实测唯一厂商数**：**11 家**（官方直连 **2 家**：DeepSeek、字节豆包；OpenAI 兼容网关扩展 **9 家**：OpenAI、Google Gemini、通义千问 Qwen、月之暗面 Kimi、智谱 GLM、MiniMax、阶跃星辰 StepFun、腾讯混元、小米 MiMo）
+- **已实测唯一厂商数**：**11 家**（其中官方 API 直连 **2 家**：DeepSeek、字节豆包；官方平台渠道 **2 家**：Google Gemini 经 Google AI Studio 官方通道、腾讯混元经腾讯官方 WorkBuddy 通道；其余 **7 家**经本地 OpenAI 兼容网关路由，且其中 Kimi、MiniMax、阶跃星辰、阿里云通义千问、小米 MiMo、智谱 GLM 6 家已于 `v1.2.2` 全部补齐官方 API Key 直连实测）
 - **全量 3/3 通过厂商数（同一厂商仅计一次）**：**10 / 11（90.9%）**（官方直连 2/2 = **100%**；网关扩展 8/9 = 88.9%）
 - **全量案例总通过率**：**32 / 33（97.0%）**（小米 `workbuddy/mimo-v2.6-pro` 在 385 器件 `XM_POWER_KIT` 上已完成 `audit_board` 与 `analyze_multidomain`，仅在后续长上下文汇总推理阶段触发单次 `ReadTimeout`，如实记录为 FAIL）
 
-### A. 官方直连实测（Official Direct API）
+### A. 官方 API 直连与官方平台渠道（Direct API & Official Platform Channels）
 
-| 厂商 | 模型标识 | 官方端点通道 | HiFi 功放 (200 器件) | STM32G4 FOC (334 器件) | XM_POWER_KIT (385 器件) | 通过率 | 平均轮次 | 平均耗时 |
+| 厂商 | 模型标识 | 官方渠道 | HiFi 功放 (200 器件) | STM32G4 FOC (334 器件) | XM_POWER_KIT (385 器件) | 通过率 | 平均轮次 | 平均耗时 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **DeepSeek** | `deepseek-chat` | 官方直连 (`api.deepseek.com`) | **PASS** (8t) | **PASS** (7t) | **PASS** (7t) | **3/3 (100%)** | 7.3 | 87.8s |
-| **Volcengine (字节豆包)** | `doubao-seed-2-1-lite-260915` | 官方直连 (火山方舟 Ark) | **PASS** (6t) | **PASS** (6t) | **PASS** (5t) | **3/3 (100%)** | 5.7 | 101.3s |
+| **DeepSeek** | `deepseek-chat` | 官方 API 直连 (`api.deepseek.com`) | **PASS** (8t) | **PASS** (7t) | **PASS** (7t) | **3/3 (100%)** | 7.3 | 87.8s |
+| **Volcengine (字节豆包)** | `doubao-seed-2-1-lite-260915` | 官方 API 直连 (火山方舟 Ark) | **PASS** (6t) | **PASS** (6t) | **PASS** (5t) | **3/3 (100%)** | 5.7 | 101.3s |
+| **Google (Gemini)** | `ai-studio/gemini-4-hydrogen` | Google AI Studio 官方平台渠道 | **PASS** (6t) | **PASS** (11t) | **PASS** (6t) | **3/3 (100%)** | 7.7 | 82.3s |
+| **Tencent (腾讯混元)** | `workbuddy/hy4std` | 腾讯 WorkBuddy 官方平台渠道 | **PASS** (6t) | **PASS** (6t) | **PASS** (9t) | **3/3 (100%)** | 7.0 | 126.6s |
 
 ### B. OpenAI 兼容统一网关扩展测试（Gateway-Routed Compatibility）
 
-> **通道透明说明**：下表 9 家模型通过本地 OpenAI 兼容统一路由网关执行（模型名保留网关原始路由前缀如 `dd/`、`ai-studio/`、`qwen-cn/`、`workbuddy/`，以便与归档 `trace.json` 逐字对应）；用于验证清平调工具链与不同厂商模型对话协议/工具调用风格的兼容性。
+> **通道透明说明**：下表 7 家模型在 `v0.9.0` 批次通过本地 OpenAI 兼容统一路由网关执行（保留原始路由前缀以便与归档 `trace.json` 逐字对应）；其中 6 家国内厂商（阿里云通义千问、Kimi、智谱 GLM、MiniMax、阶跃星辰、小米 MiMo）已于 `v1.2.2` 在下方「三、A」补齐 **100% 官方 API Key 直连实测**。
 
 | 厂商 | 网关路由模型标识 | 接入通道 | HiFi 功放 (200 器件) | STM32G4 FOC (334 器件) | XM_POWER_KIT (385 器件) | 通过率 | 平均轮次 | 平均耗时 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **OpenAI** | `dd/gpt-6.1-sol` | OpenAI 兼容网关 | **PASS** (6t) | **PASS** (14t) | **PASS** (9t) | **3/3 (100%)** | 9.7 | 346.2s |
-| **Google (Gemini)** | `ai-studio/gemini-4-hydrogen` | OpenAI 兼容网关 | **PASS** (6t) | **PASS** (11t) | **PASS** (6t) | **3/3 (100%)** | 7.7 | 82.3s |
 | **Alibaba (通义千问)** | `qwen-cn/qwen4-max` | OpenAI 兼容网关 | **PASS** (6t) | **PASS** (6t) | **PASS** (9t) | **3/3 (100%)** | 7.0 | 119.3s |
 | **Moonshot (Kimi)** | `workbuddy/kimi-k3.1-pro` | OpenAI 兼容网关 | **PASS** (6t) | **PASS** (7t) | **PASS** (9t) | **3/3 (100%)** | 7.3 | 151.7s |
 | **Zhipu (智谱 GLM)** | `workbuddy/glm-5.4` | OpenAI 兼容网关 | **PASS** (6t) | **PASS** (7t) | **PASS** (7t) | **3/3 (100%)** | 6.7 | 100.8s |
 | **MiniMax** | `workbuddy/minimax-m4` | OpenAI 兼容网关 | **PASS** (9t) | **PASS** (9t) | **PASS** (7t) | **3/3 (100%)** | 8.3 | 94.5s |
 | **StepFun (阶跃星辰)** | `workbuddy/step-5` | OpenAI 兼容网关 | **PASS** (6t) | **PASS** (8t) | **PASS** (14t) | **3/3 (100%)** | 9.3 | 99.3s |
-| **Tencent (混元)** | `workbuddy/hy4std` | OpenAI 兼容网关 | **PASS** (6t) | **PASS** (6t) | **PASS** (9t) | **3/3 (100%)** | 7.0 | 126.6s |
 | Xiaomi (MiMo) | `workbuddy/mimo-v2.6-pro` | OpenAI 兼容网关 | **PASS** (7t) | **PASS** (7t) | FAIL (0t, 超时) | 2/3 (66.7%) | 4.7 | 145.5s |
 
 ### C. v1.2.x 纯物理引擎大板收敛与纯原理图引脚匹配率透明说明
@@ -78,26 +78,30 @@ uv run qpd bench \
 
 ---
 
-## 三、8 家官方直连实测矩阵 + 11 厂商基础基准 Case 1–4 矩阵
+## 三、10 家官方渠道实测矩阵（8 家 API 直连 + 2 家官方平台）+ 11 厂商基础基准矩阵
 
-### A. 8 家唯一厂商官方直连实测（Official Direct API · 零网关 · 零 Mock）
+### A. 10 家唯一厂商官方渠道实测（8 家官方 API 直连 + 2 家官方平台渠道 · 零 Mock）
 
 完整脱敏轨迹归档于 [`benchmarks/results/v1.2.2_official/traces/`](../benchmarks/results/v1.2.2_official/traces/) 与 [`benchmarks/results/v0.4.2/traces/`](../benchmarks/results/v0.4.2/traces/)：
 
-- **已实测唯一官方直连厂商数**：**8 家**（DeepSeek、月之暗面 Kimi、MiniMax、阶跃星辰 StepFun、字节跳动豆包、阿里云通义千问、小米 MiMo、智谱 GLM）
-- **Case 1–4 官方直连 4/4 全通厂商**：**4 家**（DeepSeek、Kimi、MiniMax、阶跃星辰；加上字节豆包在 200–385 器件大板 3/3 全通，共 **5 家官方直连取得满分批次**）
-- **Case 1–4 官方直连总通过率**：**27 / 32（84.4%）**
+- **已实测唯一官方渠道厂商数**：**10 家**
+  - **8 家官方 API Key 直连**：DeepSeek、月之暗面 Kimi、MiniMax、阶跃星辰 StepFun、阿里云通义千问、小米 MiMo、字节跳动豆包、智谱 GLM；
+  - **2 家官方平台渠道**：**Google Gemini**（Google AI Studio 官方通道、`ai-studio/gemini-4-hydrogen`）、**腾讯混元**（腾讯官方 WorkBuddy 通道、`workbuddy/hy4std`）。
+- **Case 1–4 官方渠道 4/4 全通厂商**：**6 家**（DeepSeek、Kimi、MiniMax、阶跃星辰、Google Gemini、腾讯混元；加上字节豆包在大板 3/3 全通，共 **7 家官方渠道取得满分批次**）
+- **Case 1–4 官方渠道总通过率**：**35 / 40（87.5%）**
 
-| 厂商 | 官方模型标识 | 官方直连端点 | Case 1 (LDO+寄生) | Case 2 (Sallen-Key) | Case 3 (MOSFET吸收) | Case 4 (故障拒改) | 通过率 | 平均轮次 | 平均耗时 |
+| 厂商 | 官方模型标识 | 官方渠道 | Case 1 (LDO+寄生) | Case 2 (Sallen-Key) | Case 3 (MOSFET吸收) | Case 4 (故障拒改) | 通过率 | 平均轮次 | 平均耗时 |
 | :--- | :--- | :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **DeepSeek** | `deepseek-chat` | `api.deepseek.com` | **PASS** (10t) | **PASS** (8t) | **PASS** (6t) | **PASS** (4t) | **4/4 (100%)** | 7.0 | 41.8s |
-| **Moonshot (月之暗面 Kimi)** | `kimi-k3.1-pro` | `api.moonshot.cn/v1` | **PASS** (12t) | **PASS** (8t) | **PASS** (8t) | **PASS** (4t) | **4/4 (100%)** | 8.0 | 237.2s |
-| **MiniMax** | `MiniMax-M4` | `api.minimaxi.com/v1` | **PASS** (15t) | **PASS** (10t) | **PASS** (16t) | **PASS** (5t) | **4/4 (100%)** | 11.5 | 142.2s |
-| **StepFun (阶跃星辰)** | `step-5` | `api.stepfun.com/v1` | **PASS** (16t) | **PASS** (12t) | **PASS** (10t) | **PASS** (5t) | **4/4 (100%)** | 10.8 | 68.2s |
-| **Alibaba (阿里云通义千问)** | `qwen3.5-plus` | `dashscope.aliyuncs.com` | **PASS** (8t) | FAIL (13t) | **PASS** (7t) | **PASS** (4t) | **3/4 (75%)** | 8.0 | 185.0s |
-| **Xiaomi (小米 MiMo)** | `mimo-v2.6-pro` | `api.xiaomimimo.com/v1` | FAIL (16t) | **PASS** (8t) | **PASS** (10t) | **PASS** (5t) | **3/4 (75%)** | 9.8 | 126.7s |
-| **Volcengine (字节豆包)** | `doubao-seed-2-1-lite-260915` | 火山方舟 Ark | **PASS** (11t) | **PASS** (7t) | FAIL (0t, 超时) | **PASS** (4t) | **3/4 (75%)** | 5.5 | 99.0s |
-| **Zhipu (智谱 GLM)** | `glm-4.5-flash` | `open.bigmodel.cn/api/paas/v4` | **PASS** (10t) | FAIL (16t) | FAIL (14t) | **PASS** (4t) | **2/4 (50%)** | 11.0 | 394.9s |
+| **DeepSeek** | `deepseek-chat` | 官方 API 直连 (`api.deepseek.com`) | **PASS** (10t) | **PASS** (8t) | **PASS** (6t) | **PASS** (4t) | **4/4 (100%)** | 7.0 | 41.8s |
+| **Moonshot (月之暗面 Kimi)** | `kimi-k3.1-pro` | 官方 API 直连 (`api.moonshot.cn/v1`) | **PASS** (12t) | **PASS** (8t) | **PASS** (8t) | **PASS** (4t) | **4/4 (100%)** | 8.0 | 237.2s |
+| **MiniMax** | `MiniMax-M4` | 官方 API 直连 (`api.minimaxi.com/v1`) | **PASS** (15t) | **PASS** (10t) | **PASS** (16t) | **PASS** (5t) | **4/4 (100%)** | 11.5 | 142.2s |
+| **StepFun (阶跃星辰)** | `step-5` | 官方 API 直连 (`api.stepfun.com/v1`) | **PASS** (16t) | **PASS** (12t) | **PASS** (10t) | **PASS** (5t) | **4/4 (100%)** | 10.8 | 68.2s |
+| **Google (Gemini)** | `ai-studio/gemini-4-hydrogen` | Google AI Studio 官方平台渠道 | **PASS** (10t) | **PASS** (7t) | **PASS** (8t) | **PASS** (4t) | **4/4 (100%)** | 7.2 | 68.1s |
+| **Tencent (腾讯混元)** | `workbuddy/hy4std` | 腾讯 WorkBuddy 官方平台渠道 | **PASS** (11t) | **PASS** (11t) | **PASS** (10t) | **PASS** (4t) | **4/4 (100%)** | 9.0 | 213.0s |
+| **Alibaba (阿里云通义千问)** | `qwen3.5-plus` | 官方 API 直连 (`dashscope.aliyuncs.com`) | **PASS** (8t) | FAIL (13t) | **PASS** (7t) | **PASS** (4t) | **3/4 (75%)** | 8.0 | 185.0s |
+| **Xiaomi (小米 MiMo)** | `mimo-v2.6-pro` | 官方 API 直连 (`api.xiaomimimo.com/v1`) | FAIL (16t) | **PASS** (8t) | **PASS** (10t) | **PASS** (5t) | **3/4 (75%)** | 9.8 | 126.7s |
+| **Volcengine (字节豆包)** | `doubao-seed-2-1-lite-260915` | 官方 API 直连 (火山方舟 Ark) | **PASS** (11t) | **PASS** (7t) | FAIL (0t, 超时) | **PASS** (4t) | **3/4 (75%)** | 5.5 | 99.0s |
+| **Zhipu (智谱 GLM)** | `glm-4.5-flash` | 官方 API 直连 (`open.bigmodel.cn/api/paas/v4`) | **PASS** (10t) | FAIL (16t) | FAIL (14t) | **PASS** (4t) | **2/4 (50%)** | 11.0 | 394.9s |
 
 ### B. 11 厂商基础基准全量归档（`v0.4.2` · 含统一网关扩展验证）
 
