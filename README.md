@@ -7,7 +7,7 @@
 ![Tests](https://img.shields.io/badge/pytest-672%20passed%20%7C%2087%25%20cov-22c55e)
 ![License](https://img.shields.io/badge/license-MIT-green)
 
-**参赛赛道：AI Agent 赛道** | `#嘉立创EDA AI生态热身赛` `#嘉立创EDA CLI API AI硬件开发工具生态热身赛`
+**参赛赛道：AI Agent 赛道** | #嘉立创EDA AI生态热身赛 #嘉立创EDA CLI API AI硬件开发工具生态热身赛
 
 > **清**（清纹波、清噪声、清收敛异常）· **平**（平频响、平瞬态、平热与 SOA 应力）· **调**（参数与拓扑自动调优双向闭环）
 
