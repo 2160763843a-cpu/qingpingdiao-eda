@@ -1,5 +1,12 @@
 # 更新日志（CHANGELOG）
 
+## 1.2.5 (2026-12-21)
+
+### 最终参赛收口版：中文 Windows 内核解压容错、`qpd demo` 双报告联动、新版架构图与演示视频上线
+- **中文 Windows `tar.EXE` 自动配置 `ngspice-47` 容错（`provisioner.py`）**：当中文 Windows 环境下内置 `bsdtar` 跳过个别非 ASCII 文档文件名返回 `exit=1` 时，自动校验核心二进制 `ngspice_con.exe` 已完整解压且可正常执行即判定配置成功，彻底消除首次 `uvx --from qingpingdiao qpd demo` 误报失败；同步修正 `qpd demo` 缺内核提示文案并补齐回归测试（全量测试 **695 项 / 88% 覆盖率**）。
+- **`qpd demo` 浏览器自动双开报告（`demo_cmd.py`）**：演示闭环完成后自动在浏览器同时打开「`01_audit_report.html`（全板主动体检 + `.epro2` 拓扑整改指引卡）」与「`02_eco_diff_report.html`（改版前后全维度对比报告）」两份离线报告。
+- **README 与 PyPI 展示全面升级 + 最新实操视频上线**：新增横向紧凑 `docs/assets/architecture.svg` 替换竖长 Mermaid（GitHub 与 PyPI 双端完美渲染），将 **10 块真实开源 `.epro2` 大板实测（最高 385 器件 / 1218 铜线）** 提升至测试案例区 C 位，更新最新 3 分 48 秒 B 站与抖音完整参赛演示视频链接，同步发布 GitHub Release、PyPI `1.2.5` 与 `jlceda-qingpingdiao-1.2.5.eext`。
+
 ## 1.2.4 (2026-12-21)
 
 ### 实机 QA 全面加固、7 块热门开源 PCB 压测与全仓 88% 覆盖率收口

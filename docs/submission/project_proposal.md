@@ -5,9 +5,9 @@
 - **赛事话题**：`#嘉立创EDA AI生态热身赛` `#嘉立创EDA CLI API AI硬件开发工具生态热身赛`
 - **开源仓库**：`https://github.com/2160763843a-cpu/qingpingdiao-eda`
 - **嘉立创EDA官方扩展广场**：`https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao`（已正式过审上架）
-- **演示视频（B 站）**：`https://bili2233.cn/c3elrwy`
-- **演示视频（抖音）**：`https://v.douyin.com/qCpf5ML0fcs/`
-- **发布版本**：`v1.2.4`（正式参赛发布版 · 已同步上架 PyPI 与嘉立创EDA官方扩展广场）
+- **演示视频（B 站）**：`https://b23.tv/tFArPND`
+- **演示视频（抖音）**：`https://v.douyin.com/NoD0SKisdw4/`
+- **发布版本**：`v1.2.5`（正式参赛发布版 · 已同步上架 PyPI 与嘉立创EDA官方扩展广场）
 
 ---
 
