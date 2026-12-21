@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 376" width="1080" height="376" font-family="PingFang SC, Microsoft YaHei, Segoe UI, system-ui, sans-serif">
+  <defs>
+    <marker id="arr-cyan" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+    <marker id="arr-emerald" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#10b981"/>
+    </marker>
+  </defs>
+
+  <!-- Canvas -->
+  <rect width="1080" height="376" rx="14" fill="#0f172a"/>
+
+  <!-- Header -->
+  <text x="28" y="34" fill="#f8fafc" font-size="18" font-weight="700">清平调 · QingPingDiao “一核多端”系统架构</text>
+  <text x="28" y="54" fill="#94a3b8" font-size="12">多端无缝接入 · 真实 ngspice-47 物理闭环 · 100% 本地离线可复验（零 Mock · 零 CDN）</text>
+
+  <!-- Column 1: Multi-Client Access Layer -->
+  <rect x="24" y="70" width="260" height="248" rx="10" fill="#111c33" stroke="#334155" stroke-width="1.2"/>
+  <text x="40" y="92" fill="#38bdf8" font-size="13" font-weight="700">① 多端接入层</text>
+
+  <rect x="36" y="104" width="236" height="46" rx="7" fill="#1e293b" stroke="#0284c7" stroke-width="1"/>
+  <text x="48" y="123" fill="#f8fafc" font-size="12" font-weight="600">JLCEDA Pro .eext 官方插件</text>
+  <text x="48" y="140" fill="#94a3b8" font-size="10.5">免输路径快照 · 画布一键改参对比</text>
+
+  <rect x="36" y="158" width="236" height="46" rx="7" fill="#1e293b" stroke="#0284c7" stroke-width="1"/>
+  <text x="48" y="177" fill="#f8fafc" font-size="12" font-weight="600">MCP Server (qpd-mcp · 17 工具)</text>
+  <text x="48" y="194" fill="#94a3b8" font-size="10.5">Antigravity / Claude Code / Cursor / Trae</text>
+
+  <rect x="36" y="212" width="236" height="44" rx="7" fill="#1e293b" stroke="#475569" stroke-width="1"/>
+  <text x="48" y="231" fill="#f8fafc" font-size="12" font-weight="600">标准 Agent Skill</text>
+  <text x="48" y="247" fill="#94a3b8" font-size="10.5">skills/qingpingdiao/SKILL.md</text>
+
+  <rect x="36" y="264" width="236" height="44" rx="7" fill="#1e293b" stroke="#475569" stroke-width="1"/>
+  <text x="48" y="283" fill="#f8fafc" font-size="12" font-weight="600">独立 CLI (qpd) &amp; 10+ 厂商 LLM</text>
+  <text x="48" y="299" fill="#94a3b8" font-size="10.5">OpenAI / Anthropic 双协议编排器</text>
+
+  <!-- Arrow 1 -> 2 -->
+  <line x1="286" y1="194" x2="318" y2="194" stroke="#38bdf8" stroke-width="2" marker-end="url(#arr-cyan)"/>
+
+  <!-- Column 2: Core Engine -->
+  <rect x="322" y="70" width="436" height="248" rx="10" fill="#111c33" stroke="#10b981" stroke-width="1.3"/>
+  <text x="338" y="92" fill="#34d399" font-size="13" font-weight="700">② 清平调核心引擎 (src/qingpingdiao)</text>
+
+  <rect x="334" y="104" width="412" height="62" rx="7" fill="#1e293b" stroke="#0d9488" stroke-width="1"/>
+  <text x="348" y="124" fill="#f8fafc" font-size="12.5" font-weight="600">双通道 JLCEDA 接入层 (eda/)</text>
+  <text x="348" y="142" fill="#cbd5e1" font-size="10.8">.epro2/.epru/.eprj3/.esch2/.epcb2 解析 · 纯原理图 91%–100% 匹配</text>
+  <text x="348" y="158" fill="#94a3b8" font-size="10.5">离线 BOM CSV 补全 · 主流阻容感 MPN 解码 · lceda-pro Headless CLI 桥接</text>
+
+  <rect x="334" y="176" width="412" height="62" rx="7" fill="#1e293b" stroke="#0d9488" stroke-width="1"/>
+  <text x="348" y="196" fill="#f8fafc" font-size="12.5" font-weight="600">内置 ngspice-47 仿真内核 (spice/)</text>
+  <text x="348" y="214" fill="#cbd5e1" font-size="10.8">百器件大板子电路隔离 · 4×–5× 确定性磁盘缓存 · Tier-0 持久化模型库</text>
+  <text x="348" y="230" fill="#94a3b8" font-size="10.5">自适应收敛自愈 · 自动 ESR/DCR 寄生注入 · OP / TRAN / AC / 三温 / 蒙特卡洛</text>
+
+  <rect x="334" y="248" width="412" height="60" rx="7" fill="#1e293b" stroke="#0d9488" stroke-width="1"/>
+  <text x="348" y="268" fill="#f8fafc" font-size="12.5" font-weight="600">工程分析与自动优化引擎 (analysis/)</text>
+  <text x="348" y="285" fill="#cbd5e1" font-size="10.8">全板主动体检 · 85°C 分区热 / 多轨 PDN / EMI · 1GH/1TF AC 断环波特图</text>
+  <text x="348" y="301" fill="#94a3b8" font-size="10.5">EVA 极值边界 · LHS+Powell+E12/E24/E96 联合寻优 · SOA 降额 · PCB 后仿真</text>
+
+  <!-- Arrow 2 -> 3 -->
+  <line x1="760" y1="194" x2="792" y2="194" stroke="#10b981" stroke-width="2" marker-end="url(#arr-emerald)"/>
+
+  <!-- Column 3: Delivery & Write-back -->
+  <rect x="796" y="70" width="260" height="248" rx="10" fill="#111c33" stroke="#6366f1" stroke-width="1.2"/>
+  <text x="812" y="92" fill="#a78bfa" font-size="13" font-weight="700">③ 原子写回与工程交付</text>
+
+  <rect x="808" y="104" width="236" height="62" rx="7" fill="#1e293b" stroke="#6366f1" stroke-width="1"/>
+  <text x="820" y="124" fill="#f8fafc" font-size="12" font-weight="600">安全原子 ECO &amp; 画布闭环</text>
+  <text x="820" y="141" fill="#cbd5e1" font-size="10.5">.epro2/.esch2 .bak 原子写回</text>
+  <text x="820" y="157" fill="#94a3b8" font-size="10.5">画布 Ctrl+Z 可撤销 · 致命故障拒改</text>
+
+  <rect x="808" y="176" width="236" height="62" rx="7" fill="#1e293b" stroke="#6366f1" stroke-width="1"/>
+  <text x="820" y="196" fill="#f8fafc" font-size="12" font-weight="600">100% 离线中文 SVG+HTML 报告</text>
+  <text x="820" y="213" fill="#cbd5e1" font-size="10.5">交互式拓扑高亮 · qpd diff 改版对比</text>
+  <text x="820" y="229" fill="#94a3b8" font-size="10.5">.epro2 拓扑整改指引卡 (含基础库料号)</text>
+
+  <rect x="808" y="248" width="236" height="60" rx="7" fill="#1e293b" stroke="#6366f1" stroke-width="1"/>
+  <text x="820" y="268" fill="#f8fafc" font-size="12" font-weight="600">软硬协同 &amp; 立创生态交付</text>
+  <text x="820" y="285" fill="#cbd5e1" font-size="10.5">board_cal_patch.h C/C++ 固件标定</text>
+  <text x="820" y="301" fill="#94a3b8" font-size="10.5">立创 SMT 基础库 BOM ECO CSV</text>
+
+  <!-- Bottom Closed-Loop Verification Banner -->
+  <rect x="24" y="330" width="1032" height="32" rx="7" fill="#064e3b" fill-opacity="0.45" stroke="#10b981" stroke-width="1"/>
+  <text x="540" y="350" fill="#6ee7b7" font-size="12" font-weight="600" text-anchor="middle">↺ 双向验证闭环：原子 ECO / 画布改参写回工程 → 二次重载并触发 ngspice-47 真实重仿真 → 自动输出改版前后全维度对比报告</text>
+</svg>

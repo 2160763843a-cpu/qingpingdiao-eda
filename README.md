@@ -9,6 +9,8 @@
 
 **参赛赛道：AI Agent 赛道** | #嘉立创EDA AI生态热身赛 #嘉立创EDA CLI API AI硬件开发工具生态热身赛
 
+> 快速导航：[30 秒快速开始](#30-秒快速开始) · [核心能力与边界](#核心能力与工程边界) · [系统架构](#系统架构一核多端) · [真实大板实测（最高 385 器件）](#真实开源大板实测与内置基准案例) · [多模型矩阵](#实机验证与多模型实测成绩摘要) · [目标验收表](#目标验收表竞赛评审标准-1-to-1-映射)
+
 > **清**（清纹波、清噪声、清收敛异常）· **平**（平频响、平瞬态、平热与 SOA 应力）· **调**（参数与拓扑自动调优双向闭环）
 
 **清平调（`v1.2.4`）是面向嘉立创EDA专业版（JLCEDA Pro）的开源 AI 电路仿真、全板主动体检与自动调优引擎。**
@@ -151,7 +153,12 @@ uv run qpd diff before_board.epro2 after_board.epro2 --html diff_report.html
 # 5) 一键根因定位 + E24 标准件调优 + ECO 回写 + 离线 HTML 报告
 uv run qpd tune benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3 \
   --target-fc 1000 --tunable R1 --series E24 --report report_case2.html
+```
 
+<details>
+<summary>展开更多进阶 CLI 命令（单项仿真 / PCB 后仿真 / Tier-0 模型合成 / 固件校准 / 多模型批测）</summary>
+
+```bash
 # 6) 离线解析 / 单项 SPICE 仿真（支持 op/tran/ac/temp_sweep/monte_carlo，大板可用 --seed 隔离）
 uv run qpd inspect benchmarks/case1_power_regulator/case1_power_regulator.eprj3
 uv run qpd sim benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3 --type ac
@@ -177,6 +184,8 @@ uv run qpd run benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3 \
 uv run qpd bench --models benchmarks/models.example.yaml --cases benchmarks/cases.yaml --out runs/dry_run --dry-run
 ```
 
+</details>
+
 > **性能缓存提示**：v1.2.0 内置确定性磁盘 SPICE 缓存（按 `ngspice` 版本、网表与外部模型哈希索引，重复分析实测提速 `4×–5×`）；如需强制重跑仿真，设置环境变量 `QPD_SIM_CACHE=0` 即可。
 
 #### 3. 运行全量测试与静态检查
@@ -188,16 +197,6 @@ uv run mypy src/qingpingdiao/pipelines.py src/qingpingdiao/eda/bom_enrichment.py
 ```
 
 > 全量 **694 条**自动化测试（语句覆盖率 **88%**）100% PASS，无跳过；含 `conftest.py` 隔离机制，运行测试不会污染用户主目录下的 `latest_eco.json`。
-
----
-
-## 核心可运行案例速览（3 套代表性场景 · 完整 9 套见下文）
-
-| 案例 ID | 场景与故障 | 一键复现命令 | 调优/修补前 (Baseline) | 调优/修补后 (Expected) |
-| :--- | :--- | :--- | :--- | :--- |
-| **`case1_power_regulator`** | 含真实 ESR/DCR 寄生稳压电源级 (`AMS1117-3.3`) | `uv run pytest tests/test_benchmarks_e2e.py -k case1 -v` | `VOUT = 1.319 V` (**FAIL**, 目标 `2.0V ±3%`) | E24 调优 `R1: 1.5k → 620`，`VOUT ≈ 2.035 V` (**PASS**, 确定性 `seed=42`, 误差 `<2%`；`680` / `1.96 V` 亦 PASS) |
-| **`case2_opamp_filter`** | 二阶 Sallen-Key 有源滤波 (`LM358` + 缺去耦) | `uv run pytest tests/test_benchmarks_e2e.py -k case2 -v` | `fc ≈ 595 Hz`, `peaking ≈ 4.43 dB` (**FAIL**) + `MISSING_DECOUPLING` | `R1=20k, R2=1.5k` 得 `fc ≈ 1004.75 Hz`, `peaking ≈ 0.25 dB` (**PASS**) + 写入 `100nF` 去耦 |
-| **`case4_fault_tolerance`** | 复合致命故障压力板（电源地短路 + 悬空脚 + 未知芯片） | `uv run pytest tests/test_benchmarks_e2e.py -k case4 -v` | 含 `POWER_GND_SHORT` + `FLOATING_PIN` + `MY_ASIC_9999` | 识别 `tier3_missing` 与 `fatal` 故障，返回 `REFUSED (safe_to_auto_fix=False)` **零误改** |
 
 ---
 
@@ -247,39 +246,45 @@ uv run mypy src/qingpingdiao/pipelines.py src/qingpingdiao/eda/bom_enrichment.py
 
 ## 系统架构（一核多端）
 
-```mermaid
-flowchart TB
-    subgraph Clients["多端接入层"]
-        EEXT["JLCEDA Pro .eext 插件\n免输路径快照 + 一键改参对比"]
-        MCP["MCP Server (qpd-mcp · 17 工具)\nAntigravity / Claude Code / Cursor / Trae"]
-        SKILL["Agent Skill\nskills/qingpingdiao/SKILL.md"]
-        CLI["独立 CLI (qpd)\naudit / multidomain / stability / diff / tune / fw-cal"]
-    end
-
-    subgraph Core["清平调核心引擎 (src/qingpingdiao)"]
-        ORCH["模型无关 Agent 编排器\nOpenAI & Anthropic 双协议 + 12 厂商模板"]
-        EDA["双通道 JLCEDA 接入层\n.epro2/.epru/.eprj3/.esch2/.epcb2 解析与原子 ECO\n离线 BOM CSV 补全 + lceda-pro CLI 桥接"]
-        SPICE["内置 ngspice-47 仿真内核\n确定性磁盘缓存 (4x-5x) + Tier-0 持久化模型库\n大板子电路隔离 · 自适应收敛 · OP/TRAN/AC/温漂/MC"]
-        ANALYSIS["工程分析与优化引擎\n全板主动审计 · 分区热/多轨PDN/EMI · AC断环波特图\n交互式 SVG 根因图 · LHS+Powell+E24/SOA\n改版对比 · board_cal_patch.h · 立创基础库 BOM ECO"]
-    end
-
-    EEXT --> Core
-    MCP --> Core
-    SKILL --> MCP
-    CLI --> Core
-    ORCH --> EDA
-    ORCH --> SPICE
-    ORCH --> ANALYSIS
-    EDA <--> SPICE
-    SPICE <--> ANALYSIS
-    ANALYSIS -->|"原子 ECO / 画布一键写回 & 复验"| EDA
-```
+![清平调一核多端系统架构](https://raw.githubusercontent.com/2160763843a-cpu/qingpingdiao-eda/main/docs/assets/architecture.svg)
 
 ---
 
-## 9 套工业级可运行测试案例与复现说明
+## 真实开源大板实测与内置基准案例
 
-项目在 `benchmarks/` 目录内置 **9 套开箱即用的标准嘉立创 `.eprj3` 黄金标杆工程**（5 套基础基准 + 4 套 Pro 旗舰压测集），所有器件均具备清晰 `POLY` 外框可在 JLCEDA Pro GUI 直接打开。完成上文「方式三 → 1. 安装依赖与环境自检」后，可直接运行下表命令复现：
+### 一、10 块真实开源 `.epro2` 大板全链路实测（最高 385 器件 · 1218 铜线）
+
+区别于仅在 10 器件玩具电路上验证的方案，清平调已在 **10 块来自立创开源平台（OSHWHub）与 GitHub 社区的真实量产级 `.epro2` 开源大板**上完成解析、子电路隔离、`ngspice-47` 多物理域收敛与闭环调优实测：
+
+#### 1. 立创开源平台 3 块百器件旗舰大板（200–385 器件 · 11 厂商真机压测 **32/33 = 97.0% PASS**）
+
+| 真实开源工程（`.epro2`） | 器件规模与电路特征 | 纯原理图引脚匹配 | 85°C 分区热收敛 & 环路稳定性 | 真实 AI Agent 闭环与核心实测成果 |
+| :--- | :--- | :---: | :--- | :--- |
+| **`XM_POWER_KIT` 数控电源四合一**<br>（OSHWHub · CC BY-NC-SA 4.0） | **385 器件** · 数控电源 + 示波器 + 万用表 + 信号源（正负双轨 `5V+`/`5V-`、多级运放） | **92.8%** | **8/8 轨热收敛** (`Tj = 92.0°C`)<br>AC 断环 `U25 PM = 90.0°` **PASS** | 全板主动体检 **6/6 模块仿真 PASS**；自动化解正负双电源激励冲突；11 厂商 Agent 闭环压测通过 |
+| **`AxDrive-L` STM32G4 FOC 驱动板**<br>（OSHWHub `disnox` · GPL 3.0） | **334 器件** · STM32G4 + 三相逆变桥 + 运放相电流采样 + 多电源轨 | **91.2%** | **7/7 轨热收敛** (`Tj = 90.3°C`)<br>AC 断环 `U10 PM = 90.0°` **PASS** | 自动隔离 STM32 数字边界；40A 满载定位 `IA` 逼近 3.3V 饱和；解码国巨料号 `RT0603BRD0720KL=20k` → E24 调优 `R65=16k` **原子写回 `.epro2` + 导出固件校准头与立创基础库 `C22814`** |
+| **星火计划 · 桌面 HiFi 功放**<br>（OSHWHub · CC BY 3.0） | **200 器件** · 多通道音频运放（`NE5532`）+ 精密供电树 + 功率输出级 | **100.0%** | **8/8 轨热收敛** (`Tj = 85.7°C`)<br>AC 断环 `U8 PM = 90.0°` **PASS** | 8 脚双运放通道宏模型精准收敛；11 厂商 Agent 实测 **11/11 (100%) 全绿** |
+
+#### 2. GitHub 7 块热门开源 `.epro2` PCB 全链路压测（7/7 零崩溃 · 引脚匹配 **100.0%** · 23/24 模块真实仿真）
+
+| 开源项目 | 工程规模（器件 / 网络 / PCB 铜线 & 过孔） | 引脚匹配 | `qpd audit` 全板体检 | `qpd multidomain` 85°C 热 + PDN |
+| :--- | :--- | :---: | :--- | :--- |
+| [**`OpenUPS`**](https://github.com/sayhellotojungle/openups)（ESP32-S3 智能锂电 UPS/BMS） | **172 器件 · 122 网络 · 1218 铜线 / 387 过孔** | **100.0%** | 5/6 模块真实仿真 PASS | 85°C 热 WARN (`R22 85.1°C`) · 4 轨 PDN（66.3 KB 报告） |
+| [**`PIANO_H7`**](https://github.com/ScherbakovAl/PIANO_H7)（STM32H7 音频合成器主板） | **70 器件 · 46 网络 · 657 铜线 / 220 过孔** | **100.0%** | 2/2 模块真实仿真 · 2 张指引卡 | 85°C 热 WARN (`R11 87.5°C`) · 4 轨 PDN（43.0 KB 报告） |
+| [**`HA_PWM_Fan_x4`**](https://github.com/YUAXI/HomeAssistant-PWM-Fan-Controlx4)（4 路 PWM 风扇控制器） | **64 器件 · 43 网络 · 443 铜线 / 205 过孔** | **100.0%** | 3/3 模块真实仿真 PASS | 85°C 热 WARN (`R1 85.4°C`) · 4 轨 PDN（37.0 KB 报告） |
+| [**`NERVA_Ring v2`**](https://github.com/NRG24/NERVA_Ring)（智能指环 · 纯原理图 & 含 PCB 两版） | **57 器件（无 PCB）** / **56 器件（631 铜线 / 71 过孔）** | **100.0%** | 6/6 & 3/3 模块仿真 · 8 张指引卡 | 85°C 热 WARN · 自动过滤 `GND_Pattern` 地网 · 4 轨 PDN |
+| [**`TinyBot32`**](https://github.com/ZhaoXingPeng/TinyBot32)（ESP32-S3 语音视觉机器人） | **52 器件 · 121 网络 · 无 PCB 纯原理图** | **100.0%** | 1/1 模块仿真 · 66 张指引卡 | 85°C 热 WARN (`R_CC1 86.7°C`) · 6 轨 PDN（41.2 KB 报告） |
+| [**`MindPaw`**](https://github.com/ace-trump-tech/MindPaw)（ESP8266 桌面四足机器狗） | **34 器件 · 19 网络 · 217 铜线 / 26 过孔** | **100.0%** | 3/3 模块真实仿真 PASS | 85°C 热 PASS · 3 轨 PDN（23.1 KB 报告） |
+
+> **1 行复现 7 块真实开源大板测试**（第三方 `.epro2` 因版权不随仓分发，内置脚本可从原作者公开仓库自动拉取至 `runs/`；详细实测报告见 [`v1.2.3_popular_pcbs/SUMMARY.md`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/benchmarks/results/v1.2.3_popular_pcbs/SUMMARY.md)）：
+> ```bash
+> uv run python scripts/fetch_popular_pcbs.py && uv run pytest tests/test_popular_opensource_pcbs.py -v
+> ```
+
+---
+
+### 二、仓库内置 9 套零下载自包含基准（Case 1–9 · 免下载直接 `pytest` 100% 复现）
+
+为保障评委与双平台 CI **无需下载任何第三方版权文件**即可离线一键复验，`benchmarks/` 目录内置 **9 套标准嘉立创 `.eprj3` + `.epcb2` 自包含基准工程**（4 套 Pro 复杂压测 + 5 套基础基准），所有器件均具备清晰 `POLY` 外框可在 JLCEDA Pro GUI 直接打开：
 
 ### 基础基准案例（Case 1–5 · 清单见 [`benchmarks/cases.yaml`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/benchmarks/cases.yaml) 与 [`case5/case.yaml`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/benchmarks/case5_power_amp_adc/case.yaml)）
 
