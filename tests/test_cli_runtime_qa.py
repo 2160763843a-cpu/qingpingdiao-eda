@@ -118,3 +118,39 @@ def test_audit_action_command_single_quotes_dollar_net_names() -> None:
 
     clean_cmd = _make_action_command(proj, mod, kind="tune", node="VOUT", tunables=["R1"])
     assert "--node VOUT" in clean_cmd
+
+
+def test_provision_ngspice_tolerates_windows_tar_non_ascii_doc_warning(
+    monkeypatch: object,
+    tmp_path: Path,
+) -> None:
+    from types import SimpleNamespace
+
+    from qingpingdiao.spice import provisioner
+
+    target_dir = tmp_path / "ngspice_target"
+    fake_exe = target_dir / "Spice64" / "bin" / "ngspice_con.exe"
+
+    monkeypatch.setattr(provisioner.sys, "platform", "win32")  # type: ignore[attr-defined]
+    monkeypatch.setattr(provisioner.shutil, "which", lambda name: f"C:/Windows/System32/{name}.exe")  # type: ignore[attr-defined]
+
+    def _fake_run(cmd: list[str], **_kwargs: object) -> SimpleNamespace:
+        exe0 = Path(cmd[0]).name.lower()
+        if "curl" in exe0:
+            out_idx = cmd.index("-o") + 1
+            Path(cmd[out_idx]).write_bytes(b"7z" + b"\x00" * 2048)
+            return SimpleNamespace(returncode=0, stdout="", stderr="")
+        if "tar" in exe0:
+            fake_exe.parent.mkdir(parents=True, exist_ok=True)
+            fake_exe.write_bytes(b"MZ")
+            return SimpleNamespace(
+                returncode=1,
+                stdout="",
+                stderr="tar.EXE: Archive entry has empty or unreadable filename ... skipping",
+            )
+        return SimpleNamespace(returncode=0, stdout="ngspice-47 : Circuit level simulation program", stderr="")
+
+    monkeypatch.setattr(provisioner.subprocess, "run", _fake_run)  # type: ignore[attr-defined]
+    info = provisioner.provision_ngspice(target_dir=target_dir, force=True)
+    assert info.ready is True
+    assert info.executable == fake_exe

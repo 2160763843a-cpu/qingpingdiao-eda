@@ -238,19 +238,28 @@ def provision_ngspice(
         except (OSError, subprocess.SubprocessError) as exc:
             raise RuntimeError(f"Failed to extract ngspice archive {archive_path}: {exc}") from exc
 
+        extract_error: str | None = None
         if ext_proc.returncode != 0:
             err_detail = (ext_proc.stderr or ext_proc.stdout).strip()
-            raise RuntimeError(
+            extract_error = (
                 f"Failed to extract ngspice archive (exit={ext_proc.returncode}): {err_detail}"
             )
 
     binary = _locate_extracted_ngspice(install_dir)
     if binary is None:
+        if extract_error is not None:
+            raise RuntimeError(extract_error)
         raise RuntimeError(
             f"ngspice archive extracted to {install_dir}, but no ngspice binary was found."
         )
 
+    # On non-UTF-8 Windows locales (e.g. Chinese GBK cp936), built-in bsdtar may exit
+    # with code 1 after skipping non-ASCII doc/example filenames inside ngspice .7z
+    # even though Spice64/bin/ngspice_con.exe was extracted intact. Verify the binary
+    # directly and only fail if it is not actually runnable.
     info = find_ngspice(binary)
     if not info.ready:
+        if extract_error is not None:
+            raise RuntimeError(extract_error)
         raise RuntimeError(f"Provisioned ngspice binary at {binary} failed version probe.")
     return info

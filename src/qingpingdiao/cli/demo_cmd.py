@@ -60,7 +60,7 @@ def demo_cmd(
     from qingpingdiao.spice.runner import NgspiceRunner
     from qingpingdiao.spice.schemas import SimulationRequest, StimulusSpec
 
-    ng_info = _ensure_ngspice_for_bridge(auto_setup=auto_setup_ngspice)
+    ng_info = _ensure_ngspice_for_bridge(auto_setup=auto_setup_ngspice, context="演示流程")
     if not ng_info.ready or ng_info.executable is None:
         console.print(
             "[red]无法运行真实 SPICE 演示：未检测到本地 ngspice 仿真内核。[/red]\n"

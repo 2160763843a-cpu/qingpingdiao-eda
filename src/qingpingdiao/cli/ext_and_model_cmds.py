@@ -166,7 +166,7 @@ def model_synth_cmd(
     console.print(tbl)
 
 
-def _ensure_ngspice_for_bridge(*, auto_setup: bool) -> NgspiceInfo:
+def _ensure_ngspice_for_bridge(*, auto_setup: bool, context: str = "桥接服务") -> NgspiceInfo:
     """Verify local ngspice readiness before starting ``qpd serve-ext``.
 
     On Windows, automatically downloads and provisions built-in ``ngspice-47`` on
@@ -192,7 +192,7 @@ def _ensure_ngspice_for_bridge(*, auto_setup: bool) -> NgspiceInfo:
             provisioned = provision_ngspice()
         except RuntimeError as exc:
             console.print(
-                f"[yellow]ngspice 自动配置未成功，将继续启动桥接服务：[/yellow]{exc}\n"
+                f"[yellow]ngspice 自动配置未成功（{context}）：[/yellow]{exc}\n"
                 "[dim]可稍后手动执行 `qpd setup-ngspice` 或设置环境变量 `NGSPICE_PATH`。[/dim]"
             )
             return info
