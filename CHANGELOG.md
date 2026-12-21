@@ -1,5 +1,16 @@
 # 更新日志（CHANGELOG）
 
+## 1.2.4 (2026-12-21)
+
+### 实机 QA 全面加固、7 块热门开源 PCB 压测与全仓 88% 覆盖率收口
+- **单电源运放 AC 默认供电与中点偏置修复（`qpd sim` / `qpd tune`）**：新增 `_build_default_ac_stimuli()` 与 `--dc-bias` 可选参数；面对 `LM358` 等单电源有源电路时自动补齐 `VCC/VDD` 供电轨并为 `VIN` 注入 `1.5 V` 中点 DC 偏置，消除小信号线性化时输出顶死 `0 V` 轨导致的 `-46 dB` 假衰减与 `178.5 Hz` 误判（`case2_opamp_filter` 恢复真实 `595 Hz → 1000 Hz PASS`）。
+- **7 块热门开源 `.epro2` PCB 全链路实测与 PDN 地网变体过滤**：实测 `MindPaw` 四足机器狗、`NERVA_Ring v2`（纯原理图 + PCB）、`OpenUPS`（172 器件 / 1218 铜线）、`TinyBot32`、`PIANO_H7` 与 `HA_PWM_Fan_x4` 共 7 块真实开源 `.epro2` 工程（7/7 零崩溃、引脚匹配全 100.0%、23/24 子模块真实仿真成功，归档于 `benchmarks/results/v1.2.3_popular_pcbs/SUMMARY.md`）；新增 `scripts/fetch_popular_pcbs.py` 一键拉取脚本，并修复 `GND_Pattern` / `GND_SHIELD` 等敷铜地网误入 PDN 电源轨扫描的问题。
+- **CLI / MCP 协议与跨 Shell 安全细节加固**：
+  - `qpd audit` 生成的建议修复命令对含 `$`（如 `$1N11589`）或空格的节点名自动加**单引号**（`--node '$1N11589'`），彻底防止 PowerShell / bash 变量展开失效；并在风险表下方完整输出可直接复制的修复命令；
+  - `qpd-mcp` 握手 `serverInfo.version` 正确返回当前包版本；移除 `qpd post-layout` 终端与报告中残留的 `v0.3` 旧标识；优化 80 列 Windows 终端下 `qpd bench` 表格列宽；
+  - 对齐 `README.md` 纯文本参赛话题、`case1` 确定性调优实测口径（`R1: 1.5k → 620 / VOUT ≈ 2.035 V`）与全仓文档版本。
+- **全仓测试与覆盖率跃升（694 项 · 88% 覆盖率）**：补齐 `eda/detector.py`（`53% → 94%`）、`cli/workflow_cmds.py`（`50% → 91%`）与 `cli/multidomain_cmds.py`（`58% → 93%`）跨平台单测与 CLI 集成测试，全量测试增至 **694 项**、总语句覆盖率提升至 **88%**；同步发布 GitHub Release、PyPI `1.2.4` 与 `jlceda-qingpingdiao-1.2.4.eext`。
+
 ## 1.2.3 (2026-12-20)
 
 ### 10 家官方渠道实测归档、多厂商协议自愈加固与矩阵图刷新
