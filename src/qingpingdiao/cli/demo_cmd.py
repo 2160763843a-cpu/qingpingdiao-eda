@@ -202,7 +202,8 @@ def demo_cmd(
     )
 
     if open_browser:
-        try:
-            webbrowser.open(audit_html.resolve().as_uri())
-        except OSError:
-            pass
+        for html_target in (audit_html, diff_html):
+            try:
+                webbrowser.open_new_tab(html_target.resolve().as_uri())
+            except OSError:
+                pass
