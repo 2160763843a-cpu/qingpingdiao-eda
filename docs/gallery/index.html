@@ -3,8 +3,8 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>清平调 · 在线交互报告展厅 | QingPingDiao v1.2.5</title>
-  <meta name="description" content="清平调（QingPingDiao）在线交互报告展厅 — 无需安装，浏览器直接体验真实 ngspice-47 离线 HTML+SVG 仿真与体检报告。" />
+  <title>清平调 · 在线交互体验展厅 | QingPingDiao v1.2.5</title>
+  <meta name="description" content="清平调（QingPingDiao）— 面向嘉立创EDA专业版的 AI 电路仿真与自动调优 Agent。无需安装，在线直观了解项目功能并体验真实 ngspice-47 离线交互报告。" />
   <style>
     :root {
       --bg-canvas: #0f172a;
@@ -16,10 +16,10 @@
       --border-default: #334155;
       --border-strong: #475569;
       --accent-cyan: #38bdf8;
-      --accent-cyan-deep: #0284c7;
       --accent-emerald: #10b981;
       --accent-emerald-light: #34d399;
-      --accent-amber: #f59e0b;
+      --accent-amber: #fbbf24;
+      --accent-purple: #c084fc;
       --text-primary: #f8fafc;
       --text-secondary: #cbd5e1;
       --text-muted: #94a3b8;
@@ -42,7 +42,7 @@
       color: var(--text-primary);
       font-family: var(--font-sans);
       -webkit-font-smoothing: antialiased;
-      line-height: 1.5;
+      line-height: 1.55;
     }
 
     body {
@@ -50,7 +50,7 @@
       flex-direction: column;
       min-height: 100vh;
       background-image:
-        radial-gradient(ellipse 80% 50% at 15% -10%, rgba(56, 189, 248, 0.12), transparent 60%),
+        radial-gradient(ellipse 80% 45% at 15% -10%, rgba(56, 189, 248, 0.12), transparent 60%),
         radial-gradient(ellipse 60% 40% at 85% -10%, rgba(16, 185, 129, 0.08), transparent 60%);
     }
 
@@ -61,8 +61,8 @@
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      padding: 12px 20px;
-      background: rgba(17, 28, 51, 0.92);
+      padding: 11px 20px;
+      background: rgba(17, 28, 51, 0.94);
       border-bottom: 1px solid var(--border-default);
       backdrop-filter: blur(8px);
       z-index: 20;
@@ -100,7 +100,7 @@
     }
 
     .brand-title {
-      font-size: 17px;
+      font-size: 16.5px;
       font-weight: 700;
       letter-spacing: 0.2px;
       color: var(--text-primary);
@@ -182,9 +182,9 @@
       overflow: hidden;
     }
 
-    /* Sidebar */
+    /* Clean, uncluttered sidebar */
     .sidebar {
-      width: 368px;
+      width: 300px;
       flex-shrink: 0;
       display: flex;
       flex-direction: column;
@@ -193,228 +193,126 @@
       min-height: 0;
     }
 
-    .sidebar-header {
-      padding: 14px 16px 10px;
-      border-bottom: 1px solid rgba(51, 65, 85, 0.7);
+    .sidebar-scroll {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .sidebar-scroll::-webkit-scrollbar {
+      width: 5px;
+    }
+    .sidebar-scroll::-webkit-scrollbar-thumb {
+      background: var(--border-default);
+      border-radius: 3px;
+    }
+
+    .nav-section-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--text-muted);
+      letter-spacing: 0.4px;
+      padding: 10px 6px 4px;
+      text-transform: uppercase;
+    }
+
+    .nav-item {
+      position: relative;
+      width: 100%;
+      text-align: left;
+      background: transparent;
+      border: 1px solid transparent;
+      border-radius: var(--radius-md);
+      padding: 10px 12px;
+      cursor: pointer;
+      color: inherit;
+      font-family: inherit;
+      transition: background-color 0.15s ease, border-color 0.15s ease;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .nav-item:hover {
+      background: rgba(30, 41, 59, 0.72);
+      border-color: var(--border-default);
+    }
+
+    .nav-item.active {
+      background: var(--bg-card-active);
+      border-color: var(--accent-cyan);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.22);
+    }
+
+    .nav-item.overview-item {
+      background: rgba(56, 189, 248, 0.08);
+      border-color: rgba(56, 189, 248, 0.28);
+      padding: 11px 12px;
+    }
+
+    .nav-item.overview-item:hover {
+      background: rgba(56, 189, 248, 0.14);
+      border-color: rgba(56, 189, 248, 0.55);
+    }
+
+    .nav-item.overview-item.active {
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.18), rgba(16, 185, 129, 0.14));
+      border-color: var(--accent-cyan);
+    }
+
+    .nav-item-top {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 8px;
     }
 
-    .sidebar-heading {
-      font-size: 13px;
-      font-weight: 700;
-      color: var(--accent-cyan);
-      letter-spacing: 0.4px;
-    }
-
-    .report-count {
-      font-size: 11.5px;
-      font-family: var(--font-mono);
-      color: var(--text-muted);
-      background: var(--bg-card);
-      border: 1px solid var(--border-default);
-      padding: 2px 8px;
-      border-radius: 999px;
-    }
-
-    .card-list {
-      flex: 1;
-      overflow-y: auto;
-      padding: 12px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-
-    .card-list::-webkit-scrollbar {
-      width: 6px;
-    }
-    .card-list::-webkit-scrollbar-track {
-      background: transparent;
-    }
-    .card-list::-webkit-scrollbar-thumb {
-      background: var(--border-default);
-      border-radius: 3px;
-    }
-
-    .report-card {
-      position: relative;
-      width: 100%;
-      text-align: left;
-      background: var(--bg-card);
-      border: 1px solid var(--border-default);
-      border-radius: var(--radius-md);
-      padding: 12px 13px 12px 15px;
-      cursor: pointer;
-      color: inherit;
-      font-family: inherit;
-      transition: transform 0.12s ease, border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
-    }
-
-    .report-card::before {
-      content: "";
-      position: absolute;
-      left: 0;
-      top: 10px;
-      bottom: 10px;
-      width: 3px;
-      border-radius: 0 3px 3px 0;
-      background: transparent;
-      transition: background-color 0.15s ease;
-    }
-
-    .report-card:hover {
-      background: var(--bg-card-hover);
-      border-color: var(--border-strong);
-    }
-
-    .report-card.active {
-      background: var(--bg-card-active);
-      border-color: var(--accent-cyan);
-      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25), 0 6px 18px rgba(2, 132, 199, 0.15);
-    }
-
-    .report-card.active::before {
-      background: var(--accent-cyan);
-    }
-
-    .card-top {
+    .nav-item-title {
+      font-size: 13.5px;
+      font-weight: 650;
+      color: var(--text-primary);
       display: flex;
       align-items: center;
-      justify-content: space-between;
-      gap: 6px;
-      margin-bottom: 6px;
-    }
-
-    .type-badge {
-      font-size: 11px;
-      font-weight: 600;
-      padding: 2px 7px;
-      border-radius: 5px;
-      white-space: nowrap;
-    }
-
-    .type-agent {
-      color: #34d399;
-      background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(16, 185, 129, 0.2));
-      border: 1px solid rgba(52, 211, 153, 0.5);
-    }
-
-    .type-audit {
-      color: #38bdf8;
-      background: rgba(56, 189, 248, 0.13);
-      border: 1px solid rgba(56, 189, 248, 0.35);
-    }
-
-    .type-multidomain {
-      color: #fbbf24;
-      background: rgba(245, 158, 11, 0.13);
-      border: 1px solid rgba(245, 158, 11, 0.35);
-    }
-
-    .type-stability {
-      color: #34d399;
-      background: rgba(16, 185, 129, 0.14);
-      border: 1px solid rgba(16, 185, 129, 0.38);
-    }
-
-    .type-diff {
-      color: #c084fc;
-      background: rgba(168, 85, 247, 0.14);
-      border: 1px solid rgba(168, 85, 247, 0.38);
-    }
-
-    .scale-tag {
-      font-size: 11px;
-      font-family: var(--font-mono);
-      color: var(--text-muted);
-      white-space: nowrap;
-    }
-
-    .card-title {
-      font-size: 14px;
-      font-weight: 700;
-      color: var(--text-primary);
-      margin-bottom: 4px;
+      gap: 7px;
       line-height: 1.35;
     }
 
-    .card-desc {
-      font-size: 12px;
-      color: var(--text-secondary);
-      margin-bottom: 8px;
-      line-height: 1.45;
-    }
-
-    .metrics-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 5px;
-    }
-
-    .metric-chip {
-      font-size: 11px;
-      font-family: var(--font-mono);
-      color: var(--text-secondary);
-      background: rgba(15, 23, 42, 0.75);
-      border: 1px solid var(--border-default);
-      padding: 2px 7px;
-      border-radius: 4px;
-    }
-
-    .report-card.active .metric-chip {
-      border-color: rgba(56, 189, 248, 0.35);
-      color: #e0f2fe;
-    }
-
-    .repro-row {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      margin-top: 8px;
-      padding-top: 7px;
-      border-top: 1px dashed rgba(71, 85, 105, 0.55);
-      min-width: 0;
-    }
-
-    .ver-badge {
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
       flex-shrink: 0;
+    }
+    .dot-overview { background: linear-gradient(135deg, #38bdf8, #34d399); }
+    .dot-agent { background: #34d399; }
+    .dot-diff { background: #c084fc; }
+    .dot-audit { background: #38bdf8; }
+    .dot-multidomain { background: #fbbf24; }
+    .dot-stability { background: #2dd4bf; }
+
+    .nav-item-sub {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      padding-left: 14px;
+      line-height: 1.4;
+    }
+
+    .nav-item.active .nav-item-sub {
+      color: var(--text-secondary);
+    }
+
+    .nav-badge {
       font-size: 10px;
       font-weight: 700;
-      font-family: var(--font-mono);
-      color: var(--accent-cyan);
-      background: rgba(56, 189, 248, 0.1);
-      border: 1px solid rgba(56, 189, 248, 0.32);
-      padding: 1px 5px;
-      border-radius: 4px;
-    }
-
-    .repro-cmd {
-      flex: 1;
-      min-width: 0;
-      font-size: 10.5px;
-      font-family: var(--font-mono);
-      color: var(--text-muted);
-      background: rgba(15, 23, 42, 0.72);
-      border: 1px solid rgba(51, 65, 85, 0.8);
       padding: 1px 6px;
-      border-radius: 4px;
-      white-space: nowrap;
-      overflow: hidden;
-      text-overflow: ellipsis;
-    }
-
-    .card-note {
-      margin-top: 7px;
-      padding: 6px 8px;
-      border-radius: 5px;
-      font-size: 11px;
-      line-height: 1.45;
-      color: #fde68a;
-      background: rgba(245, 158, 11, 0.1);
-      border: 1px solid rgba(245, 158, 11, 0.3);
+      border-radius: 999px;
+      color: #34d399;
+      background: rgba(16, 185, 129, 0.16);
+      border: 1px solid rgba(52, 211, 153, 0.38);
+      flex-shrink: 0;
     }
 
     .sidebar-footer {
@@ -437,14 +335,353 @@
       border-radius: 4px;
     }
 
-    /* Viewer pane */
-    .viewer-pane {
+    /* Main right pane */
+    .main-pane {
       flex: 1;
       display: flex;
       flex-direction: column;
       min-width: 0;
       min-height: 0;
       background: var(--bg-canvas);
+      position: relative;
+    }
+
+    /* Overview Stage (Default landing for first-time judges) */
+    .overview-stage {
+      flex: 1;
+      overflow-y: auto;
+      padding: 28px 32px 36px;
+    }
+
+    .overview-inner {
+      max-width: 980px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 24px;
+    }
+
+    .hero-card {
+      background: linear-gradient(145deg, rgba(17, 28, 51, 0.96), rgba(23, 42, 69, 0.82));
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      border-radius: 16px;
+      padding: 26px 28px;
+      box-shadow: 0 12px 36px rgba(2, 6, 23, 0.35);
+    }
+
+    .hero-eyebrow {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--accent-cyan);
+      margin-bottom: 10px;
+    }
+
+    .hero-title {
+      font-size: 24px;
+      font-weight: 800;
+      line-height: 1.3;
+      color: var(--text-primary);
+      margin-bottom: 10px;
+      letter-spacing: -0.2px;
+    }
+
+    .hero-desc {
+      font-size: 14px;
+      color: var(--text-secondary);
+      line-height: 1.75;
+      max-width: 820px;
+      margin-bottom: 18px;
+    }
+
+    .hero-desc strong {
+      color: var(--text-primary);
+    }
+
+    .hero-stats {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 20px;
+    }
+
+    .stat-pill {
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 11px;
+      border-radius: 999px;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid var(--border-default);
+      color: var(--text-secondary);
+    }
+
+    .stat-pill em {
+      font-style: normal;
+      color: var(--accent-cyan);
+      font-family: var(--font-mono);
+      margin-right: 3px;
+    }
+
+    .hero-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      padding: 9px 16px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 700;
+      color: #082f49;
+      background: linear-gradient(135deg, #38bdf8, #34d399);
+      border: none;
+      text-decoration: none;
+      cursor: pointer;
+      font-family: inherit;
+      transition: filter 0.15s ease, transform 0.1s ease;
+      white-space: nowrap;
+    }
+
+    .btn-primary:hover {
+      filter: brightness(1.08);
+      transform: translateY(-1px);
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 14px;
+      border-radius: 8px;
+      font-size: 13px;
+      font-weight: 600;
+      color: var(--text-primary);
+      background: rgba(30, 41, 59, 0.9);
+      border: 1px solid var(--border-strong);
+      cursor: pointer;
+      font-family: inherit;
+      text-decoration: none;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .btn-secondary:hover {
+      border-color: var(--accent-cyan);
+      background: var(--bg-card-hover);
+    }
+
+    .section-head {
+      display: flex;
+      align-items: baseline;
+      justify-content: space-between;
+      gap: 12px;
+      margin-bottom: 12px;
+    }
+
+    .section-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .section-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    /* 4-step workflow grid */
+    .flow-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+    }
+
+    .flow-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-default);
+      border-radius: 12px;
+      padding: 15px 15px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+    }
+
+    .flow-step-num {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent-cyan);
+    }
+
+    .flow-card-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .flow-card-desc {
+      font-size: 12px;
+      color: var(--text-secondary);
+      line-height: 1.55;
+    }
+
+    /* 3-card quick tour for judges */
+    .tour-grid {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 14px;
+    }
+
+    .tour-card {
+      text-align: left;
+      background: var(--bg-card);
+      border: 1px solid var(--border-default);
+      border-radius: 12px;
+      padding: 16px 17px;
+      cursor: pointer;
+      color: inherit;
+      font-family: inherit;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      transition: transform 0.14s ease, border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .tour-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--accent-cyan);
+      background: var(--bg-card-hover);
+    }
+
+    .tour-tag {
+      align-self: flex-start;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 5px;
+    }
+
+    .tour-tag.agent {
+      color: #34d399;
+      background: rgba(16, 185, 129, 0.15);
+      border: 1px solid rgba(52, 211, 153, 0.4);
+    }
+
+    .tour-tag.audit {
+      color: #38bdf8;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.38);
+    }
+
+    .tour-tag.diff {
+      color: #c084fc;
+      background: rgba(168, 85, 247, 0.15);
+      border: 1px solid rgba(192, 132, 252, 0.4);
+    }
+
+    .tour-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--text-primary);
+      line-height: 1.35;
+    }
+
+    .tour-desc {
+      font-size: 12.5px;
+      color: var(--text-secondary);
+      line-height: 1.55;
+      flex: 1;
+    }
+
+    .tour-cta {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--accent-cyan);
+      margin-top: 4px;
+    }
+
+    /* Quick try footer banner */
+    .quicktry-bar {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-default);
+      border-radius: 12px;
+      padding: 15px 18px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+
+    .quicktry-left {
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .quicktry-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .quicktry-sub {
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .cmd-copy-box {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      background: rgba(15, 23, 42, 0.85);
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      padding: 6px 8px 6px 12px;
+    }
+
+    .cmd-copy-box code {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      color: var(--accent-emerald-light);
+      white-space: nowrap;
+    }
+
+    .copy-btn {
+      padding: 4px 10px;
+      border-radius: 5px;
+      border: 1px solid var(--border-default);
+      background: var(--bg-card);
+      color: var(--text-secondary);
+      font-size: 11.5px;
+      font-weight: 600;
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .copy-btn:hover {
+      border-color: var(--accent-cyan);
+      color: var(--text-primary);
+    }
+
+    /* Report Viewer Stage */
+    .report-stage {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+    }
+
+    .hidden {
+      display: none !important;
     }
 
     .viewer-toolbar {
@@ -454,7 +691,7 @@
       justify-content: space-between;
       gap: 12px;
       padding: 10px 16px;
-      background: rgba(17, 28, 51, 0.72);
+      background: rgba(17, 28, 51, 0.78);
       border-bottom: 1px solid var(--border-default);
       flex-wrap: wrap;
     }
@@ -462,9 +699,29 @@
     .viewer-meta {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 9px;
       min-width: 0;
       flex-wrap: wrap;
+    }
+
+    .back-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      padding: 5px 10px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      background: var(--bg-card);
+      border: 1px solid var(--border-default);
+      cursor: pointer;
+      font-family: inherit;
+    }
+
+    .back-btn:hover {
+      color: var(--text-primary);
+      border-color: var(--accent-cyan);
     }
 
     .viewer-title {
@@ -473,13 +730,14 @@
       color: var(--text-primary);
     }
 
-    .viewer-file {
-      font-size: 11.5px;
+    .ver-pill {
+      font-size: 11px;
+      font-weight: 700;
       font-family: var(--font-mono);
       color: var(--accent-cyan);
-      background: rgba(56, 189, 248, 0.1);
-      border: 1px solid rgba(56, 189, 248, 0.3);
-      padding: 2px 8px;
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+      padding: 2px 7px;
       border-radius: 5px;
     }
 
@@ -490,46 +748,10 @@
       flex-shrink: 0;
     }
 
-    .btn-secondary {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      padding: 6px 10px;
-      border-radius: var(--radius-sm);
+    .btn-sm {
+      padding: 6px 11px;
       font-size: 12px;
-      font-weight: 500;
-      color: var(--text-secondary);
-      background: var(--bg-card);
-      border: 1px solid var(--border-default);
-      cursor: pointer;
-      font-family: inherit;
-      transition: border-color 0.15s ease, color 0.15s ease;
-    }
-
-    .btn-secondary:hover {
-      color: var(--text-primary);
-      border-color: var(--border-strong);
-    }
-
-    .btn-primary {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      padding: 6px 13px;
-      border-radius: var(--radius-sm);
-      font-size: 12.5px;
-      font-weight: 600;
-      color: #082f49;
-      background: linear-gradient(135deg, #38bdf8, #34d399);
-      border: none;
-      text-decoration: none;
-      cursor: pointer;
-      transition: filter 0.15s ease, transform 0.1s ease;
-      white-space: nowrap;
-    }
-
-    .btn-primary:hover {
-      filter: brightness(1.08);
+      border-radius: 6px;
     }
 
     .hint-bar {
@@ -539,7 +761,7 @@
       justify-content: space-between;
       gap: 12px;
       padding: 7px 16px;
-      background: rgba(15, 23, 42, 0.9);
+      background: rgba(15, 23, 42, 0.92);
       border-bottom: 1px solid var(--border-subtle);
       font-size: 12px;
       color: var(--text-secondary);
@@ -560,16 +782,32 @@
       flex-shrink: 0;
     }
 
-    .hint-kbd {
+    .repro-inline {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       font-size: 11px;
       color: var(--text-muted);
+    }
+
+    .repro-inline code {
       font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--text-secondary);
+      background: rgba(30, 41, 59, 0.85);
+      border: 1px solid var(--border-default);
+      padding: 2px 7px;
+      border-radius: 4px;
+      max-width: 380px;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
     }
 
     .iframe-stage {
       position: relative;
       flex: 1;
-      min-height: 520px;
+      min-height: 500px;
       background: #0b1220;
     }
 
@@ -614,8 +852,17 @@
       to { transform: rotate(360deg); }
     }
 
-    /* Responsive layout */
-    @media (max-width: 980px) {
+    /* Responsive */
+    @media (max-width: 1080px) {
+      .flow-grid {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .tour-grid {
+        grid-template-columns: 1fr;
+      }
+    }
+
+    @media (max-width: 900px) {
       .topbar {
         flex-direction: column;
         align-items: flex-start;
@@ -638,26 +885,34 @@
         border-bottom: 1px solid var(--border-default);
       }
 
-      .card-list {
+      .sidebar-scroll {
         flex-direction: row;
         overflow-x: auto;
         overflow-y: hidden;
         padding: 10px 12px;
+        gap: 8px;
       }
 
-      .report-card {
-        min-width: 280px;
-        max-width: 310px;
+      .nav-section-label, .sidebar-footer {
+        display: none;
+      }
+
+      .nav-item {
+        min-width: 210px;
         flex-shrink: 0;
       }
 
-      .sidebar-footer {
-        display: none;
+      .overview-stage {
+        padding: 18px 16px 28px;
+      }
+
+      .flow-grid {
+        grid-template-columns: 1fr;
       }
 
       .iframe-stage {
         height: 75vh;
-        min-height: 540px;
+        min-height: 520px;
       }
     }
   </style>
@@ -672,10 +927,10 @@
       </div>
       <div class="brand-text">
         <div class="brand-title-row">
-          <h1 class="brand-title">清平调 · 在线交互报告展厅</h1>
+          <h1 class="brand-title">清平调 · 在线交互体验展厅</h1>
           <span class="contest-pill">#嘉立创EDA AI生态热身赛</span>
         </div>
-        <p class="brand-subtitle">QingPingDiao v1.2.5 · 无需安装，浏览器直连体验真实 ngspice-47 离线 HTML+SVG 仿真与体检报告</p>
+        <p class="brand-subtitle">面向嘉立创EDA专业版的 AI 电路仿真与自动调优 Agent · 零安装直观体验</p>
       </div>
     </div>
 
@@ -692,59 +947,153 @@
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
         嘉立创扩展广场
       </a>
-      <a class="nav-link" href="https://b23.tv/tFArPND" target="_blank" rel="noopener noreferrer">
+      <a class="nav-link" href="https://v.douyin.com/NoD0SKisdw4/" target="_blank" rel="noopener noreferrer">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
-        B站演示
+        抖音演示
       </a>
     </nav>
   </header>
 
   <main class="workspace">
-    <aside class="sidebar" aria-label="交互报告列表">
-      <div class="sidebar-header">
-        <span class="sidebar-heading">实测交互报告目录</span>
-        <span class="report-count" id="report-count">加载中</span>
-      </div>
-
-      <div class="card-list" id="card-list" role="tablist" aria-label="选择要查看的仿真报告"></div>
-
+    <aside class="sidebar" aria-label="展厅导航目录">
+      <div class="sidebar-scroll" id="sidebar-nav" role="tablist" aria-label="切换项目导览或交互报告"></div>
       <div class="sidebar-footer">
         <span>零 Mock · 零 CDN · 真物理仿真</span>
-        <code>qpd demo</code>
+        <code>v1.2.5</code>
       </div>
     </aside>
 
-    <section class="viewer-pane" aria-label="报告实时预览区">
-      <div class="viewer-toolbar">
-        <div class="viewer-meta">
-          <span class="viewer-title" id="viewer-title">—</span>
-          <span class="viewer-file" id="viewer-file">—</span>
-        </div>
-        <div class="viewer-actions">
-          <button type="button" class="btn-secondary" id="reload-btn" title="重新加载当前报告">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
-            重置视图
-          </button>
-          <a class="btn-primary" id="open-fullscreen" href="#" target="_blank" rel="noopener noreferrer">
-            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
-            新标签页全屏打开
-          </a>
+    <section class="main-pane" aria-label="内容展示区">
+      <!-- Default Landing Overview for Judges -->
+      <div class="overview-stage" id="overview-stage">
+        <div class="overview-inner">
+          <div class="hero-card">
+            <div class="hero-eyebrow">AI Agent 赛道 · 10 秒看懂清平调（QingPingDiao）</div>
+            <h2 class="hero-title">让 AI 接入真实 SPICE 物理仿真，一键完成「电路体检 → 自动调优 → 改板复验」</h2>
+            <p class="hero-desc">
+              通用大模型直接看原理图容易“纸上谈兵”甚至编造参数。<strong>清平调</strong>深度对接 <strong>嘉立创 EDA 专业版（.epro2 / .eprj3）</strong> 与本地真实 <strong>ngspice-47</strong> 仿真引擎，让 AI Agent 能够自动定位电路隐患、按 E24 标准阻容寻优并原子写回原工程（100% 保留 PCB 走线与过孔），同步交付固件校准代码与立创贴片 BOM。
+            </p>
+            <div class="hero-stats">
+              <span class="stat-pill"><em>ngspice-47</em> 真实物理求解</span>
+              <span class="stat-pill"><em>385 器件</em> 立创开源大板实测</span>
+              <span class="stat-pill"><em>11 家</em> 全球大模型实测兼容</span>
+              <span class="stat-pill"><em>784 项</em> 自动化测试全绿</span>
+            </div>
+            <div class="hero-actions">
+              <button type="button" class="btn-primary" data-jump="agent_foc_replay">
+                ▶ 先看 AI Agent 自主修板实录
+              </button>
+              <button type="button" class="btn-secondary" data-jump="xm_power_kit_audit">
+                体验 385 器件交互式 SVG 拓扑报告
+              </button>
+              <a class="btn-secondary" href="https://v.douyin.com/NoD0SKisdw4/" target="_blank" rel="noopener noreferrer">
+                观看 3 分钟抖音真机演示
+              </a>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-head">
+              <h3 class="section-title">核心工作闭环：清平调能做什么？</h3>
+              <span class="section-sub">从工程解析到软硬件交付，全程本地离线真仿真</span>
+            </div>
+            <div class="flow-grid">
+              <div class="flow-card">
+                <span class="flow-step-num">STEP 01</span>
+                <div class="flow-card-title">直读嘉立创工程</div>
+                <p class="flow-card-desc">直接解析 .epro2 / .eprj3 原理图与 PCB，百器件大板自动隔离模拟子电路，屏蔽 MCU 数字引脚防止不收敛。</p>
+              </div>
+              <div class="flow-card">
+                <span class="flow-step-num">STEP 02</span>
+                <div class="flow-card-title">多维物理仿真体检</div>
+                <p class="flow-card-desc">一键运行 DC/AC/瞬态、85°C 分区结温、多轨 PDN 阻抗、EMI 与断环波特图，输出交互式 SVG 报告。</p>
+              </div>
+              <div class="flow-card">
+                <span class="flow-step-num">STEP 03</span>
+                <div class="flow-card-title">AI 自主寻优写回</div>
+                <p class="flow-card-desc">调用 17 项标准 MCP 工具按 E24 序列自动寻优，通过安全门禁后原子写回工程并重载复验。</p>
+              </div>
+              <div class="flow-card">
+                <span class="flow-step-num">STEP 04</span>
+                <div class="flow-card-title">软硬件同步交付</div>
+                <p class="flow-card-desc">自动生成改版前后对比报告、C/C++ 固件标定头文件 board_cal_patch.h 与立创基础库贴片 BOM。</p>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <div class="section-head">
+              <h3 class="section-title">评委推荐体验路线（点击卡片直接进入交互演示）</h3>
+              <span class="section-sub">左侧目录共收录 6 份真实离线报告，建议按以下 3 份快速体验</span>
+            </div>
+            <div class="tour-grid">
+              <button type="button" class="tour-card" data-jump="agent_foc_replay">
+                <span class="tour-tag agent">推荐第 1 站 · AI Agent 闭环</span>
+                <div class="tour-title">看 AI 如何 7 轮自主定位并修好 334 器件 FOC 大板</div>
+                <p class="tour-desc">逐帧回放 DeepSeek 真实调用轨迹：自动隔离 U10 采样级 → 发现 40A 满载饱和 → 寻优 R65（20k→16k）→ 回写复验 PASS。</p>
+                <span class="tour-cta">进入交互回放 →</span>
+              </button>
+
+              <button type="button" class="tour-card" data-jump="xm_power_kit_audit">
+                <span class="tour-tag audit">推荐第 2 站 · 交互式 SVG 拓扑</span>
+                <div class="tour-title">看 385 器件立创开源大板的一键全板主动体检</div>
+                <p class="tour-desc">打开报告滚动至拓扑图，鼠标悬停任意器件查看参数，点击网络连线实时高亮整条路径，自动给出立创 SMT 整改建议。</p>
+                <span class="tour-cta">进入交互报告 →</span>
+              </button>
+
+              <button type="button" class="tour-card" data-jump="demo_eco_diff">
+                <span class="tour-tag diff">推荐第 3 站 · 改版前后对比</span>
+                <div class="tour-title">看滤波器自动调优前后的波形与风险清零效果</div>
+                <p class="tour-desc">对应本机 qpd demo 一键闭环：LM358 滤波器 R1/R2 联合寻优后，通带尖峰骤降 94.3%（4.41 dB → 0.25 dB），高危风险归零。</p>
+                <span class="tour-cta">查看改版对比 →</span>
+              </button>
+            </div>
+          </div>
+
+          <div class="quicktry-bar">
+            <div class="quicktry-left">
+              <div class="quicktry-title">一核四端：CLI · 嘉立创扩展广场 .eext 插件 · 17 项 MCP 工具 · Agent Skill</div>
+              <div class="quicktry-sub">想要本机零克隆 10 秒复现全套闭环？在终端直接运行右侧命令（自动拉取环境并弹出离线中文报告）：</div>
+            </div>
+            <div class="cmd-copy-box">
+              <code id="demo-cmd">uvx --from qingpingdiao qpd demo</code>
+              <button type="button" class="copy-btn" id="copy-demo-btn">复制命令</button>
+            </div>
+          </div>
         </div>
       </div>
 
-      <div class="hint-bar">
-        <span class="hint-text">
-          <span class="hint-dot" aria-hidden="true"></span>
-          <span id="hint-message">支持：单步/自动播放 7 轮 8 步真实 DeepSeek Trace · 按阶段筛选 · 100% 离线零捏造</span>
-        </span>
-        <span class="hint-kbd">快捷键：↑ / ↓ 切换报告</span>
-      </div>
+      <!-- Report Iframe Viewer Stage -->
+      <div class="report-stage hidden" id="report-stage">
+        <div class="viewer-toolbar">
+          <div class="viewer-meta">
+            <button type="button" class="back-btn" id="back-overview-btn">← 返回导览</button>
+            <span class="viewer-title" id="viewer-title">—</span>
+            <span class="ver-pill" id="viewer-ver">—</span>
+          </div>
+          <div class="viewer-actions">
+            <button type="button" class="btn-secondary btn-sm" id="reload-btn" title="重新加载当前报告">重置视图</button>
+            <a class="btn-primary btn-sm" id="open-fullscreen" href="#" target="_blank" rel="noopener noreferrer">新标签页全屏打开 ↗</a>
+          </div>
+        </div>
 
-      <div class="iframe-stage">
-        <iframe id="report-frame" title="清平调交互式仿真报告" loading="eager"></iframe>
-        <div class="loading-overlay" id="loading-overlay" aria-live="polite">
-          <div class="spinner"></div>
-          <span>正在加载离线 SVG 交互报告…</span>
+        <div class="hint-bar">
+          <span class="hint-text">
+            <span class="hint-dot" aria-hidden="true"></span>
+            <span id="hint-message">—</span>
+          </span>
+          <span class="repro-inline">
+            <span>复现命令：</span>
+            <code id="viewer-repro" title="">—</code>
+          </span>
+        </div>
+
+        <div class="iframe-stage">
+          <iframe id="report-frame" title="清平调交互式仿真报告" loading="eager"></iframe>
+          <div class="loading-overlay" id="loading-overlay" aria-live="polite">
+            <div class="spinner"></div>
+            <span>正在加载离线交互报告…</span>
+          </div>
         </div>
       </div>
     </section>
@@ -754,139 +1103,95 @@
     const REPORTS = [
       {
         id: "agent_foc_replay",
+        group: "featured",
+        dotClass: "dot-agent",
+        badge: "必看",
+        shortTitle: "AI Agent 自主调优实录",
+        shortSub: "334 器件 FOC 大板 · 7 轮自主修好 R65",
         file: "reports/agent_foc_replay.html",
-        size: "43.1 KB",
         version: "v0.9.0 实录",
         repro: "qpd run foc_334p.epro2 --provider deepseek --models benchmarks/models.yaml",
-        hint: "支持：单步/自动播放 7 轮 8 步真实 DeepSeek Trace · 按阶段筛选 · 100% 离线零捏造（源自 v0.9.0 脱敏日志）",
-        typeLabel: "AI Agent 闭环实录",
-        typeClass: "type-agent",
-        scale: "334 器件 · 7 轮 / 8 步",
-        title: "DeepSeek 自主调优 STM32G4 FOC 大板闭环回放",
-        desc: "真实脱敏 Trace 逐帧回放：DeepSeek 自动隔离 U10 (47 器件/30 网络) → ngspice OP 诊断 IA 饱和 → E24 寻优 R65: 20k→16k → 原子回写 .epro2 复验 PASS + 导出固件头与立创基础库 BOM。",
-        metrics: ["7 轮 · 8 次 MCP 调用", "R65: 20k→16k (PASS)", "57.72s · 零捏造"]
-      },
-      {
-        id: "xm_power_kit_audit",
-        file: "reports/xm_power_kit_audit.html",
-        size: "324.4 KB",
-        version: "v1.2.5",
-        repro: "qpd audit xm_power_kit.epro2 --html xm_power_kit_audit.html",
-        hint: "支持：悬停器件看参数 · 点击网络高亮整条连线 · 100% 离线真 ngspice-47 生成",
-        typeLabel: "全板主动体检",
-        typeClass: "type-audit",
-        scale: "385 器件 · 254 网络",
-        title: "XM_POWER_KIT 四合一开源大板全板体检",
-        desc: "385 器件真实开源 .epro2 工程（数控电源/示波器/万用表/信号源），6/6 模块实测 PASS，含交互式 SVG 拓扑与 C1525 拓扑整改指引卡。",
-        metrics: ["6/6 模块 PASS", "0 致命 · 1 警告", "2600 走线 / 585 过孔"]
-      },
-      {
-        id: "xm_power_kit_multidomain",
-        file: "reports/xm_power_kit_multidomain.html",
-        size: "111.9 KB",
-        version: "v1.2.5",
-        repro: "qpd multidomain xm_power_kit.epro2 --ambient-c 85 --html xm_power_kit_multidomain.html",
-        hint: "支持：查看 85°C 分区结温、6 轨对数 PDN 阻抗（0 FAIL / 2 WARN / 4 PASS，最差 LDO_5V 424.7 mΩ @ 144.8 kHz）与开关节点 EMI FFT · 100% 离线真 ngspice-47 生成",
-        typeLabel: "多物理域热/PDN/EMI",
-        typeClass: "type-multidomain",
-        scale: "385 器件 · Ta=85°C",
-        title: "XM_POWER_KIT 85°C 结温 + 6 轨 PDN + EMI",
-        desc: "8/8 电源域热-电耦合收敛（145 耗散器件，总功耗 0.114 W），6 轨 PDN 阻抗扫描（0 FAIL / 2 WARN / 4 PASS，最差 LDO_5V 424.7 mΩ @ 144.8 kHz）与开关节点 EMI FFT。",
-        metrics: ["Max Tj 92.0°C (R130)", "6 轨 PDN · 峰 424.7 mΩ", "0 FAIL · 2 WARN · 4 PASS"]
-      },
-      {
-        id: "xm_power_kit_stability",
-        file: "reports/xm_power_kit_stability.html",
-        size: "16.6 KB",
-        version: "v1.2.5",
-        repro: "qpd stability xm_power_kit.epro2 --ic U25 --html xm_power_kit_stability.html",
-        hint: "支持：悬停器件看参数 · 点击网络高亮整条连线 · 100% 离线真 ngspice-47 生成",
-        typeLabel: "环路稳定性波特图",
-        typeClass: "type-stability",
-        scale: "U25 LMV321 运放",
-        title: "XM_POWER_KIT U25 1GH/1TF AC 断环波特图",
-        desc: "节点 $5N3156 经典 1GH/1TF AC 断环注入（1 Hz–10 MHz），开环增益 99.6 dB，稳定裕度充裕 PASS。",
-        metrics: ["PM = 90.0° (PASS)", "GM = ∞", "fc = 921 kHz"]
+        hint: "交互提示：点击「自动播放」或「下一步」逐帧查看 DeepSeek 7 轮 8 次 MCP 工具调用与复验 PASS",
+        title: "AI Agent 自主调优 STM32G4 FOC 大板闭环回放"
       },
       {
         id: "demo_eco_diff",
+        group: "featured",
+        dotClass: "dot-diff",
+        shortTitle: "一键调优改版前后对比",
+        shortSub: "qpd demo · 通带过冲降 94.3%，高危清零",
         file: "reports/demo_eco_diff.html",
-        size: "28.8 KB",
         version: "v1.2.5",
-        repro: "qpd demo",
-        hint: "支持：悬停器件看参数 · 点击网络高亮整条连线 · 100% 离线真 ngspice-47 生成",
-        typeLabel: "ECO 改版对比",
-        typeClass: "type-diff",
-        scale: "qpd demo 闭环",
-        title: "Sallen-Key 滤波器 E24 自动调优前后对比",
-        desc: "LM358 二阶滤波器 R1/R2 联合寻优与原子写回前后对比：通带尖峰骤降 94.3%，高危风险清零。",
-        metrics: ["fc 595→1005 Hz", "尖峰 -94.3% (0.25 dB)", "HIGH 1→0"]
+        repro: "uvx --from qingpingdiao qpd demo",
+        hint: "交互提示：对照查看 R1/R2 E24 寻优前后的频响曲线、器件改动表与风险清零结论",
+        title: "Sallen-Key 滤波器 E24 自动调优前后对比"
+      },
+      {
+        id: "xm_power_kit_audit",
+        group: "boards",
+        dotClass: "dot-audit",
+        shortTitle: "385 器件四合一电源全板体检",
+        shortSub: "交互式 SVG 拓扑 · 6/6 模块 PASS",
+        file: "reports/xm_power_kit_audit.html",
+        version: "v1.2.5",
+        repro: "qpd audit xm_power_kit.epro2 --html xm_power_kit_audit.html",
+        hint: "交互提示：向下滚动到 SVG 拓扑图 → 鼠标悬停器件查看参数 · 点击网络连线高亮整条路径",
+        title: "XM_POWER_KIT 四合一开源大板全板主动体检（385 器件）"
+      },
+      {
+        id: "xm_power_kit_multidomain",
+        group: "boards",
+        dotClass: "dot-multidomain",
+        shortTitle: "85°C 结温 + 6 轨 PDN + EMI",
+        shortSub: "0 FAIL / 2 WARN / 4 PASS · 最高 Tj 92°C",
+        file: "reports/xm_power_kit_multidomain.html",
+        version: "v1.2.5",
+        repro: "qpd multidomain xm_power_kit.epro2 --ambient-c 85 --html xm_power_kit_multidomain.html",
+        hint: "交互提示：查看 85°C 分区热-电耦合结温、6 轨对数 PDN 阻抗曲线与开关节点 EMI 频谱",
+        title: "XM_POWER_KIT 85°C 分区结温 + 6 轨 PDN + EMI 报告"
+      },
+      {
+        id: "xm_power_kit_stability",
+        group: "boards",
+        dotClass: "dot-stability",
+        shortTitle: "U25 运放环路稳定性波特图",
+        shortSub: "1GH/1TF AC 断环 · 相位裕度 90.0° PASS",
+        file: "reports/xm_power_kit_stability.html",
+        version: "v1.2.5",
+        repro: "qpd stability xm_power_kit.epro2 --ic U25 --html xm_power_kit_stability.html",
+        hint: "交互提示：查看经典 1GH/1TF AC 断环法实测幅频/相频波特图与穿越频率/相位裕度判定",
+        title: "XM_POWER_KIT U25 运放 1GH/1TF AC 断环波特图"
       },
       {
         id: "foc_334p_audit",
+        group: "boards",
+        dotClass: "dot-audit",
+        shortTitle: "326 器件 FOC 驱动板全板体检",
+        shortSub: "交互式 SVG 拓扑 · 检出 2 项高危与 EVA 漂移",
         file: "reports/foc_334p_audit.html",
-        size: "247.4 KB",
         version: "v1.2.5",
         repro: "qpd audit foc_334p.epro2 --html foc_334p_audit.html",
-        hint: "支持：悬停器件看参数 · 点击网络高亮整条连线 · 100% 离线真 ngspice-47 生成",
-        typeLabel: "全板主动体检",
-        typeClass: "type-audit",
-        scale: "326 器件 · 156 网络",
-        title: "STM32G4 FOC 电机驱动板全板体检与 EVA",
-        desc: "真实开源 FOC 驱动板（1751 走线 / 1742 过孔）6/6 模块仿真，检出 2 项高危（AC 尖峰 3.87 dB 与 C19 极值漂移 18.7%）。",
-        metrics: ["6/6 模块仿真", "检出 2 项 HIGH", "EVA 漂移 18.7% (C19)"]
+        hint: "交互提示：向下滚动到 SVG 拓扑图 → 悬停查看高危器件与 18.7% EVA 极值容差漂移定位",
+        title: "STM32G4 FOC 电机驱动板全板体检与 EVA 分析（326 器件）"
       }
     ];
 
-    const cardListEl = document.getElementById("card-list");
-    const countEl = document.getElementById("report-count");
+    const sidebarNavEl = document.getElementById("sidebar-nav");
+    const overviewStageEl = document.getElementById("overview-stage");
+    const reportStageEl = document.getElementById("report-stage");
     const frameEl = document.getElementById("report-frame");
     const titleEl = document.getElementById("viewer-title");
-    const fileEl = document.getElementById("viewer-file");
+    const verEl = document.getElementById("viewer-ver");
+    const reproEl = document.getElementById("viewer-repro");
     const fullscreenEl = document.getElementById("open-fullscreen");
     const reloadBtn = document.getElementById("reload-btn");
+    const backBtn = document.getElementById("back-overview-btn");
     const loadingEl = document.getElementById("loading-overlay");
     const hintMsgEl = document.getElementById("hint-message");
+    const copyDemoBtn = document.getElementById("copy-demo-btn");
+    const demoCmdEl = document.getElementById("demo-cmd");
 
-    let activeIndex = 0;
-
-    function renderCards() {
-      countEl.textContent = REPORTS.length + " 份真机报告";
-      cardListEl.innerHTML = "";
-      REPORTS.forEach((item, idx) => {
-        const btn = document.createElement("button");
-        btn.type = "button";
-        btn.className = "report-card" + (idx === activeIndex ? " active" : "");
-        btn.setAttribute("role", "tab");
-        btn.setAttribute("aria-selected", idx === activeIndex ? "true" : "false");
-        btn.dataset.index = String(idx);
-
-        const metricsHtml = item.metrics
-          .map((m) => '<span class="metric-chip">' + escapeHtml(m) + "</span>")
-          .join("");
-
-        const noteHtml = item.note
-          ? '<div class="card-note">' + escapeHtml(item.note) + "</div>"
-          : "";
-
-        btn.innerHTML =
-          '<div class="card-top">' +
-            '<span class="type-badge ' + item.typeClass + '">' + escapeHtml(item.typeLabel) + "</span>" +
-            '<span class="scale-tag">' + escapeHtml(item.scale) + "</span>" +
-          "</div>" +
-          '<div class="card-title">' + escapeHtml(item.title) + "</div>" +
-          '<div class="card-desc">' + escapeHtml(item.desc) + "</div>" +
-          '<div class="metrics-row">' + metricsHtml + "</div>" +
-          noteHtml +
-          '<div class="repro-row">' +
-            '<span class="ver-badge">' + escapeHtml(item.version || "v1.2.5") + "</span>" +
-            '<code class="repro-cmd" title="' + escapeHtml(item.repro || "") + '">' + escapeHtml(item.repro || "") + "</code>" +
-          "</div>";
-
-        btn.addEventListener("click", () => selectReport(idx, true));
-        cardListEl.appendChild(btn);
-      });
-    }
+    let activeId = "overview";
 
     function escapeHtml(str) {
       return String(str)
@@ -896,64 +1201,119 @@
         .replace(/"/g, "&quot;");
     }
 
-    function selectReport(idx, updateHash) {
-      if (idx < 0 || idx >= REPORTS.length) return;
-      activeIndex = idx;
-      const item = REPORTS[idx];
+    function buildNavItem(id, title, sub, dotClass, extraClass, badgeText) {
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "nav-item" + (extraClass ? " " + extraClass : "") + (activeId === id ? " active" : "");
+      btn.setAttribute("role", "tab");
+      btn.setAttribute("aria-selected", activeId === id ? "true" : "false");
+      btn.dataset.id = id;
+      btn.innerHTML =
+        '<div class="nav-item-top">' +
+          '<span class="nav-item-title"><span class="dot ' + dotClass + '"></span>' + escapeHtml(title) + "</span>" +
+          (badgeText ? '<span class="nav-badge">' + escapeHtml(badgeText) + "</span>" : "") +
+        "</div>" +
+        '<div class="nav-item-sub">' + escapeHtml(sub) + "</div>";
+      btn.addEventListener("click", () => selectView(id, true));
+      return btn;
+    }
 
-      document.querySelectorAll(".report-card").forEach((el, i) => {
-        const isActive = i === idx;
+    function renderSidebar() {
+      sidebarNavEl.innerHTML = "";
+      sidebarNavEl.appendChild(
+        buildNavItem("overview", "项目导览 · 10 秒看懂", "功能闭环介绍与推荐体验路线", "dot-overview", "overview-item", "首页")
+      );
+
+      const lbl1 = document.createElement("div");
+      lbl1.className = "nav-section-label";
+      lbl1.textContent = "核心闭环演示（推荐先看）";
+      sidebarNavEl.appendChild(lbl1);
+
+      REPORTS.filter((r) => r.group === "featured").forEach((r) => {
+        sidebarNavEl.appendChild(buildNavItem(r.id, r.shortTitle, r.shortSub, r.dotClass, "", r.badge));
+      });
+
+      const lbl2 = document.createElement("div");
+      lbl2.className = "nav-section-label";
+      lbl2.textContent = "百器件真实开源板实测";
+      sidebarNavEl.appendChild(lbl2);
+
+      REPORTS.filter((r) => r.group === "boards").forEach((r) => {
+        sidebarNavEl.appendChild(buildNavItem(r.id, r.shortTitle, r.shortSub, r.dotClass, "", r.badge));
+      });
+    }
+
+    function selectView(id, updateHash) {
+      const item = REPORTS.find((r) => r.id === id);
+      activeId = item ? item.id : "overview";
+
+      sidebarNavEl.querySelectorAll(".nav-item").forEach((el) => {
+        const isActive = el.dataset.id === activeId;
         el.classList.toggle("active", isActive);
         el.setAttribute("aria-selected", isActive ? "true" : "false");
       });
 
-      titleEl.textContent = item.title;
-      fileEl.textContent = item.file.replace(/^reports\//, "") + (item.size ? " · " + item.size : "");
-      fullscreenEl.href = item.file;
-      if (hintMsgEl && item.hint) {
+      if (!item) {
+        overviewStageEl.classList.remove("hidden");
+        reportStageEl.classList.add("hidden");
+      } else {
+        overviewStageEl.classList.add("hidden");
+        reportStageEl.classList.remove("hidden");
+        titleEl.textContent = item.title;
+        verEl.textContent = item.version;
+        reproEl.textContent = item.repro;
+        reproEl.title = item.repro;
+        fullscreenEl.href = item.file;
         hintMsgEl.textContent = item.hint;
+        loadingEl.classList.add("visible");
+        frameEl.src = item.file;
       }
 
-      loadingEl.classList.add("visible");
-      frameEl.src = item.file;
-
-      if (updateHash && window.location.hash !== "#" + item.id) {
-        try {
-          history.replaceState(null, "", "#" + item.id);
-        } catch (_) {
-          window.location.hash = item.id;
+      if (updateHash) {
+        const targetHash = activeId === "overview" ? "" : "#" + activeId;
+        if (window.location.hash !== targetHash) {
+          try {
+            history.replaceState(null, "", targetHash || window.location.pathname + window.location.search);
+          } catch (_) {
+            if (targetHash) window.location.hash = targetHash;
+          }
         }
       }
     }
+
+    document.querySelectorAll("[data-jump]").forEach((btn) => {
+      btn.addEventListener("click", () => selectView(btn.dataset.jump, true));
+    });
+
+    backBtn.addEventListener("click", () => selectView("overview", true));
 
     frameEl.addEventListener("load", () => {
       loadingEl.classList.remove("visible");
     });
 
     reloadBtn.addEventListener("click", () => {
-      const item = REPORTS[activeIndex];
+      const item = REPORTS.find((r) => r.id === activeId);
       if (!item) return;
       loadingEl.classList.add("visible");
       frameEl.src = item.file;
     });
 
-    document.addEventListener("keydown", (e) => {
-      if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
-      if (e.key === "ArrowDown" || e.key === "ArrowRight") {
-        e.preventDefault();
-        selectReport((activeIndex + 1) % REPORTS.length, true);
-      } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
-        e.preventDefault();
-        selectReport((activeIndex - 1 + REPORTS.length) % REPORTS.length, true);
+    copyDemoBtn.addEventListener("click", () => {
+      const txt = demoCmdEl.textContent.trim();
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(txt).then(() => {
+          copyDemoBtn.textContent = "已复制 ✓";
+          setTimeout(() => { copyDemoBtn.textContent = "复制命令"; }, 1800);
+        }).catch(() => {});
       }
     });
 
     function initFromHash() {
       const hashId = window.location.hash.replace(/^#/, "");
-      const foundIdx = REPORTS.findIndex((r) => r.id === hashId);
-      activeIndex = foundIdx >= 0 ? foundIdx : 0;
-      renderCards();
-      selectReport(activeIndex, false);
+      const found = REPORTS.find((r) => r.id === hashId);
+      activeId = found ? found.id : "overview";
+      renderSidebar();
+      selectView(activeId, false);
     }
 
     window.addEventListener("hashchange", initFromHash);
