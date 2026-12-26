@@ -49,9 +49,32 @@
       display: flex;
       flex-direction: column;
       min-height: 100vh;
+      background-color: #0b1120;
       background-image:
-        radial-gradient(ellipse 80% 45% at 15% -10%, rgba(56, 189, 248, 0.12), transparent 60%),
-        radial-gradient(ellipse 60% 40% at 85% -10%, rgba(16, 185, 129, 0.08), transparent 60%);
+        radial-gradient(ellipse 75% 45% at 15% -10%, rgba(56, 189, 248, 0.16), transparent 60%),
+        radial-gradient(ellipse 65% 40% at 88% -8%, rgba(16, 185, 129, 0.12), transparent 60%),
+        radial-gradient(circle at 1px 1px, rgba(148, 163, 184, 0.08) 1px, transparent 0);
+      background-size: 100% 100%, 100% 100%, 26px 26px;
+    }
+
+    #bg-particles {
+      position: fixed;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      pointer-events: none;
+      z-index: 0;
+      opacity: 0.92;
+      transition: opacity 0.35s ease;
+    }
+
+    #bg-particles.dimmed {
+      opacity: 0.18;
+    }
+
+    .topbar, .workspace {
+      position: relative;
+      z-index: 1;
     }
 
     /* Header */
@@ -127,7 +150,13 @@
       height: 6px;
       border-radius: 50%;
       background: var(--accent-emerald-light);
-      box-shadow: 0 0 6px var(--accent-emerald);
+      box-shadow: 0 0 8px var(--accent-emerald);
+      animation: pulseGlow 2.4s ease-in-out infinite;
+    }
+
+    @keyframes pulseGlow {
+      0%, 100% { opacity: 1; transform: scale(1); }
+      50% { opacity: 0.45; transform: scale(0.82); }
     }
 
     .brand-subtitle {
@@ -188,8 +217,9 @@
       flex-shrink: 0;
       display: flex;
       flex-direction: column;
-      background: var(--bg-panel);
-      border-right: 1px solid var(--border-default);
+      background: rgba(15, 23, 42, 0.78);
+      backdrop-filter: blur(12px);
+      border-right: 1px solid rgba(51, 65, 85, 0.78);
       min-height: 0;
     }
 
@@ -342,7 +372,7 @@
       flex-direction: column;
       min-width: 0;
       min-height: 0;
-      background: var(--bg-canvas);
+      background: transparent;
       position: relative;
     }
 
@@ -350,7 +380,7 @@
     .overview-stage {
       flex: 1;
       overflow-y: auto;
-      padding: 28px 32px 36px;
+      padding: 26px 32px 36px;
     }
 
     .overview-inner {
@@ -358,15 +388,43 @@
       margin: 0 auto;
       display: flex;
       flex-direction: column;
-      gap: 24px;
+      gap: 22px;
     }
 
     .hero-card {
-      background: linear-gradient(145deg, rgba(17, 28, 51, 0.96), rgba(23, 42, 69, 0.82));
-      border: 1px solid rgba(56, 189, 248, 0.35);
+      position: relative;
+      overflow: hidden;
+      background: linear-gradient(140deg, rgba(15, 27, 50, 0.88), rgba(20, 39, 68, 0.78));
+      backdrop-filter: blur(14px);
+      border: 1px solid rgba(56, 189, 248, 0.36);
       border-radius: 16px;
       padding: 26px 28px;
-      box-shadow: 0 12px 36px rgba(2, 6, 23, 0.35);
+      box-shadow:
+        0 14px 40px rgba(2, 6, 23, 0.45),
+        inset 0 1px 0 rgba(148, 163, 184, 0.14);
+    }
+
+    .hero-card::before {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 2px;
+      background: linear-gradient(90deg, transparent 5%, #38bdf8 35%, #34d399 68%, transparent 95%);
+      opacity: 0.9;
+    }
+
+    .hero-card::after {
+      content: "";
+      position: absolute;
+      right: -80px;
+      top: -90px;
+      width: 280px;
+      height: 280px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(56, 189, 248, 0.16), rgba(16, 185, 129, 0.06) 45%, transparent 70%);
+      pointer-events: none;
     }
 
     .hero-eyebrow {
@@ -377,15 +435,24 @@
       font-weight: 600;
       color: var(--accent-cyan);
       margin-bottom: 10px;
+      position: relative;
     }
 
     .hero-title {
       font-size: 24px;
       font-weight: 800;
-      line-height: 1.3;
+      line-height: 1.32;
       color: var(--text-primary);
       margin-bottom: 10px;
       letter-spacing: -0.2px;
+      position: relative;
+    }
+
+    .hero-title .hl-grad {
+      background: linear-gradient(90deg, #7dd3fc 0%, #34d399 100%);
+      -webkit-background-clip: text;
+      background-clip: text;
+      color: transparent;
     }
 
     .hero-desc {
@@ -435,23 +502,25 @@
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      padding: 9px 16px;
+      padding: 9px 17px;
       border-radius: 8px;
       font-size: 13px;
       font-weight: 700;
-      color: #082f49;
+      color: #06283d;
       background: linear-gradient(135deg, #38bdf8, #34d399);
       border: none;
       text-decoration: none;
       cursor: pointer;
       font-family: inherit;
-      transition: filter 0.15s ease, transform 0.1s ease;
+      box-shadow: 0 4px 18px rgba(56, 189, 248, 0.28);
+      transition: filter 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
       white-space: nowrap;
     }
 
     .btn-primary:hover {
       filter: brightness(1.08);
       transform: translateY(-1px);
+      box-shadow: 0 6px 24px rgba(56, 189, 248, 0.42);
     }
 
     .btn-secondary {
@@ -504,13 +573,29 @@
     }
 
     .flow-card {
-      background: var(--bg-panel);
-      border: 1px solid var(--border-default);
+      position: relative;
+      background: rgba(17, 28, 51, 0.78);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(51, 65, 85, 0.85);
       border-radius: 12px;
       padding: 15px 15px 16px;
       display: flex;
       flex-direction: column;
-      gap: 6px;
+      gap: 7px;
+      transition: border-color 0.2s ease, transform 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .flow-card:hover {
+      border-color: rgba(56, 189, 248, 0.48);
+      transform: translateY(-2px);
+      box-shadow: 0 8px 24px rgba(2, 6, 23, 0.35);
+    }
+
+    .flow-card-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
     }
 
     .flow-step-num {
@@ -519,6 +604,20 @@
       font-weight: 700;
       color: var(--accent-cyan);
     }
+
+    .flow-icon {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      display: grid;
+      place-items: center;
+      border: 1px solid transparent;
+    }
+
+    .flow-icon.c1 { color: #38bdf8; background: rgba(56, 189, 248, 0.12); border-color: rgba(56, 189, 248, 0.28); }
+    .flow-icon.c2 { color: #fbbf24; background: rgba(245, 158, 11, 0.12); border-color: rgba(245, 158, 11, 0.28); }
+    .flow-icon.c3 { color: #34d399; background: rgba(16, 185, 129, 0.12); border-color: rgba(16, 185, 129, 0.28); }
+    .flow-icon.c4 { color: #c084fc; background: rgba(168, 85, 247, 0.12); border-color: rgba(168, 85, 247, 0.28); }
 
     .flow-card-title {
       font-size: 14px;
@@ -540,24 +639,42 @@
     }
 
     .tour-card {
+      position: relative;
+      overflow: hidden;
       text-align: left;
-      background: var(--bg-card);
-      border: 1px solid var(--border-default);
-      border-radius: 12px;
-      padding: 16px 17px;
+      background: rgba(25, 37, 58, 0.82);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(71, 85, 105, 0.72);
+      border-radius: 13px;
+      padding: 17px 18px;
       cursor: pointer;
       color: inherit;
       font-family: inherit;
       display: flex;
       flex-direction: column;
       gap: 8px;
-      transition: transform 0.14s ease, border-color 0.15s ease, background-color 0.15s ease;
+      transition: transform 0.18s ease, border-color 0.2s ease, background-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .tour-card::before {
+      content: "";
+      position: absolute;
+      inset: 0;
+      background: radial-gradient(240px circle at var(--mx, 50%) var(--my, 0%), rgba(56, 189, 248, 0.14), transparent 70%);
+      opacity: 0;
+      transition: opacity 0.25s ease;
+      pointer-events: none;
+    }
+
+    .tour-card:hover::before {
+      opacity: 1;
     }
 
     .tour-card:hover {
-      transform: translateY(-2px);
-      border-color: var(--accent-cyan);
-      background: var(--bg-card-hover);
+      transform: translateY(-3px);
+      border-color: rgba(56, 189, 248, 0.65);
+      background: rgba(30, 46, 72, 0.9);
+      box-shadow: 0 12px 30px rgba(2, 6, 23, 0.45), 0 0 0 1px rgba(56, 189, 248, 0.18);
     }
 
     .tour-tag {
@@ -609,8 +726,9 @@
 
     /* Quick try footer banner */
     .quicktry-bar {
-      background: var(--bg-panel);
-      border: 1px solid var(--border-default);
+      background: rgba(17, 28, 51, 0.8);
+      backdrop-filter: blur(10px);
+      border: 1px solid rgba(51, 65, 85, 0.85);
       border-radius: 12px;
       padding: 15px 18px;
       display: flex;
@@ -918,6 +1036,7 @@
   </style>
 </head>
 <body>
+  <canvas id="bg-particles" aria-hidden="true"></canvas>
   <header class="topbar">
     <div class="brand-group">
       <div class="brand-logo" aria-hidden="true">
@@ -969,7 +1088,7 @@
         <div class="overview-inner">
           <div class="hero-card">
             <div class="hero-eyebrow">AI Agent 赛道 · 10 秒看懂清平调（QingPingDiao）</div>
-            <h2 class="hero-title">让 AI 接入真实 SPICE 物理仿真，一键完成「电路体检 → 自动调优 → 改板复验」</h2>
+            <h2 class="hero-title">让 AI 接入真实 SPICE 物理仿真，一键完成<span class="hl-grad">「电路体检 → 自动调优 → 改板复验」</span></h2>
             <p class="hero-desc">
               通用大模型直接看原理图容易“纸上谈兵”甚至编造参数。<strong>清平调</strong>深度对接 <strong>嘉立创 EDA 专业版（.epro2 / .eprj3）</strong> 与本地真实 <strong>ngspice-47</strong> 仿真引擎，让 AI Agent 能够自动定位电路隐患、按 E24 标准阻容寻优并原子写回原工程（100% 保留 PCB 走线与过孔），同步交付固件校准代码与立创贴片 BOM。
             </p>
@@ -999,22 +1118,34 @@
             </div>
             <div class="flow-grid">
               <div class="flow-card">
-                <span class="flow-step-num">STEP 01</span>
+                <div class="flow-card-head">
+                  <span class="flow-step-num">STEP 01</span>
+                  <span class="flow-icon c1" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/></svg></span>
+                </div>
                 <div class="flow-card-title">直读嘉立创工程</div>
                 <p class="flow-card-desc">直接解析 .epro2 / .eprj3 原理图与 PCB，百器件大板自动隔离模拟子电路，屏蔽 MCU 数字引脚防止不收敛。</p>
               </div>
               <div class="flow-card">
-                <span class="flow-step-num">STEP 02</span>
+                <div class="flow-card-head">
+                  <span class="flow-step-num">STEP 02</span>
+                  <span class="flow-icon c2" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg></span>
+                </div>
                 <div class="flow-card-title">多维物理仿真体检</div>
                 <p class="flow-card-desc">一键运行 DC/AC/瞬态、85°C 分区结温、多轨 PDN 阻抗、EMI 与断环波特图，输出交互式 SVG 报告。</p>
               </div>
               <div class="flow-card">
-                <span class="flow-step-num">STEP 03</span>
+                <div class="flow-card-head">
+                  <span class="flow-step-num">STEP 03</span>
+                  <span class="flow-icon c3" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg></span>
+                </div>
                 <div class="flow-card-title">AI 自主寻优写回</div>
                 <p class="flow-card-desc">调用 17 项标准 MCP 工具按 E24 序列自动寻优，通过安全门禁后原子写回工程并重载复验。</p>
               </div>
               <div class="flow-card">
-                <span class="flow-step-num">STEP 04</span>
+                <div class="flow-card-head">
+                  <span class="flow-step-num">STEP 04</span>
+                  <span class="flow-icon c4" aria-hidden="true"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><polyline points="9 15 11 17 15 13"/></svg></span>
+                </div>
                 <div class="flow-card-title">软硬件同步交付</div>
                 <p class="flow-card-desc">自动生成改版前后对比报告、C/C++ 固件标定头文件 board_cal_patch.h 与立创基础库贴片 BOM。</p>
               </div>
@@ -1243,6 +1374,10 @@
       });
     }
 
+    const particleCanvas = document.getElementById("bg-particles");
+    let particleActive = true;
+    let resumeParticles = null;
+
     function selectView(id, updateHash) {
       const item = REPORTS.find((r) => r.id === id);
       activeId = item ? item.id : "overview";
@@ -1256,9 +1391,14 @@
       if (!item) {
         overviewStageEl.classList.remove("hidden");
         reportStageEl.classList.add("hidden");
+        particleActive = true;
+        if (particleCanvas) particleCanvas.classList.remove("dimmed");
+        if (resumeParticles) resumeParticles();
       } else {
         overviewStageEl.classList.add("hidden");
         reportStageEl.classList.remove("hidden");
+        particleActive = false;
+        if (particleCanvas) particleCanvas.classList.add("dimmed");
         titleEl.textContent = item.title;
         verEl.textContent = item.version;
         reproEl.textContent = item.repro;
@@ -1318,6 +1458,142 @@
 
     window.addEventListener("hashchange", initFromHash);
     initFromHash();
+
+    // Spotlight sheen follow on judge tour cards
+    document.querySelectorAll(".tour-card").forEach((card) => {
+      card.addEventListener("mousemove", (e) => {
+        const rect = card.getBoundingClientRect();
+        card.style.setProperty("--mx", (e.clientX - rect.left) + "px");
+        card.style.setProperty("--my", (e.clientY - rect.top) + "px");
+      });
+    });
+
+    // Subtle EDA neural-circuit particle constellation (pauses while reading reports or under reduced-motion)
+    (function initParticles() {
+      if (!particleCanvas || !particleCanvas.getContext) return;
+      const ctx = particleCanvas.getContext("2d");
+      const reducedMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      let width = 0;
+      let height = 0;
+      let dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const mouse = { x: -9999, y: -9999 };
+      const nodes = [];
+      const NODE_COUNT = 58;
+      const LINK_DIST = 165;
+
+      function seedNodes() {
+        nodes.length = 0;
+        for (let i = 0; i < NODE_COUNT; i++) {
+          const isEmerald = i % 3 === 0;
+          nodes.push({
+            x: Math.random() * width,
+            y: Math.random() * height,
+            vx: (Math.random() - 0.5) * 0.42,
+            vy: (Math.random() - 0.5) * 0.42,
+            r: 1.7 + Math.random() * 2.1,
+            color: isEmerald ? "52, 211, 153" : "56, 189, 248",
+            phase: Math.random() * Math.PI * 2
+          });
+        }
+      }
+
+      function resize() {
+        width = window.innerWidth;
+        height = window.innerHeight;
+        dpr = Math.min(window.devicePixelRatio || 1, 2);
+        particleCanvas.width = Math.floor(width * dpr);
+        particleCanvas.height = Math.floor(height * dpr);
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        if (nodes.length === 0) seedNodes();
+      }
+
+      let rafId = null;
+
+      function scheduleNext() {
+        if (!reducedMotion && particleActive && rafId === null) {
+          rafId = requestAnimationFrame(drawFrame);
+        }
+      }
+
+      function drawFrame(now) {
+        rafId = null;
+        ctx.clearRect(0, 0, width, height);
+        const t = now * 0.0012;
+
+        // Draw subtle constellation / circuit links
+        for (let i = 0; i < nodes.length; i++) {
+          const a = nodes[i];
+          if (!reducedMotion && particleActive) {
+            a.x += a.vx;
+            a.y += a.vy;
+            if (a.x < -20) a.x = width + 20;
+            if (a.x > width + 20) a.x = -20;
+            if (a.y < -20) a.y = height + 20;
+            if (a.y > height + 20) a.y = -20;
+          }
+
+          for (let j = i + 1; j < nodes.length; j++) {
+            const b = nodes[j];
+            const dx = a.x - b.x;
+            const dy = a.y - b.y;
+            const dist = Math.hypot(dx, dy);
+            if (dist < LINK_DIST) {
+              const alpha = (1 - dist / LINK_DIST) * 0.26;
+              ctx.strokeStyle = "rgba(56, 189, 248, " + alpha.toFixed(3) + ")";
+              ctx.lineWidth = 0.95;
+              ctx.beginPath();
+              ctx.moveTo(a.x, a.y);
+              ctx.lineTo(b.x, b.y);
+              ctx.stroke();
+            }
+          }
+
+          // Gentle cursor link & soft attraction glow
+          const mdx = a.x - mouse.x;
+          const mdy = a.y - mouse.y;
+          const mdist = Math.hypot(mdx, mdy);
+          if (mdist < 185) {
+            const mAlpha = (1 - mdist / 185) * 0.44;
+            ctx.strokeStyle = "rgba(52, 211, 153, " + mAlpha.toFixed(3) + ")";
+            ctx.lineWidth = 1.15;
+            ctx.beginPath();
+            ctx.moveTo(a.x, a.y);
+            ctx.lineTo(mouse.x, mouse.y);
+            ctx.stroke();
+          }
+
+          const pulse = 0.65 + 0.3 * Math.sin(t + a.phase);
+          ctx.fillStyle = "rgba(" + a.color + ", " + (pulse * 0.22).toFixed(3) + ")";
+          ctx.beginPath();
+          ctx.arc(a.x, a.y, a.r * 3.1, 0, Math.PI * 2);
+          ctx.fill();
+
+          ctx.fillStyle = "rgba(" + a.color + ", " + pulse.toFixed(3) + ")";
+          ctx.beginPath();
+          ctx.arc(a.x, a.y, a.r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+
+        scheduleNext();
+      }
+
+      resumeParticles = scheduleNext;
+      window.addEventListener("resize", () => {
+        resize();
+        if (!particleActive || reducedMotion) drawFrame(performance.now());
+      });
+      window.addEventListener("mousemove", (e) => {
+        mouse.x = e.clientX;
+        mouse.y = e.clientY;
+      });
+      window.addEventListener("mouseleave", () => {
+        mouse.x = -9999;
+        mouse.y = -9999;
+      });
+
+      resize();
+      drawFrame(performance.now());
+    })();
   </script>
 </body>
 </html>
