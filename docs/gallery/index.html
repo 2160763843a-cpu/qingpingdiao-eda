@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>清平调 · 在线交互体验展厅 | QingPingDiao v1.2.5</title>
+  <title>清平调 · 在线交互体验展厅 | QingPingDiao v1.2.6</title>
   <meta name="description" content="清平调（QingPingDiao）— 面向嘉立创EDA专业版的 AI 电路仿真与自动调优 Agent。无需安装，在线直观了解项目功能并体验真实 ngspice-47 离线交互报告。" />
   <style>
     :root {
@@ -1078,7 +1078,7 @@
       <div class="sidebar-scroll" id="sidebar-nav" role="tablist" aria-label="切换项目导览或交互报告"></div>
       <div class="sidebar-footer">
         <span>零 Mock · 零 CDN · 真物理仿真</span>
-        <code>v1.2.5</code>
+        <code>v1.2.6</code>
       </div>
     </aside>
 
@@ -1252,7 +1252,7 @@
         shortTitle: "一键调优改版前后对比",
         shortSub: "qpd demo · 通带过冲降 94.3%，高危清零",
         file: "reports/demo_eco_diff.html",
-        version: "v1.2.5",
+        version: "v1.2.6",
         repro: "uvx --from qingpingdiao qpd demo",
         hint: "交互提示：对照查看 R1/R2 E24 寻优前后的频响曲线、器件改动表与风险清零结论",
         title: "Sallen-Key 滤波器 E24 自动调优前后对比"
@@ -1264,7 +1264,7 @@
         shortTitle: "385 器件四合一电源全板体检",
         shortSub: "交互式 SVG 拓扑 · 6/6 模块 PASS",
         file: "reports/xm_power_kit_audit.html",
-        version: "v1.2.5",
+        version: "v1.2.6",
         repro: "qpd audit xm_power_kit.epro2 --html xm_power_kit_audit.html",
         hint: "交互提示：向下滚动到 SVG 拓扑图 → 鼠标悬停器件查看参数 · 点击网络连线高亮整条路径",
         title: "XM_POWER_KIT 四合一开源大板全板主动体检（385 器件）"
@@ -1276,7 +1276,7 @@
         shortTitle: "85°C 结温 + 6 轨 PDN + EMI",
         shortSub: "0 FAIL / 2 WARN / 4 PASS · 最高 Tj 92°C",
         file: "reports/xm_power_kit_multidomain.html",
-        version: "v1.2.5",
+        version: "v1.2.6",
         repro: "qpd multidomain xm_power_kit.epro2 --ambient-c 85 --html xm_power_kit_multidomain.html",
         hint: "交互提示：查看 85°C 分区热-电耦合结温、6 轨对数 PDN 阻抗曲线与开关节点 EMI 频谱",
         title: "XM_POWER_KIT 85°C 分区结温 + 6 轨 PDN + EMI 报告"
@@ -1288,7 +1288,7 @@
         shortTitle: "U25 运放环路稳定性波特图",
         shortSub: "1GH/1TF AC 断环 · 相位裕度 90.0° PASS",
         file: "reports/xm_power_kit_stability.html",
-        version: "v1.2.5",
+        version: "v1.2.6",
         repro: "qpd stability xm_power_kit.epro2 --ic U25 --html xm_power_kit_stability.html",
         hint: "交互提示：查看经典 1GH/1TF AC 断环法实测幅频/相频波特图与穿越频率/相位裕度判定",
         title: "XM_POWER_KIT U25 运放 1GH/1TF AC 断环波特图"
@@ -1300,7 +1300,7 @@
         shortTitle: "326 器件 FOC 驱动板全板体检",
         shortSub: "交互式 SVG 拓扑 · 检出 2 项高危与 EVA 漂移",
         file: "reports/foc_334p_audit.html",
-        version: "v1.2.5",
+        version: "v1.2.6",
         repro: "qpd audit foc_334p.epro2 --html foc_334p_audit.html",
         hint: "交互提示：向下滚动到 SVG 拓扑图 → 悬停查看高危器件与 18.7% EVA 极值容差漂移定位",
         title: "STM32G4 FOC 电机驱动板全板体检与 EVA 分析（326 器件）"

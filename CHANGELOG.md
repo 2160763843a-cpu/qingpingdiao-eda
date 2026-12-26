@@ -1,5 +1,13 @@
 # 更新日志（CHANGELOG）
 
+## 1.2.6 (2026-12-26)
+
+### PDN 物理模型修正、11 款高频国产芯片内置模型库与 GitHub Pages 在线交互展厅上线
+- **多轨 PDN 寄生电感物理模型修复（`analysis/multidomain/pdn.py`）**：修正此前将整网 PCB 走线寄生电感串联在局部去耦电容组之外导致大电源轨高频失真的问题，改为将 PCB 上游馈电阻抗归入 VRM 馈电支路、局部去耦电容按封装 ESL + 局部安装环路电感并联在负载端；新增 `tests/test_pdn_physics.py` 5 项物理回归测试，实测 385 器件 `XM_POWER_KIT` 多轨 PDN 恢复物理真实结果（`0 FAIL / 2 WARN / 4 PASS`，最坏 `LDO_5V 424.7 mΩ @ 144.81 kHz`，`VOUT` 恢复 `20.0 mΩ @ 9.88 MHz PASS`）。
+- **新增 11 款高频国产芯片 Tier-1 平均化行为宏模型（`spice/builtin_models.py`）**：补齐立创开源高频国产 LDO（`RT9013-33`、`SGM2019-3.3`、`XC6206P33`、`HT7333`，扩充 `ME6211C33` 封装别名）、DC-DC（`SY8089`、`SY8113`、`MT3608`、`XL4015`）及轨到轨/零漂移运放（`GS8552`、`TP1542`、`SGM8552`，扩充 `SGM321`/`GS8551`/`TP1541`），明确标注行为级适用边界，同步接入全板发现/多域热/拓扑识别并新增 `tests/test_domestic_ic_models.py` 真实 `ngspice-47` `.op`/`.tran` 回归测试。
+- **GitHub Pages 在线交互体验展厅上线（`docs/gallery/` + `.github/workflows/pages.yml`）**：无需安装即可在浏览器访问 [https://2160763843a-cpu.github.io/qingpingdiao-eda/](https://2160763843a-cpu.github.io/qingpingdiao-eda/)，包含 10 秒项目导览首页（电路粒子星群动效 + 4 步闭环 + 3 站体验路线）与 6 份脱敏离线交互报告（含中文对照的 DeepSeek 7 轮 / 8 步 `STM32G4 FOC` 闭环调优实录回放）。
+- **工程质量与文档收口（784 项测试 · 89% 覆盖率）**：新增 `.gitattributes` 并规范跨平台行尾，同步更新全仓文档版本号、复现命令与测试覆盖率，发布 GitHub Release、PyPI `1.2.6` 与 `jlceda-qingpingdiao-1.2.6.eext`。
+
 ## 1.2.5 (2026-12-21)
 
 ### 最终参赛收口版：中文 Windows 内核解压容错、`qpd demo` 双报告联动、新版架构图与演示视频上线

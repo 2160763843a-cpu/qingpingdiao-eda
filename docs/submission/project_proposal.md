@@ -7,7 +7,7 @@
 - **嘉立创EDA官方扩展广场**：`https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao`（已正式过审上架）
 - **演示视频（B 站）**：`https://b23.tv/tFArPND`
 - **演示视频（抖音）**：`https://v.douyin.com/NoD0SKisdw4/`
-- **发布版本**：`v1.2.5`（正式参赛发布版 · 已同步上架 PyPI 与嘉立创EDA官方扩展广场）
+- **发布版本**：`v1.2.6`（正式参赛发布版 · 已同步上架 PyPI 与嘉立创EDA官方扩展广场）
 
 ---
 
