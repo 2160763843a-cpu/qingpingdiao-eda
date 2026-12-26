@@ -1241,7 +1241,7 @@
         shortSub: "334 器件 FOC 大板 · 7 轮自主修好 R65",
         file: "reports/agent_foc_replay.html",
         version: "v0.9.0 实录",
-        repro: "qpd run foc_334p.epro2 --provider deepseek --models benchmarks/models.yaml",
+        repro: 'qpd run foc_334p.epro2 --goal "隔离U10将40A下IA调至2.63V" --provider deepseek --models benchmarks/models.yaml',
         hint: "交互提示：点击「自动播放」或「下一步」逐帧查看 DeepSeek 7 轮 8 次 MCP 工具调用与复验 PASS",
         title: "AI Agent 自主调优 STM32G4 FOC 大板闭环回放"
       },
