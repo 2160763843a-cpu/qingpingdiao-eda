@@ -1,0 +1,14 @@
+# Enforce LF line endings across platforms by default
+* text=auto eol=lf
+
+# Windows scripts require CRLF
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
+
+# Binary files
+*.png binary
+*.jpg binary
+*.eext binary
+*.epro2 binary
+*.eprj3 binary

@@ -894,7 +894,11 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
             "RT901333GB",
         ),
         notes=(
-            "Richtek 3.3V 500mA low-dropout LDO behavioral macro (Vdrop=0.25V, Iq~25uA, Rout=0.06 ohm).",
+            (
+                "Richtek 3.3V 500mA low-dropout LDO averaged behavioral macro for DC/AC/startup "
+                "convergence (Vdrop=0.25V, Iq~25uA, Rout=0.06 ohm; excludes switching ripple, "
+                "current-limit foldback, and thermal shutdown)."
+            ),
         ),
         card=_card(
             """
@@ -924,7 +928,11 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
             "SGM2019_3V3",
         ),
         notes=(
-            "SG Micro 3.3V 300mA low-noise RF LDO behavioral macro (Vdrop=0.16V, Iq~180uA, Rout=0.08 ohm).",
+            (
+                "SG Micro 3.3V 300mA low-noise RF LDO averaged behavioral macro for DC/AC/startup "
+                "convergence (Vdrop=0.16V, Iq~180uA, Rout=0.08 ohm; excludes switching ripple, "
+                "current-limit foldback, and thermal shutdown)."
+            ),
         ),
         card=_card(
             """
@@ -955,7 +963,11 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
             "XC6206-3.3",
         ),
         notes=(
-            "3.3V 200mA ultra-low-Iq CMOS LDO behavioral macro (LCSC C5446, Vdrop=0.25V, Iq~1uA, Rout=0.12 ohm).",
+            (
+                "3.3V 200mA ultra-low-Iq CMOS LDO averaged behavioral macro for DC/AC/startup "
+                "convergence (LCSC C5446, Vdrop=0.25V, Iq~1uA, Rout=0.12 ohm; excludes switching "
+                "ripple, current-limit foldback, and thermal shutdown)."
+            ),
         ),
         card=_card(
             """
@@ -985,7 +997,11 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
             "HT7333-3.3",
         ),
         notes=(
-            "Holtek 3.3V 250mA ultra-low-power LDO behavioral macro (Vdrop=0.12V, Iq~4uA, Rout=0.10 ohm).",
+            (
+                "Holtek 3.3V 250mA ultra-low-power LDO averaged behavioral macro for DC/AC/startup "
+                "convergence (Vdrop=0.12V, Iq~4uA, Rout=0.10 ohm; excludes switching ripple, "
+                "current-limit foldback, and thermal shutdown)."
+            ),
         ),
         card=_card(
             """
@@ -1013,13 +1029,12 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
             "SY8089AAAC",
             "SY8089A1AAC",
             "SY8089AAC",
-            "SY8088",
-            "SY8088AAC",
         ),
         notes=(
             (
-                "Silergy 2.7V-5.5V 1.5MHz 2A averaged behavioral Buck converter macro "
-                "(Vref=0.6V, eff=92%, max_duty=0.98)."
+                "Silergy 2.7V-5.5V 1.5MHz 2A averaged behavioral Buck converter macro for "
+                "DC/AC/startup convergence (Vref=0.6V, eff=92%, max_duty=0.98; excludes "
+                "switching ripple, current-limit foldback, and thermal shutdown)."
             ),
         ),
         card=_card(
@@ -1053,13 +1068,12 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
             "SY8113BADC",
             "SY8113ADC",
             "SY8113IADC",
-            "SY8120",
-            "SY8120B1ABC",
         ),
         notes=(
             (
-                "Silergy 4.5V-18V 500kHz 3A averaged behavioral Buck converter macro "
-                "(Vref=0.6V, eff=92%, max_duty=0.95)."
+                "Silergy 4.5V-18V 500kHz 3A averaged behavioral Buck converter macro for "
+                "DC/AC/startup convergence (Vref=0.6V, eff=92%, max_duty=0.95; excludes "
+                "switching ripple, current-limit foldback, and thermal shutdown)."
             ),
         ),
         card=_card(
@@ -1092,13 +1106,13 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
             "MT3608L",
             "B628",
             "B6286",
-            "SX1308",
-            "FP6291",
         ),
         notes=(
             (
-                "AeroSemi 2V-24V 1.2MHz 2A averaged behavioral Boost converter macro "
-                "(Vref=0.6V, Vout_max=28V, eff=88%)."
+                "AeroSemi 2V-24V 1.2MHz 2A averaged behavioral Boost converter macro for "
+                "DC/AC/startup convergence (Vref=0.6V, Vout_max=28V, eff=88%; B628/B6286 are "
+                "MT3608 SOT-23-6 silkscreen markings; excludes switching ripple, current-limit "
+                "foldback, and thermal shutdown)."
             ),
         ),
         card=_card(
@@ -1135,13 +1149,12 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
             "XL4015E1",
             "XL4015E",
             "XL4015-E1",
-            "XL4016",
-            "XL4016E1",
         ),
         notes=(
             (
-                "XLSEMI 8V-36V 180kHz 5A averaged behavioral Buck converter macro "
-                "(Vref=1.25V, eff=88%, max_duty=0.92)."
+                "XLSEMI 8V-36V 180kHz 5A averaged behavioral Buck converter macro for "
+                "DC/AC/startup convergence (Vref=1.25V, eff=88%, max_duty=0.92; excludes "
+                "switching ripple, current-limit foldback, and thermal shutdown)."
             ),
         ),
         card=_card(
@@ -1180,8 +1193,10 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
         ),
         notes=(
             (
-                "Gainsil 1.5MHz zero-drift CMOS rail-to-rail op-amp behavioral macro "
-                "(GBW=1.5MHz, Aol=120dB, 20mV rail headroom)."
+                "Gainsil 1.5MHz zero-drift CMOS rail-to-rail op-amp averaged behavioral macro "
+                "for DC/AC/startup convergence (GBW=1.5MHz, Aol=120dB, 20mV rail headroom; "
+                "GS8554 quad variant shares the identical per-channel op-amp macro; excludes "
+                "switching ripple, current-limit foldback, and thermal shutdown)."
             ),
         ),
         card=_card(
@@ -1218,8 +1233,10 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
         ),
         notes=(
             (
-                "3PEAK 5MHz CMOS rail-to-rail op-amp behavioral macro "
-                "(GBW=5MHz, Aol=110dB, 30mV rail headroom)."
+                "3PEAK 5MHz CMOS rail-to-rail op-amp averaged behavioral macro for DC/AC/startup "
+                "convergence (GBW=5MHz, Aol=110dB, 30mV rail headroom; TP1544 quad variant shares "
+                "the identical per-channel op-amp macro; excludes switching ripple, current-limit "
+                "foldback, and thermal shutdown)."
             ),
         ),
         card=_card(
@@ -1256,8 +1273,10 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
         ),
         notes=(
             (
-                "SG Micro 1.5MHz zero-drift CMOS rail-to-rail op-amp behavioral macro "
-                "(GBW=1.5MHz, Aol=120dB, 20mV rail headroom)."
+                "SG Micro 1.5MHz zero-drift CMOS rail-to-rail op-amp averaged behavioral macro "
+                "for DC/AC/startup convergence (GBW=1.5MHz, Aol=120dB, 20mV rail headroom; "
+                "SGM8554 quad variant shares the identical per-channel op-amp macro; excludes "
+                "switching ripple, current-limit foldback, and thermal shutdown)."
             ),
         ),
         card=_card(

@@ -81,25 +81,94 @@ DOMESTIC_RESOLUTION_CASES = [
     ("SY8113B", "SY8113", "buck"),
     ("MT3608", "MT3608", "boost"),
     ("B628", "MT3608", "boost"),
+    ("B6286", "MT3608", "boost"),
     ("XL4015", "XL4015", "buck"),
     ("XL4015E1", "XL4015", "buck"),
     # Domestic Op-Amps (rail-to-rail / zero-drift)
     ("GS8552", "GS8552", "opamp"),
     ("GS8552-SR", "GS8552", "opamp"),
+    ("GS8554", "GS8552", "opamp"),
     ("GS8551", "OPAMP_5PIN", "opamp"),
     ("GS8551-TR", "OPAMP_5PIN", "opamp"),
     ("TP1542", "TP1542", "opamp"),
     ("TP1542-SR", "TP1542", "opamp"),
+    ("TP1544", "TP1542", "opamp"),
     ("TP1541", "OPAMP_5PIN", "opamp"),
     ("TP1541-TR", "OPAMP_5PIN", "opamp"),
     ("SGM8552", "SGM8552", "opamp"),
     ("SGM8552XS8G", "SGM8552", "opamp"),
+    ("SGM8554", "SGM8552", "opamp"),
     ("SGM8551", "OPAMP_5PIN", "opamp"),
     ("SGM8551XN5G", "OPAMP_5PIN", "opamp"),
     ("SGM321", "LMV321", "opamp"),
     ("SGM321XN5G", "LMV321", "opamp"),
     ("LMV321", "LMV321", "opamp"),
 ]
+
+# Cross-spec / different-current-rating / different-vendor parts must NOT alias
+# onto another canonical model.
+REJECTED_CROSS_SPEC_SUBSTITUTES = [
+    "SY8088",
+    "SY8088AAC",
+    "SY8120",
+    "SY8120B1ABC",
+    "SX1308",
+    "FP6291",
+    "XL4016",
+    "XL4016E1",
+]
+
+DOMESTIC_TIER1_CANONICALS = [
+    "RT9013-33",
+    "SGM2019-3.3",
+    "XC6206P33",
+    "HT7333",
+    "SY8089",
+    "SY8113",
+    "MT3608",
+    "XL4015",
+    "GS8552",
+    "TP1542",
+    "SGM8552",
+]
+
+
+@pytest.mark.parametrize("mpn", REJECTED_CROSS_SPEC_SUBSTITUTES)
+def test_cross_spec_substitutes_not_falsely_aliased(mpn: str) -> None:
+    assert lookup_builtin_model(mpn) is None, f"{mpn!r} must not alias onto a different-spec model"
+
+
+@pytest.mark.parametrize("canonical", DOMESTIC_TIER1_CANONICALS)
+def test_domestic_ic_notes_disclose_behavioral_macro_scope(canonical: str) -> None:
+    entry = lookup_builtin_model(canonical)
+    assert entry is not None
+    joined = " ".join(entry.notes).lower()
+    assert "averaged behavioral" in joined
+    assert "dc/ac/startup" in joined
+    assert "switching ripple" in joined
+    assert "current-limit foldback" in joined
+    assert "thermal shutdown" in joined
+
+
+def test_mt3608_notes_document_silkscreen_marking() -> None:
+    entry = lookup_builtin_model("MT3608")
+    assert entry is not None
+    joined = " ".join(entry.notes)
+    assert "B628" in joined and "silkscreen" in joined.lower()
+
+
+@pytest.mark.parametrize(
+    ("canonical", "quad_variant"),
+    [("GS8552", "GS8554"), ("TP1542", "TP1544"), ("SGM8552", "SGM8554")],
+)
+def test_domestic_opamp_notes_document_quad_per_channel_macro(
+    canonical: str, quad_variant: str
+) -> None:
+    entry = lookup_builtin_model(canonical)
+    assert entry is not None
+    joined = " ".join(entry.notes)
+    assert quad_variant in joined
+    assert "per-channel" in joined.lower()
 
 
 @pytest.mark.parametrize(("mpn", "expected_canonical", "expected_type"), DOMESTIC_RESOLUTION_CASES)
