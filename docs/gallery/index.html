@@ -296,6 +296,12 @@
       white-space: nowrap;
     }
 
+    .type-agent {
+      color: #34d399;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(16, 185, 129, 0.2));
+      border: 1px solid rgba(52, 211, 153, 0.5);
+    }
+
     .type-audit {
       color: #38bdf8;
       background: rgba(56, 189, 248, 0.13);
@@ -361,6 +367,54 @@
     .report-card.active .metric-chip {
       border-color: rgba(56, 189, 248, 0.35);
       color: #e0f2fe;
+    }
+
+    .repro-row {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-top: 8px;
+      padding-top: 7px;
+      border-top: 1px dashed rgba(71, 85, 105, 0.55);
+      min-width: 0;
+    }
+
+    .ver-badge {
+      flex-shrink: 0;
+      font-size: 10px;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      color: var(--accent-cyan);
+      background: rgba(56, 189, 248, 0.1);
+      border: 1px solid rgba(56, 189, 248, 0.32);
+      padding: 1px 5px;
+      border-radius: 4px;
+    }
+
+    .repro-cmd {
+      flex: 1;
+      min-width: 0;
+      font-size: 10.5px;
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(51, 65, 85, 0.8);
+      padding: 1px 6px;
+      border-radius: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .card-note {
+      margin-top: 7px;
+      padding: 6px 8px;
+      border-radius: 5px;
+      font-size: 11px;
+      line-height: 1.45;
+      color: #fde68a;
+      background: rgba(245, 158, 11, 0.1);
+      border: 1px solid rgba(245, 158, 11, 0.3);
     }
 
     .sidebar-footer {
@@ -681,7 +735,7 @@
       <div class="hint-bar">
         <span class="hint-text">
           <span class="hint-dot" aria-hidden="true"></span>
-          支持：悬停器件看参数 · 点击网络高亮整条连线 · 100% 离线真 ngspice-47 生成
+          <span id="hint-message">支持：单步/自动播放 7 轮 8 步真实 DeepSeek Trace · 按阶段筛选 · 100% 离线零捏造</span>
         </span>
         <span class="hint-kbd">快捷键：↑ / ↓ 切换报告</span>
       </div>
@@ -699,9 +753,26 @@
   <script>
     const REPORTS = [
       {
+        id: "agent_foc_replay",
+        file: "reports/agent_foc_replay.html",
+        size: "43.1 KB",
+        version: "v1.2.5",
+        repro: "qpd run foc_334p.epro2 --provider deepseek --models benchmarks/models.yaml",
+        hint: "支持：单步/自动播放 7 轮 8 步真实 DeepSeek Trace · 按阶段筛选 · 100% 离线零捏造（源自 v0.9.0 脱敏日志）",
+        typeLabel: "AI Agent 闭环实录",
+        typeClass: "type-agent",
+        scale: "334 器件 · 7 轮 / 8 步",
+        title: "DeepSeek 自主调优 STM32G4 FOC 大板闭环回放",
+        desc: "真实脱敏 Trace 逐帧回放：DeepSeek 自动隔离 U10 (47 器件/30 网络) → ngspice OP 诊断 IA 饱和 → E24 寻优 R65: 20k→16k → 原子回写 .epro2 复验 PASS + 导出固件头与立创基础库 BOM。",
+        metrics: ["7 轮 · 8 次 MCP 调用", "R65: 20k→16k (PASS)", "57.72s · 零捏造"]
+      },
+      {
         id: "xm_power_kit_audit",
         file: "reports/xm_power_kit_audit.html",
         size: "324.4 KB",
+        version: "v1.2.5",
+        repro: "qpd audit xm_power_kit.epro2 --html xm_power_kit_audit.html",
+        hint: "支持：悬停器件看参数 · 点击网络高亮整条连线 · 100% 离线真 ngspice-47 生成",
         typeLabel: "全板主动体检",
         typeClass: "type-audit",
         scale: "385 器件 · 254 网络",
@@ -713,6 +784,10 @@
         id: "xm_power_kit_multidomain",
         file: "reports/xm_power_kit_multidomain.html",
         size: "112.7 KB",
+        version: "v1.2.5",
+        repro: "qpd multidomain xm_power_kit.epro2 --ambient-c 85 --html xm_power_kit_multidomain.html",
+        hint: "工程注记：VOUT 为外接可调电源输出轨，采用大封装储能/电解电容，其 ESL 在 100 MHz 高于 SRF 后呈感性（pdn.py 按封装建模）；高速数字轨（3V3/5V）才是低 MHz 阻抗约束重点。",
+        note: "注：VOUT 为外接可调电源输出轨，大封装储能/电解电容 ESL 在 100 MHz 高于 SRF 后自然呈感性（pdn.py 按封装建模）；高速数字轨（3V3/5V）才是低 MHz 阻抗约束重点。",
         typeLabel: "多物理域热/PDN/EMI",
         typeClass: "type-multidomain",
         scale: "385 器件 · Ta=85°C",
@@ -724,6 +799,9 @@
         id: "xm_power_kit_stability",
         file: "reports/xm_power_kit_stability.html",
         size: "16.6 KB",
+        version: "v1.2.5",
+        repro: "qpd stability xm_power_kit.epro2 --ic U25 --html xm_power_kit_stability.html",
+        hint: "支持：悬停器件看参数 · 点击网络高亮整条连线 · 100% 离线真 ngspice-47 生成",
         typeLabel: "环路稳定性波特图",
         typeClass: "type-stability",
         scale: "U25 LMV321 运放",
@@ -735,6 +813,9 @@
         id: "demo_eco_diff",
         file: "reports/demo_eco_diff.html",
         size: "28.8 KB",
+        version: "v1.2.5",
+        repro: "qpd demo",
+        hint: "支持：悬停器件看参数 · 点击网络高亮整条连线 · 100% 离线真 ngspice-47 生成",
         typeLabel: "ECO 改版对比",
         typeClass: "type-diff",
         scale: "qpd demo 闭环",
@@ -746,6 +827,9 @@
         id: "foc_334p_audit",
         file: "reports/foc_334p_audit.html",
         size: "247.4 KB",
+        version: "v1.2.5",
+        repro: "qpd audit foc_334p.epro2 --html foc_334p_audit.html",
+        hint: "支持：悬停器件看参数 · 点击网络高亮整条连线 · 100% 离线真 ngspice-47 生成",
         typeLabel: "全板主动体检",
         typeClass: "type-audit",
         scale: "326 器件 · 156 网络",
@@ -763,6 +847,7 @@
     const fullscreenEl = document.getElementById("open-fullscreen");
     const reloadBtn = document.getElementById("reload-btn");
     const loadingEl = document.getElementById("loading-overlay");
+    const hintMsgEl = document.getElementById("hint-message");
 
     let activeIndex = 0;
 
@@ -781,6 +866,10 @@
           .map((m) => '<span class="metric-chip">' + escapeHtml(m) + "</span>")
           .join("");
 
+        const noteHtml = item.note
+          ? '<div class="card-note">' + escapeHtml(item.note) + "</div>"
+          : "";
+
         btn.innerHTML =
           '<div class="card-top">' +
             '<span class="type-badge ' + item.typeClass + '">' + escapeHtml(item.typeLabel) + "</span>" +
@@ -788,7 +877,12 @@
           "</div>" +
           '<div class="card-title">' + escapeHtml(item.title) + "</div>" +
           '<div class="card-desc">' + escapeHtml(item.desc) + "</div>" +
-          '<div class="metrics-row">' + metricsHtml + "</div>";
+          '<div class="metrics-row">' + metricsHtml + "</div>" +
+          noteHtml +
+          '<div class="repro-row">' +
+            '<span class="ver-badge">' + escapeHtml(item.version || "v1.2.5") + "</span>" +
+            '<code class="repro-cmd" title="' + escapeHtml(item.repro || "") + '">' + escapeHtml(item.repro || "") + "</code>" +
+          "</div>";
 
         btn.addEventListener("click", () => selectReport(idx, true));
         cardListEl.appendChild(btn);
@@ -817,6 +911,9 @@
       titleEl.textContent = item.title;
       fileEl.textContent = item.file.replace(/^reports\//, "") + (item.size ? " · " + item.size : "");
       fullscreenEl.href = item.file;
+      if (hintMsgEl && item.hint) {
+        hintMsgEl.textContent = item.hint;
+      }
 
       loadingEl.classList.add("visible");
       frameEl.src = item.file;

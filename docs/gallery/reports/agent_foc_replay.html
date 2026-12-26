@@ -1,0 +1,1281 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI Agent 闭环调优实录回放 · STM32G4 FOC 334 器件大板 | QingPingDiao</title>
+  <style>
+    :root {
+      --bg-canvas: #0f172a;
+      --bg-panel: #111c33;
+      --bg-card: #1e293b;
+      --bg-card-alt: #162236;
+      --bg-code: #0b1220;
+      --border-subtle: #1e293b;
+      --border-default: #334155;
+      --border-strong: #475569;
+      --accent-cyan: #38bdf8;
+      --accent-emerald: #10b981;
+      --accent-emerald-light: #34d399;
+      --accent-amber: #f59e0b;
+      --accent-amber-light: #fbbf24;
+      --accent-purple: #c084fc;
+      --accent-rose: #fb7185;
+      --text-primary: #f8fafc;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --font-sans: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, SFMono-Regular, monospace;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    body {
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.55;
+      min-height: 100vh;
+      background-image:
+        radial-gradient(ellipse 75% 45% at 12% 0%, rgba(56, 189, 248, 0.12), transparent 60%),
+        radial-gradient(ellipse 60% 40% at 88% 0%, rgba(16, 185, 129, 0.09), transparent 60%);
+    }
+
+    .container {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 22px 20px 44px;
+    }
+
+    /* Hero header */
+    .hero {
+      background: linear-gradient(145deg, rgba(17, 28, 51, 0.96), rgba(30, 41, 59, 0.72));
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-lg);
+      padding: 20px 22px;
+      margin-bottom: 18px;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .hero::after {
+      content: "";
+      position: absolute;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, var(--accent-cyan), var(--accent-emerald), var(--accent-purple));
+    }
+
+    .hero-top {
+      display: flex;
+      align-items: flex-start;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      margin-bottom: 10px;
+    }
+
+    .hero-title-group h1 {
+      font-size: 20px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+      color: var(--text-primary);
+      margin-bottom: 6px;
+    }
+
+    .hero-subtitle {
+      font-size: 13px;
+      color: var(--text-secondary);
+      max-width: 780px;
+    }
+
+    .badge-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin-top: 12px;
+    }
+
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 3px 10px;
+      border-radius: 999px;
+      font-family: var(--font-mono);
+      white-space: nowrap;
+    }
+
+    .pill-pass {
+      color: var(--accent-emerald-light);
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.42);
+    }
+
+    .pill-cyan {
+      color: var(--accent-cyan);
+      background: rgba(56, 189, 248, 0.12);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+
+    .pill-purple {
+      color: var(--accent-purple);
+      background: rgba(192, 132, 252, 0.12);
+      border: 1px solid rgba(192, 132, 252, 0.35);
+    }
+
+    .pill-muted {
+      color: var(--text-secondary);
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid var(--border-default);
+    }
+
+    .verdict-box {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-end;
+      gap: 4px;
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.38);
+      border-radius: var(--radius-md);
+      padding: 10px 14px;
+      flex-shrink: 0;
+    }
+
+    .verdict-label {
+      font-size: 11px;
+      color: var(--accent-emerald-light);
+      font-weight: 600;
+      text-transform: uppercase;
+      letter-spacing: 0.6px;
+    }
+
+    .verdict-main {
+      font-size: 18px;
+      font-weight: 800;
+      font-family: var(--font-mono);
+      color: var(--accent-emerald-light);
+    }
+
+    .verdict-sub {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+      font-family: var(--font-mono);
+    }
+
+    /* KPI Grid */
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+
+    .kpi-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      padding: 12px 13px;
+      display: flex;
+      flex-direction: column;
+      gap: 4px;
+    }
+
+    .kpi-label {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-weight: 600;
+    }
+
+    .kpi-value {
+      font-size: 15px;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      color: var(--text-primary);
+      line-height: 1.3;
+    }
+
+    .kpi-value.cyan { color: var(--accent-cyan); }
+    .kpi-value.emerald { color: var(--accent-emerald-light); }
+    .kpi-value.amber { color: var(--accent-amber-light); }
+
+    .kpi-sub {
+      font-size: 11px;
+      color: var(--text-secondary);
+      line-height: 1.35;
+    }
+
+    /* Goal & Closed-Loop Flow */
+    .goal-panel {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      padding: 14px 16px;
+      margin-bottom: 18px;
+    }
+
+    .panel-header-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      margin-bottom: 8px;
+      flex-wrap: wrap;
+    }
+
+    .panel-title {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--accent-cyan);
+      letter-spacing: 0.3px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+    }
+
+    .goal-text {
+      font-size: 12px;
+      font-family: var(--font-mono);
+      color: var(--text-secondary);
+      background: var(--bg-code);
+      border: 1px solid var(--border-subtle);
+      border-radius: var(--radius-sm);
+      padding: 10px 12px;
+      line-height: 1.55;
+      overflow-x: auto;
+    }
+
+    .flow-strip {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 8px;
+      margin-top: 12px;
+    }
+
+    .flow-node {
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-sm);
+      padding: 9px 11px;
+      cursor: pointer;
+      text-align: left;
+      color: inherit;
+      font-family: inherit;
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .flow-node:hover {
+      border-color: var(--accent-cyan);
+      background: var(--bg-card);
+    }
+
+    .flow-node.active {
+      border-color: var(--accent-cyan);
+      box-shadow: inset 0 0 0 1px rgba(56, 189, 248, 0.25);
+    }
+
+    .flow-node-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 11px;
+      font-weight: 700;
+      margin-bottom: 3px;
+    }
+
+    .flow-node-desc {
+      font-size: 11.5px;
+      color: var(--text-secondary);
+    }
+
+    /* Player Controls */
+    .player-bar {
+      position: sticky;
+      top: 0;
+      z-index: 15;
+      background: rgba(15, 23, 42, 0.94);
+      backdrop-filter: blur(8px);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      padding: 11px 14px;
+      margin-bottom: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .player-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .btn-group {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .ctrl-btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 11px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--text-secondary);
+      background: var(--bg-card);
+      border: 1px solid var(--border-default);
+      cursor: pointer;
+      font-family: inherit;
+      transition: all 0.14s ease;
+    }
+
+    .ctrl-btn:hover:not(:disabled) {
+      color: var(--text-primary);
+      border-color: var(--accent-cyan);
+      background: #25344b;
+    }
+
+    .ctrl-btn:disabled {
+      opacity: 0.42;
+      cursor: not-allowed;
+    }
+
+    .ctrl-btn.primary {
+      color: #082f49;
+      background: linear-gradient(135deg, #38bdf8, #34d399);
+      border-color: transparent;
+    }
+
+    .ctrl-btn.primary:hover:not(:disabled) {
+      filter: brightness(1.08);
+      color: #082f49;
+    }
+
+    .ctrl-btn.active {
+      color: var(--accent-cyan);
+      border-color: var(--accent-cyan);
+      background: rgba(56, 189, 248, 0.14);
+    }
+
+    .phase-filters {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+
+    .phase-pill {
+      padding: 4px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      background: var(--bg-card-alt);
+      color: var(--text-secondary);
+      border: 1px solid var(--border-default);
+      cursor: pointer;
+      font-family: inherit;
+      transition: all 0.14s ease;
+    }
+
+    .phase-pill:hover {
+      border-color: var(--border-strong);
+      color: var(--text-primary);
+    }
+
+    .phase-pill.active {
+      color: #082f49;
+      background: var(--accent-cyan);
+      border-color: var(--accent-cyan);
+    }
+
+    /* Stepper */
+    .stepper {
+      display: grid;
+      grid-template-columns: repeat(8, minmax(0, 1fr));
+      gap: 6px;
+    }
+
+    .step-chip {
+      display: flex;
+      flex-direction: column;
+      align-items: flex-start;
+      gap: 2px;
+      padding: 6px 8px;
+      border-radius: var(--radius-sm);
+      background: var(--bg-card-alt);
+      border: 1px solid var(--border-default);
+      cursor: pointer;
+      color: inherit;
+      font-family: inherit;
+      text-align: left;
+      transition: all 0.14s ease;
+      min-width: 0;
+    }
+
+    .step-chip:hover {
+      border-color: var(--border-strong);
+      background: var(--bg-card);
+    }
+
+    .step-chip.active {
+      border-color: var(--accent-cyan);
+      background: rgba(56, 189, 248, 0.13);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25);
+    }
+
+    .step-chip.filtered-out {
+      opacity: 0.3;
+    }
+
+    .step-chip-head {
+      width: 100%;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 10.5px;
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+    }
+
+    .status-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .dot-ok { background: var(--accent-emerald-light); }
+    .dot-warn { background: var(--accent-amber-light); }
+
+    .step-chip-name {
+      width: 100%;
+      font-size: 11px;
+      font-weight: 600;
+      font-family: var(--font-mono);
+      color: var(--text-primary);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    /* Timeline Cards */
+    .timeline {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+
+    .step-card {
+      background: var(--bg-panel);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-lg);
+      overflow: hidden;
+      transition: border-color 0.15s ease;
+    }
+
+    .step-card.current {
+      border-color: var(--accent-cyan);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.22), 0 10px 26px rgba(2, 132, 199, 0.12);
+    }
+
+    .step-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 13px 16px;
+      background: rgba(30, 41, 59, 0.72);
+      border-bottom: 1px solid var(--border-default);
+      flex-wrap: wrap;
+    }
+
+    .step-id-group {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .step-num {
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      padding: 2px 9px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 800;
+      font-family: var(--font-mono);
+      color: #082f49;
+      background: var(--accent-cyan);
+    }
+
+    .tool-title {
+      font-size: 15px;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      color: var(--text-primary);
+    }
+
+    .phase-tag {
+      font-size: 11px;
+      font-weight: 700;
+      padding: 2px 8px;
+      border-radius: 5px;
+    }
+
+    .phase-diag {
+      color: #38bdf8;
+      background: rgba(56, 189, 248, 0.14);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+
+    .phase-sim {
+      color: #c084fc;
+      background: rgba(192, 132, 252, 0.14);
+      border: 1px solid rgba(192, 132, 252, 0.35);
+    }
+
+    .phase-opt {
+      color: #fbbf24;
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.38);
+    }
+
+    .phase-eco {
+      color: #34d399;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.38);
+    }
+
+    .step-meta {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 12px;
+      font-family: var(--font-mono);
+    }
+
+    .duration-tag {
+      color: var(--text-secondary);
+      background: rgba(15, 23, 42, 0.7);
+      border: 1px solid var(--border-default);
+      padding: 2px 8px;
+      border-radius: 5px;
+    }
+
+    .ok-tag {
+      padding: 2px 8px;
+      border-radius: 5px;
+      font-weight: 700;
+    }
+
+    .ok-true {
+      color: var(--accent-emerald-light);
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+    }
+
+    .ok-false {
+      color: var(--accent-amber-light);
+      background: rgba(245, 158, 11, 0.14);
+      border: 1px solid rgba(245, 158, 11, 0.42);
+    }
+
+    .step-body {
+      padding: 15px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+
+    .decision-box {
+      background: rgba(56, 189, 248, 0.08);
+      border-left: 3px solid var(--accent-cyan);
+      border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+      padding: 10px 13px;
+    }
+
+    .decision-label {
+      font-size: 11px;
+      font-weight: 700;
+      color: var(--accent-cyan);
+      margin-bottom: 3px;
+      letter-spacing: 0.3px;
+    }
+
+    .decision-text {
+      font-size: 13px;
+      color: var(--text-primary);
+    }
+
+    .recovery-note {
+      background: rgba(245, 158, 11, 0.1);
+      border: 1px solid rgba(245, 158, 11, 0.38);
+      border-radius: var(--radius-sm);
+      padding: 9px 12px;
+      font-size: 12.5px;
+      color: #fde68a;
+    }
+
+    .io-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.05fr) minmax(0, 0.95fr);
+      gap: 12px;
+    }
+
+    .io-block {
+      background: var(--bg-code);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-sm);
+      overflow: hidden;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .io-head {
+      padding: 6px 11px;
+      background: rgba(30, 41, 59, 0.72);
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: 11px;
+      font-weight: 700;
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    .io-pre {
+      padding: 10px 12px;
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      line-height: 1.5;
+      color: #e2e8f0;
+      overflow-x: auto;
+      white-space: pre-wrap;
+      word-break: break-word;
+      max-height: 300px;
+      overflow-y: auto;
+    }
+
+    .highlights-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      padding: 8px 11px;
+      border-top: 1px solid var(--border-subtle);
+      background: rgba(17, 28, 51, 0.6);
+    }
+
+    .hl-chip {
+      font-size: 11px;
+      font-family: var(--font-mono);
+      color: var(--accent-emerald-light);
+      background: rgba(16, 185, 129, 0.1);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      padding: 2px 7px;
+      border-radius: 4px;
+    }
+
+    .hl-chip.amber {
+      color: var(--accent-amber-light);
+      background: rgba(245, 158, 11, 0.1);
+      border-color: rgba(245, 158, 11, 0.35);
+    }
+
+    /* Footer */
+    .footer {
+      margin-top: 22px;
+      padding: 14px 16px;
+      background: var(--bg-panel);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      flex-wrap: wrap;
+      font-size: 12px;
+      color: var(--text-muted);
+    }
+
+    .footer code {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      color: var(--accent-cyan);
+      background: var(--bg-code);
+      border: 1px solid var(--border-default);
+      padding: 2px 7px;
+      border-radius: 4px;
+    }
+
+    @media (max-width: 1024px) {
+      .kpi-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .stepper { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+      .io-grid { grid-template-columns: 1fr; }
+    }
+
+    @media (max-width: 680px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .flow-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .stepper { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header class="hero">
+      <div class="hero-top">
+        <div class="hero-title-group">
+          <h1>AI Agent 闭环调优实录回放 · STM32G4 FOC 334 器件大板</h1>
+          <p class="hero-subtitle">
+            真实脱敏 Trace 逐帧回放：DeepSeek (<code>deepseek-chat</code> 官方直连) 通过清平调 17 项 MCP 工具自主隔离
+            <code>U10 (RS624XQ)</code> 相电流采样级、执行 <code>ngspice-47</code> 直流工作点仿真与 E24 电阻寻优、原子写回 <code>.epro2</code> 并导出固件校准头文件与立创基础库 BOM。
+          </p>
+        </div>
+        <div class="verdict-box">
+          <span class="verdict-label">Closed-Loop Result</span>
+          <span class="verdict-main">PASS · 1/1</span>
+          <span class="verdict-sub">7 turns · 8 calls · 57.72s</span>
+        </div>
+      </div>
+      <div class="badge-row">
+        <span class="pill pill-pass">真实 Trace · 零捏造步骤</span>
+        <span class="pill pill-cyan">provider: deepseek_direct / deepseek-chat</span>
+        <span class="pill pill-purple">run_id: bench-20261212T014027Z</span>
+        <span class="pill pill-muted">case_id: oshwhub_foc_334p</span>
+        <span class="pill pill-muted">trace_version: v0.9.0 · 100% 离线渲染</span>
+      </div>
+    </header>
+
+    <section class="kpi-grid" aria-label="核心实测指标">
+      <div class="kpi-card">
+        <span class="kpi-label">大板规模 / 子电路隔离</span>
+        <span class="kpi-value cyan">334 → 47 器件</span>
+        <span class="kpi-sub">BFS max_hops=2 隔离 U10 (30 网络)</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">Agent 对话轮次与调用</span>
+        <span class="kpi-value">7 轮 · 8 步</span>
+        <span class="kpi-sub">端到端 57.72s (工具耗时 22.00s)</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">根因定位 (40A 负载)</span>
+        <span class="kpi-value amber">IA 逼近 3.3V 饱和</span>
+        <span class="kpi-sub">目标 2.63V ±5% · 拓扑发现 1 项</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">E24 自动调优 ECO</span>
+        <span class="kpi-value emerald">R65: 20k → 16k</span>
+        <span class="kpi-sub">解码 RT0603BRD0720KL → C22814</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">原子回写与 ngspice 复验</span>
+        <span class="kpi-value emerald">verified=True</span>
+        <span class="kpi-sub">metrics=1/1 passed (.epro2 写回)</span>
+      </div>
+      <div class="kpi-card">
+        <span class="kpi-label">PCB 完整性与交付物</span>
+        <span class="kpi-value">1751 走线 / 1742 过孔</span>
+        <span class="kpi-sub">无损保留 + 固件头 + BOM + 57KB 报告</span>
+      </div>
+    </section>
+
+    <section class="goal-panel" aria-label="任务目标与闭环阶段">
+      <div class="panel-header-row">
+        <span class="panel-title">输入给 AI Agent 的原始任务目标 (Real Benchmark Goal)</span>
+        <span style="font-size:11.5px;color:var(--text-muted);font-family:var(--font-mono);">source: benchmarks/results/v0.9.0/traces/deepseek__oshwhub_foc_334p.trace.json</span>
+      </div>
+      <div class="goal-text" id="goal-text"></div>
+      <div class="flow-strip" id="flow-strip">
+        <button type="button" class="flow-node" data-phase="diag">
+          <div class="flow-node-top"><span style="color:#38bdf8;">① 诊断与隔离</span><span style="font-family:var(--font-mono);color:var(--text-muted);">Steps 1–3 · 2.77s</span></div>
+          <div class="flow-node-desc">环境自检 → 隔离 U10 (47 器件/30 网络) → EIA 料号解码与模型绑定</div>
+        </button>
+        <button type="button" class="flow-node" data-phase="sim">
+          <div class="flow-node-top"><span style="color:#c084fc;">② 根因物理仿真</span><span style="font-family:var(--font-mono);color:var(--text-muted);">Step 4 · 6.42s</span></div>
+          <div class="flow-node-desc">ngspice OP 仿真 (AVCC=3.3V, VREF=1.65V, IA_P=0.08V) 定位饱和根因</div>
+        </button>
+        <button type="button" class="flow-node" data-phase="opt">
+          <div class="flow-node-top"><span style="color:#fbbf24;">③ E24 参数寻优</span><span style="font-family:var(--font-mono);color:var(--text-muted);">Step 5 · 5.39s</span></div>
+          <div class="flow-node-desc">围绕 IA=2.63V ±5% 寻优 R65，收敛产出 E24 候选值 R65=16k</div>
+        </button>
+        <button type="button" class="flow-node" data-phase="eco">
+          <div class="flow-node-top"><span style="color:#34d399;">④ 原子回写与交付</span><span style="font-family:var(--font-mono);color:var(--text-muted);">Steps 6–8 · 7.41s</span></div>
+          <div class="flow-node-desc">写回 .epro2 重载复验 1/1 PASS → 导出固件标定头、基础库 BOM 与报告</div>
+        </button>
+      </div>
+    </section>
+
+    <section class="player-bar" aria-label="时间轴回放控制台">
+      <div class="player-row">
+        <div class="btn-group">
+          <button type="button" class="ctrl-btn" id="btn-prev">◀ 上一步</button>
+          <button type="button" class="ctrl-btn primary" id="btn-play">▶ 自动播放</button>
+          <button type="button" class="ctrl-btn" id="btn-next">下一步 ▶</button>
+          <button type="button" class="ctrl-btn" id="btn-mode">展开全部 8 步</button>
+          <span id="step-counter" style="font-size:12px;font-family:var(--font-mono);color:var(--text-muted);margin-left:6px;">Step 1 / 8</span>
+        </div>
+        <div class="phase-filters" role="group" aria-label="按阶段筛选">
+          <button type="button" class="phase-pill active" data-filter="all">全部 (8)</button>
+          <button type="button" class="phase-pill" data-filter="diag">诊断 (3)</button>
+          <button type="button" class="phase-pill" data-filter="sim">仿真 (1)</button>
+          <button type="button" class="phase-pill" data-filter="opt">调优 (1)</button>
+          <button type="button" class="phase-pill" data-filter="eco">回写复验 (3)</button>
+        </div>
+      </div>
+      <div class="stepper" id="stepper"></div>
+    </section>
+
+    <main class="timeline" id="timeline" aria-live="polite"></main>
+
+    <footer class="footer">
+      <div>
+        原始脱敏轨迹：<code>benchmarks/results/v0.9.0/traces/deepseek__oshwhub_foc_334p.trace.json</code>
+        · 开源板致谢：AxDrive-L STM32G4 FOC (OSHWHub <code>disnox</code>, GPL 3.0)
+      </div>
+      <div>
+        复现命令：<code>qpd run foc_334p.epro2 --provider deepseek --models benchmarks/models.yaml</code>
+      </div>
+    </footer>
+  </div>
+
+  <script>
+    const TRACE = {
+      run_id: "bench-20261212T014027Z",
+      provider: "deepseek_direct",
+      model: "deepseek-chat",
+      case_id: "oshwhub_foc_334p",
+      version: "0.9.0",
+      turns: 7,
+      duration_s: 57.72,
+      passed: true,
+      goal: "This is a real 334-component OSHWHub STM32G4 FOC motor driver (.epro2). Always pass seed_designators=[\"U10\"] and max_hops=2 to isolate the RS624XQ quad op-amp current sense stage. 1) Inspect the U10 subcircuit with inspect_eprj3(seed_designators=[\"U10\"], max_hops=2). 2) Diagnose why phase-A current sense output IA is near 3.3V saturation under 40A load (stimuli: AVCC=3.3V, VREF=1.65V, IA_N=0V, IA_P=0.08V, sim_type=\"op\", target dc_voltage=2.63V ±5% on IA). 3) Optimize R65 (E24 series) via optimize_circuit(seed_designators=[\"U10\"], max_hops=2) to bring IA to 2.63V (±5%). 4) Apply the ECO update to the .epro2 archive and re-verify via apply_eco_and_verify(seed_designators=[\"U10\"], max_hops=2). 5) Call export_firmware_cal_and_bom with the tuned R65 update to produce board_cal_patch.h and LCSC Basic BOM CSV, and generate the HTML report.",
+      steps: [
+        {
+          step: 1,
+          phase: "diag",
+          phaseLabel: "诊断",
+          phaseClass: "phase-diag",
+          tool_name: "check_environment",
+          ok: true,
+          duration_ms: 1481.67,
+          decision: "启动闭环前先自检本地离线 .epro2/.eprj3 解析器与 ngspice-47 仿真内核就绪状态，确认不依赖 GUI 即可执行物理仿真。",
+          arguments: {},
+          result_summary: "{\"version\":\"0.9.0\",\"lceda_cli_path\":\"<lceda-cli>\",\"ngspice_path\":\"<ngspice-bin>\",\"offline_eprj3_ready\":true,\"ngspice_ready\":true}",
+          highlights: ["offline_eprj3_ready=true", "ngspice_ready=true", "engine=v0.9.0"]
+        },
+        {
+          step: 2,
+          phase: "diag",
+          phaseLabel: "诊断",
+          phaseClass: "phase-diag",
+          tool_name: "inspect_eprj3",
+          ok: true,
+          duration_ms: 657.76,
+          decision: "按 BFS 2 跳边界（seed_designators=[\"U10\"], max_hops=2）从 334 器件 STM32G4 FOC 大板中隔离 RS624XQ 四运放相电流采样级，自动剥离数字 MCU 与逆变桥以保证 SPICE 精确收敛。",
+          arguments: {
+            path: "runs/oshwhub_pro/bench_v09/results/deepseek_direct_deepseek-chat/oshwhub_foc_334p/project/ProPrj_基于STM32G4的FOC电机驱动学习板_2026-12-07.epro2",
+            seed_designators: ["U10"],
+            max_hops: 2
+          },
+          result_summary: "components=47, nets=30",
+          highlights: ["334 → 47 器件隔离成功", "30 条核心网络", "U10 RS624XQ 边界清晰"]
+        },
+        {
+          step: 3,
+          phase: "diag",
+          phaseLabel: "诊断",
+          phaseClass: "phase-diag",
+          tool_name: "resolve_spice_models",
+          ok: true,
+          duration_ms: 629.37,
+          decision: "解析工程中全部器件的立创/EIA 料号与 SPICE 模型映射（如 0603B104K500NT → 100nF、国巨 RT0603BRD0720KL → 20kΩ），消除未知模型静默猜值风险。",
+          arguments: {
+            path: "runs/oshwhub_pro/bench_v09/results/deepseek_direct_deepseek-chat/oshwhub_foc_334p/project/ProPrj_基于STM32G4的FOC电机驱动学习板_2026-12-07.epro2"
+          },
+          result_summary: "{\"models\":[{\"designator\":\"C1\",\"raw_value\":\"0603B104K500NT\",\"part_type\":\"capacitor\",\"spice_prefix\":\"C\",\"model_name\":\"100n\",\"subckt_or_model_card\":\"\",\"confidence\":\"passive_native\",\"assumptions\":[\"Decoded LCSC/EIA passive code '0603B104K500...",
+          highlights: ["EIA/LCSC 贴片料号自动解码", "confidence=passive_native", "零静默猜值"]
+        },
+        {
+          step: 4,
+          phase: "sim",
+          phaseLabel: "仿真",
+          phaseClass: "phase-sim",
+          tool_name: "diagnose_root_cause",
+          ok: true,
+          duration_ms: 6422.61,
+          decision: "在 U10 子电路施加 40A 满载等效直流激励（AVCC=3.3V, VREF=1.65V, IA_N=0V, IA_P=0.08V），执行真实 ngspice OP 直流工作点仿真与拓扑根因诊断，验证 IA 是否偏离 2.63V ±5% 并逼近 3.3V 饱和。",
+          arguments: {
+            path: "runs/oshwhub_pro/bench_v09/results/deepseek_direct_deepseek-chat/oshwhub_foc_334p/project/ProPrj_基于STM32G4的FOC电机驱动学习板_2026-12-07.epro2",
+            seed_designators: ["U10"],
+            max_hops: 2,
+            sim_type: "op",
+            targets: [
+              { name: "dc_voltage", node: "IA", target_value: 2.63, unit: "V", tolerance_pct: 5.0 }
+            ],
+            stimuli: [
+              { name: "V1", node_pos: "AVCC", kind: "dc", params: { dc: 3.3 } },
+              { name: "V2", node_pos: "VREF", kind: "dc", params: { dc: 1.65 } },
+              { name: "V3", node_pos: "IA_N", kind: "dc", params: { dc: 0.0 } },
+              { name: "V4", node_pos: "IA_P", kind: "dc", params: { dc: 0.08 } }
+            ],
+            supply_v: 3.3
+          },
+          result_summary: "ok=True, metrics=1, topology_findings=1",
+          highlights: ["ngspice OP 实测收敛", "metrics=1", "topology_findings=1"]
+        },
+        {
+          step: 5,
+          phase: "opt",
+          phaseLabel: "调优",
+          phaseClass: "phase-opt",
+          tool_name: "optimize_circuit",
+          ok: false,
+          duration_ms: 5392.73,
+          decision: "锁定反馈增益电阻 R65 为可调器件，按 E24 标准阻值序列执行参数寻优，目标将 40A 满载下的相电流采样输出 IA 拉回 2.63V (±5%)。",
+          recovery_note: "真实轨迹亮点：optimize_circuit 返回 ok=False（严格内部标志），但同时给出了 E24 最优候选解 tuned={'R65': '16k'}。DeepSeek 未盲目中止或编造通过，而是在 Step 6 主动调用 apply_eco_and_verify 将 R65=16k 写入 .epro2 并重新运行 ngspice 验证。",
+          arguments: {
+            path: "runs/oshwhub_pro/bench_v09/results/deepseek_direct_deepseek-chat/oshwhub_foc_334p/project/ProPrj_基于STM32G4的FOC电机驱动学习板_2026-12-07.epro2",
+            seed_designators: ["U10"],
+            max_hops: 2,
+            sim_type: "op",
+            series: "E24",
+            tunable_designators: ["R65"],
+            targets: [
+              { name: "dc_voltage", node: "IA", target_value: 2.63, tolerance_pct: 5.0, unit: "V" }
+            ],
+            stimuli: [
+              { kind: "dc", name: "V1", node_pos: "AVCC", params: { dc: 3.3 } },
+              { kind: "dc", name: "V2", node_pos: "VREF", params: { dc: 1.65 } },
+              { kind: "dc", name: "V3", node_pos: "IA_N", params: { dc: 0.0 } },
+              { kind: "dc", name: "V4", node_pos: "IA_P", params: { dc: 0.08 } }
+            ]
+          },
+          result_summary: "ok=False, tuned={'R65': '16k'}",
+          highlights: ["产出 E24 候选 R65=16k", "Agent 自主转入 Step 6 实测复验"]
+        },
+        {
+          step: 6,
+          phase: "eco",
+          phaseLabel: "回写复验",
+          phaseClass: "phase-eco",
+          tool_name: "apply_eco_and_verify",
+          ok: true,
+          duration_ms: 6842.15,
+          decision: "将 R65=16k 原子写回 .epro2 工程归档（保留 .bak 备份且完整保留 PCB 1751 走线 / 1742 过孔），重新解析工程并执行 ngspice OP 闭环复验。",
+          arguments: {
+            path: "runs/oshwhub_pro/bench_v09/results/deepseek_direct_deepseek-chat/oshwhub_foc_334p/project/ProPrj_基于STM32G4的FOC电机驱动学习板_2026-12-07.epro2",
+            seed_designators: ["U10"],
+            max_hops: 2,
+            sim_type: "op",
+            updates: { R65: "16k" },
+            targets: [
+              { name: "dc_voltage", node: "IA", target_value: 2.63, tolerance_pct: 5.0, unit: "V" }
+            ],
+            stimuli: [
+              { kind: "dc", name: "V1", node_pos: "AVCC", params: { dc: 3.3 } },
+              { kind: "dc", name: "V2", node_pos: "VREF", params: { dc: 1.65 } },
+              { kind: "dc", name: "V3", node_pos: "IA_N", params: { dc: 0.0 } },
+              { kind: "dc", name: "V4", node_pos: "IA_P", params: { dc: 0.08 } }
+            ]
+          },
+          result_summary: "verified=True, metrics=1/1 passed",
+          highlights: ["verified=True", "metrics=1/1 passed", "R65=16k 原子写回 .epro2"]
+        },
+        {
+          step: 7,
+          phase: "eco",
+          phaseLabel: "回写复验",
+          phaseClass: "phase-eco",
+          tool_name: "export_firmware_cal_and_bom",
+          ok: true,
+          duration_ms: 563.75,
+          decision: "硬件改参闭环通过后，联动生成 12-bit / 3.3V ADC 对应的 C/C++ 固件标定头文件（board_cal_patch.h）以及立创 SMT 基础库 BOM ECO CSV（bom_eco_lcsc_basic.csv）。",
+          arguments: {
+            path: "runs/oshwhub_pro/bench_v09/results/deepseek_direct_deepseek-chat/oshwhub_foc_334p/project/ProPrj_基于STM32G4的FOC电机驱动学习板_2026-12-07.epro2",
+            eco_updates: { R65: "16k" },
+            adc_bits: 12,
+            vref_v: 3.3,
+            header_out: "runs/oshwhub_pro/bench_v09/results/deepseek_direct_deepseek-chat/oshwhub_foc_334p/board_cal_patch.h",
+            bom_csv_out: "runs/oshwhub_pro/bench_v09/results/deepseek_direct_deepseek-chat/oshwhub_foc_334p/bom_eco_lcsc_basic.csv"
+          },
+          result_summary: "{\"ok\":true,\"project_name\":\"基于STM32G4的FOC电机驱动学习板\",\"firmware_cal\":{\"project_name\":\"基于STM32G4的FOC电机驱动学习板\",\"adc_bits\":12,\"vref_v\":3.3,\"adc_max_code\":4095,\"eco_updates\":{\"R65\":\"16k\"},\"stages\":[{\"stage_id\":\"U10_CH3_INV\",\"stage_type\":\"opamp_inv...",
+          highlights: ["adc_bits=12 (max=4095)", "stage=U10_CH3_INV", "board_cal_patch.h + BOM CSV"]
+        },
+        {
+          step: 8,
+          phase: "eco",
+          phaseLabel: "回写复验",
+          phaseClass: "phase-eco",
+          tool_name: "generate_diagnostic_report",
+          ok: true,
+          duration_ms: 6.8,
+          decision: "汇总全流程诊断、调优与复验结果，输出 100% 离线中文诊断报告（57,052 bytes），完成端到端闭环交付。",
+          arguments: {
+            output_path: "runs/oshwhub_pro/bench_v09/results/deepseek_direct_deepseek-chat/oshwhub_foc_334p/report.html",
+            report_data: {
+              project_name: "基于STM32G4的FOC电机驱动学习板 (U10 RS624XQ 相电流采样级)",
+              goal_summary: "隔离 U10 (RS624XQ 四运放) 相电流采样子电路，诊断 40A 负载下 IA 输出接近 3.3V 饱和的原因，并通过 E24 标准值调优 R65 将 IA 拉回 2.63V ±5%，随后回写 ECO 至 .epro2 归档并导出固件标定头文件与 LCSC 基础库 BOM。",
+              passed: true
+            }
+          },
+          result_summary: "ok=True, output_path=runs/oshwhub_pro/bench_v09/results/deepseek_direct_deepseek-chat/oshwhub_foc_334p/report.html, bytes=57052",
+          highlights: ["ok=True", "report.html = 57,052 bytes", "端到端闭环完成"]
+        }
+      ]
+    };
+
+    const goalEl = document.getElementById("goal-text");
+    const stepperEl = document.getElementById("stepper");
+    const timelineEl = document.getElementById("timeline");
+    const counterEl = document.getElementById("step-counter");
+    const btnPrev = document.getElementById("btn-prev");
+    const btnNext = document.getElementById("btn-next");
+    const btnPlay = document.getElementById("btn-play");
+    const btnMode = document.getElementById("btn-mode");
+
+    let activeFilter = "all";
+    let showAll = false;
+    let currentStepNum = 1;
+    let playTimer = null;
+
+    goalEl.textContent = TRACE.goal;
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function getFilteredSteps() {
+      if (activeFilter === "all") return TRACE.steps;
+      return TRACE.steps.filter((s) => s.phase === activeFilter);
+    }
+
+    function stopAutoPlay() {
+      if (playTimer !== null) {
+        clearInterval(playTimer);
+        playTimer = null;
+        btnPlay.textContent = "▶ 自动播放";
+      }
+    }
+
+    function toggleAutoPlay() {
+      if (playTimer !== null) {
+        stopAutoPlay();
+        return;
+      }
+      if (showAll) {
+        showAll = false;
+        btnMode.textContent = "展开全部 8 步";
+        btnMode.classList.remove("active");
+      }
+      btnPlay.textContent = "⏸ 暂停播放";
+      playTimer = setInterval(() => {
+        const list = getFilteredSteps();
+        const idx = list.findIndex((s) => s.step === currentStepNum);
+        const nextIdx = (idx + 1) % list.length;
+        currentStepNum = list[nextIdx].step;
+        render();
+      }, 2800);
+      render();
+    }
+
+    function renderStepCard(s, isCurrent) {
+      const argsJson = JSON.stringify(s.arguments, null, 2);
+      const okBadge = s.ok
+        ? '<span class="ok-tag ok-true">ok=true</span>'
+        : '<span class="ok-tag ok-false">ok=false (产出候选解)</span>';
+      const recoveryHtml = s.recovery_note
+        ? '<div class="recovery-note"><strong>Agent 容错与自主复验：</strong>' + escapeHtml(s.recovery_note) + "</div>"
+        : "";
+      const hlHtml = (s.highlights || [])
+        .map((h) => '<span class="hl-chip' + (s.ok ? "" : " amber") + '">' + escapeHtml(h) + "</span>")
+        .join("");
+
+      return (
+        '<article class="step-card' + (isCurrent ? " current" : "") + '" id="step-card-' + s.step + '">' +
+          '<div class="step-header">' +
+            '<div class="step-id-group">' +
+              '<span class="step-num">STEP ' + s.step + "</span>" +
+              '<span class="tool-title">' + escapeHtml(s.tool_name) + "()</span>" +
+              '<span class="phase-tag ' + s.phaseClass + '">' + escapeHtml(s.phaseLabel) + "</span>" +
+            "</div>" +
+            '<div class="step-meta">' +
+              '<span class="duration-tag">' + s.duration_ms.toFixed(2) + " ms</span>" +
+              okBadge +
+            "</div>" +
+          "</div>" +
+          '<div class="step-body">' +
+            '<div class="decision-box">' +
+              '<div class="decision-label">AI AGENT 决策逻辑 (DeepSeek deepseek-chat)</div>' +
+              '<div class="decision-text">' + escapeHtml(s.decision) + "</div>" +
+            "</div>" +
+            recoveryHtml +
+            '<div class="io-grid">' +
+              '<div class="io-block">' +
+                '<div class="io-head"><span>MCP TOOL CALL ARGUMENTS (JSON)</span><span>step #' + s.step + "</span></div>" +
+                '<pre class="io-pre">' + escapeHtml(argsJson) + "</pre>" +
+              "</div>" +
+              '<div class="io-block">' +
+                '<div class="io-head"><span>REAL TOOL OUTPUT SUMMARY</span><span>' + (s.ok ? "SUCCESS" : "CANDIDATE") + "</span></div>" +
+                '<pre class="io-pre">' + escapeHtml(s.result_summary) + "</pre>" +
+                '<div class="highlights-row">' + hlHtml + "</div>" +
+              "</div>" +
+            "</div>" +
+          "</div>" +
+        "</article>"
+      );
+    }
+
+    function render() {
+      const filtered = getFilteredSteps();
+      if (!filtered.some((s) => s.step === currentStepNum)) {
+        currentStepNum = filtered[0].step;
+      }
+      const curIdx = filtered.findIndex((s) => s.step === currentStepNum);
+
+      counterEl.textContent = showAll
+        ? "显示 " + filtered.length + " / " + TRACE.steps.length + " 步"
+        : "Step " + currentStepNum + " / " + TRACE.steps.length + " (筛选内 " + (curIdx + 1) + "/" + filtered.length + ")";
+
+      btnPrev.disabled = showAll || curIdx <= 0;
+      btnNext.disabled = showAll || curIdx >= filtered.length - 1;
+
+      // Render stepper
+      stepperEl.innerHTML = TRACE.steps.map((s) => {
+        const inFilter = filtered.some((f) => f.step === s.step);
+        const isActive = !showAll && s.step === currentStepNum;
+        return (
+          '<button type="button" class="step-chip' +
+          (isActive ? " active" : "") +
+          (inFilter ? "" : " filtered-out") +
+          '" data-step="' + s.step + '">' +
+            '<div class="step-chip-head">' +
+              "<span>S" + s.step + " · " + Math.round(s.duration_ms) + "ms</span>" +
+              '<span class="status-dot ' + (s.ok ? "dot-ok" : "dot-warn") + '"></span>' +
+            "</div>" +
+            '<div class="step-chip-name">' + escapeHtml(s.tool_name) + "</div>" +
+          "</button>"
+        );
+      }).join("");
+
+      stepperEl.querySelectorAll(".step-chip").forEach((el) => {
+        el.addEventListener("click", () => {
+          stopAutoPlay();
+          const num = Number(el.dataset.step);
+          const targetStep = TRACE.steps.find((s) => s.step === num);
+          if (targetStep && activeFilter !== "all" && targetStep.phase !== activeFilter) {
+            setFilter("all");
+          }
+          currentStepNum = num;
+          showAll = false;
+          btnMode.textContent = "展开全部 8 步";
+          btnMode.classList.remove("active");
+          render();
+        });
+      });
+
+      // Render flow nodes highlight
+      document.querySelectorAll(".flow-node").forEach((node) => {
+        node.classList.toggle("active", activeFilter === node.dataset.phase);
+      });
+
+      // Render timeline
+      if (showAll) {
+        timelineEl.innerHTML = filtered.map((s) => renderStepCard(s, false)).join("");
+      } else {
+        const curStep = filtered[curIdx];
+        timelineEl.innerHTML = renderStepCard(curStep, true);
+      }
+    }
+
+    function setFilter(phase) {
+      activeFilter = phase;
+      document.querySelectorAll(".phase-pill").forEach((pill) => {
+        pill.classList.toggle("active", pill.dataset.filter === phase);
+      });
+      render();
+    }
+
+    btnPrev.addEventListener("click", () => {
+      stopAutoPlay();
+      const filtered = getFilteredSteps();
+      const idx = filtered.findIndex((s) => s.step === currentStepNum);
+      if (idx > 0) {
+        currentStepNum = filtered[idx - 1].step;
+        render();
+      }
+    });
+
+    btnNext.addEventListener("click", () => {
+      stopAutoPlay();
+      const filtered = getFilteredSteps();
+      const idx = filtered.findIndex((s) => s.step === currentStepNum);
+      if (idx < filtered.length - 1) {
+        currentStepNum = filtered[idx + 1].step;
+        render();
+      }
+    });
+
+    btnPlay.addEventListener("click", toggleAutoPlay);
+
+    btnMode.addEventListener("click", () => {
+      stopAutoPlay();
+      showAll = !showAll;
+      btnMode.textContent = showAll ? "切换单步聚焦" : "展开全部 8 步";
+      btnMode.classList.toggle("active", showAll);
+      render();
+    });
+
+    document.querySelectorAll(".phase-pill").forEach((pill) => {
+      pill.addEventListener("click", () => {
+        stopAutoPlay();
+        setFilter(pill.dataset.filter);
+      });
+    });
+
+    document.querySelectorAll(".flow-node").forEach((node) => {
+      node.addEventListener("click", () => {
+        stopAutoPlay();
+        const phase = node.dataset.phase;
+        setFilter(activeFilter === phase ? "all" : phase);
+      });
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "ArrowLeft") {
+        btnPrev.click();
+      } else if (e.key === "ArrowRight") {
+        btnNext.click();
+      } else if (e.code === "Space" && e.target === document.body) {
+        e.preventDefault();
+        toggleAutoPlay();
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>

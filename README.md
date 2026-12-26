@@ -30,7 +30,7 @@
 
 ## 入口与演示视频
 
-- **在线交互报告展厅（无需安装，浏览器直接体验真实 SVG 报告）**：<https://2160763843a-cpu.github.io/qingpingdiao-eda/>
+- **在线交互报告展厅（无需安装，浏览器直接体验 6 份真实交互报告，含 AI Agent 7 轮 / 8 步自主调优实录回放）**：<https://2160763843a-cpu.github.io/qingpingdiao-eda/>
 - **嘉立创EDA 官方扩展广场（已正式上架，客户端内搜索「清平调」一键安装）**：<https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao>
 - **PyPI 一键安装（无需 `git clone`）**：<https://pypi.org/project/qingpingdiao/>
 - **完整端到端实操演示视频（3 分 48 秒 · 中文配音 + 字幕 · v1.2.5 最新实录）**：
@@ -41,7 +41,7 @@
 
 ### 真实离线中文报告与插件效果一览（100% 离线零 CDN 外链）
 
-> **在线交互报告展厅 — 无需安装，浏览器直接体验真实 SVG 报告**：[<https://2160763843a-cpu.github.io/qingpingdiao-eda/>](https://2160763843a-cpu.github.io/qingpingdiao-eda/)（支持悬停器件查看参数、点击网络高亮整条连线，100% 离线真 `ngspice-47` 生成）。
+> **在线交互报告展厅 — 6 份真实交互报告（含 AI Agent 7 轮 / 8 步自主调优实录回放）**：[<https://2160763843a-cpu.github.io/qingpingdiao-eda/>](https://2160763843a-cpu.github.io/qingpingdiao-eda/)（支持单步回放 AI Agent 工具调用轨迹、悬停器件查看参数、点击网络高亮整条连线，100% 离线真 `ngspice-47` 生成）。
 
 | 334 器件 FOC `.epro2` 全板主动体检 + 交互式 SVG 拓扑图 | 85°C 结温 + 多轨 PDN 电源阻抗对比曲线 |
 | :---: | :---: |
