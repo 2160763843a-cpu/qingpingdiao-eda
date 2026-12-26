@@ -34,7 +34,7 @@
 我们在 3 块来自立创开源硬件平台的真实复杂 `.epro2` 工程（200 器件 HiFi 功放、334 器件 STM32G4 FOC 驱动板、385 器件 6 层四合一电源）上，对 **11 家唯一大模型厂商**进行了端到端 Agent 闭环压测：
 - **10 / 11 家厂商达成 3/3 全绿（90.9%）**：DeepSeek（官方直连）、字节豆包（官方直连）、通义千问、Moonshot Kimi、智谱 GLM、Google Gemini、OpenAI、MiniMax、阶跃星辰、腾讯混元；
 - **总通过率 32 / 33（97.0%）**，33 份脱敏轨迹全部公开归档于 `benchmarks/results/v0.9.0/`；
-- 全套代码 `pytest` **381 / 381 全部通过**，GitHub Actions Linux CI 持续绿色。
+- 全套代码 `pytest` **784 / 784 全部通过**，GitHub Actions Linux CI 持续绿色。
 
 *(发布时插入仓库图片 `docs/assets/multi_vendor_matrix.svg`)*
 

@@ -54,7 +54,7 @@
 
 ## 四、实测验证数据与开源合规声明
 
-- **工程质量门禁**：`ruff check` **0 errors**；`pytest` **381/381 全绿**；GitHub Actions Linux CI 持续绿色通过。
+- **工程质量门禁**：`ruff check` **0 errors**；`pytest` **784/784 全绿**；GitHub Actions Linux CI 持续绿色通过。
 - **11 家唯一大模型厂商双重实测矩阵**：
   1. **200–385 器件真实 OSHWHub `.epro2` 大板矩阵（`v0.9.0`）**：在 DeepSeek（官方直连）、字节豆包（官方直连）、通义千问、Kimi、智谱 GLM、Gemini、OpenAI、MiniMax、阶跃星辰、腾讯混元、小米 MiMo 共 11 家厂商下实测 33 组闭环，**10/11 家达成 3/3 全绿（90.9%），总通过率 32/33（97.0%）**，脱敏轨迹全量归档于 `benchmarks/results/v0.9.0/`。
   2. **基础 4 案例基准矩阵（`v0.4.2`）**：同 11 家厂商 **10/11 全绿，43/44（97.7%）**；Pro 旗舰工业板（Case 6–9）DeepSeek 官方直连 **4/4（100%）**。

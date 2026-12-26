@@ -756,7 +756,7 @@
         id: "agent_foc_replay",
         file: "reports/agent_foc_replay.html",
         size: "43.1 KB",
-        version: "v1.2.5",
+        version: "v0.9.0 实录",
         repro: "qpd run foc_334p.epro2 --provider deepseek --models benchmarks/models.yaml",
         hint: "支持：单步/自动播放 7 轮 8 步真实 DeepSeek Trace · 按阶段筛选 · 100% 离线零捏造（源自 v0.9.0 脱敏日志）",
         typeLabel: "AI Agent 闭环实录",
@@ -783,17 +783,16 @@
       {
         id: "xm_power_kit_multidomain",
         file: "reports/xm_power_kit_multidomain.html",
-        size: "112.7 KB",
+        size: "111.9 KB",
         version: "v1.2.5",
         repro: "qpd multidomain xm_power_kit.epro2 --ambient-c 85 --html xm_power_kit_multidomain.html",
-        hint: "工程注记：VOUT 为外接可调电源输出轨，采用大封装储能/电解电容，其 ESL 在 100 MHz 高于 SRF 后呈感性（pdn.py 按封装建模）；高速数字轨（3V3/5V）才是低 MHz 阻抗约束重点。",
-        note: "注：VOUT 为外接可调电源输出轨，大封装储能/电解电容 ESL 在 100 MHz 高于 SRF 后自然呈感性（pdn.py 按封装建模）；高速数字轨（3V3/5V）才是低 MHz 阻抗约束重点。",
+        hint: "支持：查看 85°C 分区结温、6 轨对数 PDN 阻抗（0 FAIL / 2 WARN / 4 PASS，最差 LDO_5V 424.7 mΩ @ 144.8 kHz）与开关节点 EMI FFT · 100% 离线真 ngspice-47 生成",
         typeLabel: "多物理域热/PDN/EMI",
         typeClass: "type-multidomain",
         scale: "385 器件 · Ta=85°C",
         title: "XM_POWER_KIT 85°C 结温 + 6 轨 PDN + EMI",
-        desc: "8/8 电源域热-电耦合收敛（145 耗散器件，总功耗 0.109 W），6 轨 PDN 阻抗扫描与开关节点 EMI FFT。",
-        metrics: ["Max Tj 92.0°C (R130)", "6 轨 PDN · 峰 24.12 Ω", "8/8 域收敛"]
+        desc: "8/8 电源域热-电耦合收敛（145 耗散器件，总功耗 0.114 W），6 轨 PDN 阻抗扫描（0 FAIL / 2 WARN / 4 PASS，最差 LDO_5V 424.7 mΩ @ 144.8 kHz）与开关节点 EMI FFT。",
+        metrics: ["Max Tj 92.0°C (R130)", "6 轨 PDN · 峰 424.7 mΩ", "0 FAIL · 2 WARN · 4 PASS"]
       },
       {
         id: "xm_power_kit_stability",
