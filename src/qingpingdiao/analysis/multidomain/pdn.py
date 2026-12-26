@@ -155,12 +155,21 @@ def analyze_pdn_impedance(
     pcb_r_ohm = 0.0
     pcb_l_nh = 0.0
     pcb_c_pf = 0.0
+    l_mount_nh = 0.0
     if pcb_model is not None:
         net_para = pcb_model.get_net(rail_clean)
         if net_para is not None:
             pcb_r_ohm = round(float(net_para.r_trace_ohm), 6)
             pcb_l_nh = round(float(net_para.total_l_nh), 4)
             pcb_c_pf = round(float(net_para.c_trace_pf), 4)
+            if pcb_l_nh > 0.0:
+                # Local pad + via + short stub mounting loop inductance per decoupling cap.
+                # Bounded to [0.5, 1.0] nH so local parallel MLCCs always reduce HF |Z(f)|.
+                if net_para.via_count > 0 and net_para.l_via_nh > 0.0:
+                    l_via_unit = float(net_para.l_via_nh) / float(net_para.via_count)
+                    l_mount_nh = min(max(l_via_unit, 0.5), 1.0)
+                else:
+                    l_mount_nh = 0.6
 
     f_lo = max(float(f_start_hz), 1.0)
     f_hi = max(float(f_stop_hz), f_lo * 10.0)
@@ -169,19 +178,25 @@ def analyze_pdn_impedance(
     omega = 2.0 * np.pi * freqs
 
     # Realistic VRM output impedance branch (R_vrm = 50 mOhm, L_vrm = 200 nH)
+    # in series with upstream PCB power-rail feed resistance/inductance.
     z_vrm = 0.05 + 1j * omega * 200e-9
-    y_total = 1.0 / z_vrm
+    z_pcb_feed = pcb_r_ohm + 1j * omega * (pcb_l_nh * 1e-9)
+    z_vrm_feed = z_vrm + z_pcb_feed
+    y_total = 1.0 / z_vrm_feed
 
     for cap in caps:
-        z_c = cap.esr_ohm + 1j * omega * (cap.esl_nh * 1e-9) + 1.0 / (1j * omega * cap.capacitance_f)
+        esl_eff_nh = cap.esl_nh + l_mount_nh
+        z_c = (
+            cap.esr_ohm
+            + 1j * omega * (esl_eff_nh * 1e-9)
+            + 1.0 / (1j * omega * cap.capacitance_f)
+        )
         y_total = y_total + (1.0 / z_c)
 
     if pcb_c_pf > 0.0:
         y_total = y_total + 1j * omega * (pcb_c_pf * 1e-12)
 
-    z_parallel = 1.0 / y_total
-    z_pcb_series = pcb_r_ohm + 1j * omega * (pcb_l_nh * 1e-9)
-    z_pdn = z_parallel + z_pcb_series
+    z_pdn = 1.0 / y_total
     z_mag = np.abs(z_pdn)
 
     # Detect interior local maxima (parallel anti-resonance peaks)
@@ -218,17 +233,34 @@ def analyze_pdn_impedance(
         )
     elif z_peak > target_z_ohm:
         status = "FAIL"
-        # Suggest an intermediate capacitance whose SRF with 0603 ESL (0.6 nH) lands near f_peak
-        c_ideal = 1.0 / ((2.0 * math.pi * f_peak) ** 2 * 0.6e-9)
-        recs.append(
-            f"在 {_format_freq_zh(f_peak)} 处检测到{'反谐振峰' if has_anti_res else '阻抗超标'} "
-            f"|Z|={_format_ohm_zh(z_peak)}（超过目标限值 {_format_ohm_zh(target_z_ohm)}）。"
-            f"{_build_pdn_cap_advice(c_ideal, has_anti_res=has_anti_res)}"
-        )
+        is_hf_band_edge = (not has_anti_res) and (peak_idx == n_pts - 1)
+        is_lf_band_edge = (not has_anti_res) and (peak_idx == 0)
+        if is_hf_band_edge:
+            recs.append(
+                f"在 {_format_freq_zh(f_peak)} 处检测到高频感性阻抗超标 "
+                f"|Z|={_format_ohm_zh(z_peak)}（超过目标限值 {_format_ohm_zh(target_z_ohm)}）。"
+                "高频末端由电容封装 ESL 与焊盘/过孔安装回路电感主导，建议增加多颗低 ESL 小封装（0402/0603）"
+                "去耦电容紧贴电源引脚并联放置，并缩短焊盘到电源/地平面的过孔回流路径以压低高频感性阻抗。"
+            )
+        elif is_lf_band_edge:
+            recs.append(
+                f"在 {_format_freq_zh(f_peak)} 处检测到低频/直流阻抗超标 "
+                f"|Z|={_format_ohm_zh(z_peak)}（超过目标限值 {_format_ohm_zh(target_z_ohm)}），"
+                f"主要由供电内阻与 PCB 走线直流电阻（{pcb_r_ohm:.3f} Ω）决定；"
+                "建议加宽电源走线、增加铜厚或改用电源平面层以降低直流阻抗。"
+            )
+        else:
+            # Suggest an intermediate capacitance whose SRF with 0603 ESL (0.6 nH) lands near f_peak
+            c_ideal = 1.0 / ((2.0 * math.pi * f_peak) ** 2 * 0.6e-9)
+            recs.append(
+                f"在 {_format_freq_zh(f_peak)} 处检测到{'反谐振峰' if has_anti_res else '阻抗超标'} "
+                f"|Z|={_format_ohm_zh(z_peak)}（超过目标限值 {_format_ohm_zh(target_z_ohm)}）。"
+                f"{_build_pdn_cap_advice(c_ideal, has_anti_res=has_anti_res)}"
+            )
         if pcb_l_nh > 2.0:
             recs.append(
-                f"PCB 走线寄生电感达 {pcb_l_nh:.2f} nH（直流电阻 {pcb_r_ohm:.3f} Ω），显著抬升了高频阻抗；"
-                "建议加宽电源走线、改用电源平面层并增加多颗并联回流过孔。"
+                f"PCB 上游供电走线寄生电感达 {pcb_l_nh:.2f} nH（直流电阻 {pcb_r_ohm:.3f} Ω），"
+                "会抬升中低频反谐振峰值与直流压降；建议加宽电源走线、改用电源平面层并增加多颗并联回流过孔。"
             )
     elif z_band_max > target_z_ohm * 1.2 or z_peak > target_z_ohm * 0.8:
         status = "WARN"
