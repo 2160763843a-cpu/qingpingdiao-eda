@@ -203,7 +203,7 @@ def test_tier2_behavioral_macro_synthesis_all_categories() -> None:
             _comp("Q10", "BSS84"),
             _comp("Q11", "BC547"),
             _comp("U10", "AD8065"),
-            _comp("U11", "XC6206P332MR"),
+            _comp("U11", "AP2112K-3.3"),
             _comp("U12", "MP1584EN"),
             _comp("U13", "MY_CUSTOM_REG"),
         ]
@@ -532,7 +532,7 @@ def test_ngspice_tier2_synthesized_macros(tmp_path: Path) -> None:
             _comp("M9", "CUSTOM_NMOS"),
             _comp("Q9", "CUSTOM_NPN"),
             _comp("U9", "CUSTOM_OPAMP"),
-            _comp("U10", "XC6206P332MR"),
+            _comp("U10", "AP2112K-3.3"),
             _comp("U11", "MP1584EN"),
         ]
     )

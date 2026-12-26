@@ -9,7 +9,7 @@
 
 **参赛赛道：AI Agent 赛道** | #嘉立创EDA AI生态热身赛 #嘉立创EDA CLI API AI硬件开发工具生态热身赛
 
-> 快速导航：[30 秒快速开始](#30-秒快速开始) · [核心能力与边界](#核心能力与工程边界) · [系统架构](#系统架构一核多端) · [真实大板实测（最高 385 器件）](#真实开源大板实测与内置基准案例) · [多模型矩阵](#实机验证与多模型实测成绩摘要) · [目标验收表](#目标验收表竞赛评审标准-1-to-1-映射)
+> 快速导航：[在线交互报告展厅](https://2160763843a-cpu.github.io/qingpingdiao-eda/) · [30 秒快速开始](#30-秒快速开始) · [核心能力与边界](#核心能力与工程边界) · [系统架构](#系统架构一核多端) · [真实大板实测（最高 385 器件）](#真实开源大板实测与内置基准案例) · [多模型矩阵](#实机验证与多模型实测成绩摘要) · [目标验收表](#目标验收表竞赛评审标准-1-to-1-映射)
 
 > **清**（清纹波、清噪声、清收敛异常）· **平**（平频响、平瞬态、平热与 SOA 应力）· **调**（参数与拓扑自动调优双向闭环）
 
@@ -30,6 +30,7 @@
 
 ## 入口与演示视频
 
+- **在线交互报告展厅（无需安装，浏览器直接体验真实 SVG 报告）**：<https://2160763843a-cpu.github.io/qingpingdiao-eda/>
 - **嘉立创EDA 官方扩展广场（已正式上架，客户端内搜索「清平调」一键安装）**：<https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao>
 - **PyPI 一键安装（无需 `git clone`）**：<https://pypi.org/project/qingpingdiao/>
 - **完整端到端实操演示视频（3 分 48 秒 · 中文配音 + 字幕 · v1.2.5 最新实录）**：
@@ -39,6 +40,8 @@
   - 演示分镜脚本与一键复现命令见 [`docs/submission/demo_video_script.md`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/docs/submission/demo_video_script.md)
 
 ### 真实离线中文报告与插件效果一览（100% 离线零 CDN 外链）
+
+> **在线交互报告展厅 — 无需安装，浏览器直接体验真实 SVG 报告**：[<https://2160763843a-cpu.github.io/qingpingdiao-eda/>](https://2160763843a-cpu.github.io/qingpingdiao-eda/)（支持悬停器件查看参数、点击网络高亮整条连线，100% 离线真 `ngspice-47` 生成）。
 
 | 334 器件 FOC `.epro2` 全板主动体检 + 交互式 SVG 拓扑图 | 85°C 结温 + 多轨 PDN 电源阻抗对比曲线 |
 | :---: | :---: |
@@ -210,7 +213,7 @@ uv run mypy src/qingpingdiao/pipelines.py src/qingpingdiao/eda/bom_enrichment.py
    - 在线对接 `lceda-pro` Headless CLI（`format validate`、`SCH_Drc`、`sch_SimulationEngine.pushData` 与画布网表导出），离线自动无感降级。
 2. **内置 `ngspice-47`、大板收敛攻克、磁盘缓存与 Tier-0 模型库**：
    - `extract_analog_subcircuit`（`--seed`/`--seed-net`/`--max-hops`）自动隔离 MCU/SoC/数字芯片，结合 SOT-23-5 单运放、8 脚双运放（`NE5532`/`LM358`）、14 脚四运放（`RS624`/`TLV2374`）通道宏模型与自适应收敛自愈，攻克 200–385 器件大板仿真；
-   - 四级模型补全链路（Tier-0 项目级 `.qpd_models/` 厂商 `.lib` 导入 & Datasheet `.subckt` 合成 → Tier-1 内置库 → Tier-2 标注置信度行为宏模型 → Tier-3 显式缺失告警），自动注入真实电容 ESR / 电感 DCR 寄生；
+   - 四级模型补全链路（Tier-0 项目级 `.qpd_models/` 厂商 `.lib` 导入 & Datasheet `.subckt` 合成 → Tier-1 内置库，覆盖 `ME6211`/`RT9013`/`SGM2019`/`XC6206`/`HT7333` 等高频国产 LDO、`SY8089`/`SY8113`/`MT3608`/`XL4015` DC-DC 及 `GS8552`/`TP1542`/`SGM8552` 国产运放 → Tier-2 标注置信度行为宏模型 → Tier-3 显式缺失告警），自动注入真实电容 ESR / 电感 DCR 寄生；
    - 内置确定性磁盘仿真缓存（`SimulationCache`），重复分析提速 `4×–5×`。
 3. **零配置全板主动审计与纯内联交互式 SVG 根因图**：
    - 自动发现运放/滤波器、LDO/DC-DC 电源轨、分压采样与 RC 滤波模块，执行真实 DC/AC + SOA + EVA 极值扫描，输出按 `CRITICAL`/`HIGH`/`MEDIUM`/`WARN`/`PASS` 排序的风险榜与一键修复命令；
@@ -233,7 +236,7 @@ uv run mypy src/qingpingdiao/pipelines.py src/qingpingdiao/eda/bom_enrichment.py
 | 能力维度 | 支持范围与当前实现 | 工程边界与推荐替代工作流 |
 | :--- | :--- | :--- |
 | **`.epro2` / `.epru` 工程闭环** | 原生跨页解析（含无 PCB 纯原理图，引脚匹配 91%–100%）、子电路提取、真实 `ngspice` 仿真、**原子参数 ECO 回写**（`.bak` + 往返校验）与 HTML+SVG 报告 | 新增器件/改线的自动拓扑写回面向 `.eprj3`/`.esch2`；在 `.epro2`/`.epru` 下自动生成**「`.epro2` 拓扑整改指引卡」**（含推荐位号、立创 SMT 基础库料号、目标网络与画布 `Ctrl+F` 定位步骤），形成安全可控的半闭环 |
-| **电源开关 IC 宏模型** | 内置 `LM2596`、`TP4056`、多通道运放（`OPAMP_5PIN`/`NE5532`/`LM358`/`RS624`/`TLV2374`）与国产功率 MOSFET 行为模型 | `LM2596`/`TP4056` 为稳态/平均化宏模型（用于 DC 环路与 PDN 压降，不含高频开关纹波与完整 CC/CV 曲线）；需器件级瞬态时通过 `qpd model-import` 导入厂商 `.lib`/`.sub` 至 Tier-0 持久化模型库 |
+| **国产电源与模拟 IC 宏模型** | 内置高频国产 Tier-1 库：LDO（`AMS1117`/`ME6211`/`RT9013`/`SGM2019`/`XC6206`/`HT7333`）、DC-DC（`LM2596`/`SY8089`/`SY8113`/`MT3608`/`XL4015`）、充电（`TP4056`）、多通道及零漂移运放（`NE5532`/`LM358`/`RS624`/`GS8552`/`TP1542`/`SGM8552`）与功率 MOSFET | DC-DC（`LM2596`/`SY8089`/`SY8113`/`MT3608`/`XL4015`）与 `TP4056` 为稳态/平均化宏模型（用于 DC 环路、启动收敛与 PDN 压降，不含高频开关纹波与完整 CC/CV 曲线）；需器件级瞬态时通过 `qpd model-import` 导入厂商 `.lib`/`.sub` 至 Tier-0 持久化模型库 |
 | **`1GH/1TF` AC 断环稳定性** | 自动识别标准单环运放/LDO 反馈回路，保持真实 DC 工作点输出开环波特图、PM/GM 与补偿建议 | 多环路耦合或非典型反馈拓扑可通过 `--ic` / `--break-node` 手动指定断环点 |
 | **`.epcb2` 后仿真与网表导出** | 提取真实走线几何与过孔参数反标关键网络集总 RLC 寄生；GUI 激活画布下支持调用 `getSimulationNetlistFile('Ngspice')` | 非 3D 全波电磁场求解；纯 Headless/CI 无画布环境自动无感回退至离线解析 + `ngspice-47`。详见 [`docs/verification.md`](https://github.com/2160763843a-cpu/qingpingdiao-eda/blob/main/docs/verification.md) |
 

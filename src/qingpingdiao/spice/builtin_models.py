@@ -397,6 +397,12 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
             "TLV9001IDBVR",
             "SGM8551",
             "SGM8551XN5G",
+            "GS8551",
+            "GS8551-TR",
+            "GS8551-CR",
+            "TP1541",
+            "TP1541-TR",
+            "TP1541-CR",
             "RS8551",
             "TP5551",
             "MCP6001",
@@ -439,6 +445,11 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
             "LMV321IDBVR_C7972",
             "LMV321M5",
             "LMV321SQ",
+            "SGM321",
+            "SGM321XN5G",
+            "SGM321XN5G/TR",
+            "SGM321YN5G",
+            "SGM321YN5G/TR",
         ),
         notes=(
             (
@@ -501,10 +512,14 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
         spice_prefix="X",
         pin_order=("IN", "GND", "OUT"),
         aliases=(
+            "ME6211",
             "ME6211C33",
             "ME6211C33M5G",
             "ME6211C33M5G-N",
+            "ME6211C33M5G_C82942",
+            "ME6211C33PG",
             "ME6211A33",
+            "ME6211A33M5G",
             "ME6211-3.3",
         ),
         notes=("3.3V 500mA ultra-low-Iq LDO behavioral macro (Vdrop=0.12V, Iq~40uA).",),
@@ -858,6 +873,408 @@ BUILTIN_MODELS: tuple[BuiltinModelEntry, ...] = (
             B_reg n_reg gnd V = min(5.0, max(0, V(vin,gnd) - 1.5))
             Rout n_reg vout 0.15
             .ends X_78M05
+            """
+        ),
+    ),
+    # ======================== DOMESTIC IC TIER-1 MODELS ========================
+    # ---- Domestic LDOs ----
+    BuiltinModelEntry(
+        canonical_name="RT9013-33",
+        model_name="X_RT9013_3V3",
+        part_type="ldo",
+        spice_prefix="X",
+        pin_order=("IN", "GND", "OUT"),
+        aliases=(
+            "RT9013",
+            "RT9013-33",
+            "RT9013-33GB",
+            "RT9013-33PB",
+            "RT9013-33GQW",
+            "RT9013_33",
+            "RT901333GB",
+        ),
+        notes=(
+            "Richtek 3.3V 500mA low-dropout LDO behavioral macro (Vdrop=0.25V, Iq~25uA, Rout=0.06 ohm).",
+        ),
+        card=_card(
+            """
+            .subckt X_RT9013_3V3 vin gnd vout
+            Riq vin gnd 132k
+            * Smooth dropout-limited voltage regulation (Vref=3.3V, Vdrop=0.25V)
+            B_vreg n_reg gnd V = 0.5*(0.5*((V(vin,gnd)-0.25)+3.3 - sqrt(((V(vin,gnd)-0.25)-3.3)^2 + 1e-4)) + sqrt((0.5*((V(vin,gnd)-0.25)+3.3 - sqrt(((V(vin,gnd)-0.25)-3.3)^2 + 1e-4)))^2 + 1e-6))
+            Vsense n_reg n_int DC 0
+            Rout n_int vout 0.06
+            B_iin vin gnd I = max(0, I(Vsense))
+            .ends X_RT9013_3V3
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="SGM2019-3.3",
+        model_name="X_SGM2019_3V3",
+        part_type="ldo",
+        spice_prefix="X",
+        pin_order=("IN", "GND", "OUT"),
+        aliases=(
+            "SGM2019",
+            "SGM2019-3.3",
+            "SGM2019-3.3YN5G",
+            "SGM2019-3.3YN5G/TR",
+            "SGM2019-3.3XN5G",
+            "SGM2019_3V3",
+        ),
+        notes=(
+            "SG Micro 3.3V 300mA low-noise RF LDO behavioral macro (Vdrop=0.16V, Iq~180uA, Rout=0.08 ohm).",
+        ),
+        card=_card(
+            """
+            .subckt X_SGM2019_3V3 vin gnd vout
+            Riq vin gnd 20k
+            * Smooth dropout-limited voltage regulation (Vref=3.3V, Vdrop=0.16V)
+            B_vreg n_reg gnd V = 0.5*(0.5*((V(vin,gnd)-0.16)+3.3 - sqrt(((V(vin,gnd)-0.16)-3.3)^2 + 1e-4)) + sqrt((0.5*((V(vin,gnd)-0.16)+3.3 - sqrt(((V(vin,gnd)-0.16)-3.3)^2 + 1e-4)))^2 + 1e-6))
+            Vsense n_reg n_int DC 0
+            Rout n_int vout 0.08
+            B_iin vin gnd I = max(0, I(Vsense))
+            .ends X_SGM2019_3V3
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="XC6206P33",
+        model_name="X_XC6206P33",
+        part_type="ldo",
+        spice_prefix="X",
+        pin_order=("IN", "GND", "OUT"),
+        aliases=(
+            "XC6206",
+            "XC6206P33",
+            "XC6206P332MR",
+            "XC6206P332MR-G",
+            "XC6206P332MR_C5446",
+            "XC6206P332PR",
+            "XC6206-3.3",
+        ),
+        notes=(
+            "3.3V 200mA ultra-low-Iq CMOS LDO behavioral macro (LCSC C5446, Vdrop=0.25V, Iq~1uA, Rout=0.12 ohm).",
+        ),
+        card=_card(
+            """
+            .subckt X_XC6206P33 vin gnd vout
+            Riq vin gnd 3.3Meg
+            * Smooth dropout-limited voltage regulation (Vref=3.3V, Vdrop=0.25V)
+            B_vreg n_reg gnd V = 0.5*(0.5*((V(vin,gnd)-0.25)+3.3 - sqrt(((V(vin,gnd)-0.25)-3.3)^2 + 1e-4)) + sqrt((0.5*((V(vin,gnd)-0.25)+3.3 - sqrt(((V(vin,gnd)-0.25)-3.3)^2 + 1e-4)))^2 + 1e-6))
+            Vsense n_reg n_int DC 0
+            Rout n_int vout 0.12
+            B_iin vin gnd I = max(0, I(Vsense))
+            .ends X_XC6206P33
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="HT7333",
+        model_name="X_HT7333",
+        part_type="ldo",
+        spice_prefix="X",
+        pin_order=("IN", "GND", "OUT"),
+        aliases=(
+            "HT7333",
+            "HT7333-A",
+            "HT7333-1",
+            "HT7333-A-1",
+            "HT7333A",
+            "HT7333-3.3",
+        ),
+        notes=(
+            "Holtek 3.3V 250mA ultra-low-power LDO behavioral macro (Vdrop=0.12V, Iq~4uA, Rout=0.10 ohm).",
+        ),
+        card=_card(
+            """
+            .subckt X_HT7333 vin gnd vout
+            Riq vin gnd 825k
+            * Smooth dropout-limited voltage regulation (Vref=3.3V, Vdrop=0.12V)
+            B_vreg n_reg gnd V = 0.5*(0.5*((V(vin,gnd)-0.12)+3.3 - sqrt(((V(vin,gnd)-0.12)-3.3)^2 + 1e-4)) + sqrt((0.5*((V(vin,gnd)-0.12)+3.3 - sqrt(((V(vin,gnd)-0.12)-3.3)^2 + 1e-4)))^2 + 1e-6))
+            Vsense n_reg n_int DC 0
+            Rout n_int vout 0.10
+            B_iin vin gnd I = max(0, I(Vsense))
+            .ends X_HT7333
+            """
+        ),
+    ),
+    # ---- Domestic DC-DC Converters (Buck / Boost) ----
+    BuiltinModelEntry(
+        canonical_name="SY8089",
+        model_name="X_SY8089",
+        part_type="buck",
+        spice_prefix="X",
+        pin_order=("VIN", "GND", "VOUT", "FB"),
+        aliases=(
+            "SY8089",
+            "SY8089A",
+            "SY8089AAAC",
+            "SY8089A1AAC",
+            "SY8089AAC",
+            "SY8088",
+            "SY8088AAC",
+        ),
+        notes=(
+            (
+                "Silergy 2.7V-5.5V 1.5MHz 2A averaged behavioral Buck converter macro "
+                "(Vref=0.6V, eff=92%, max_duty=0.98)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_SY8089 vin gnd vout fb
+            Rfb_in fb gnd 1e7
+            Riq vin gnd 50k
+            * Averaged error amplifier regulating V(fb,gnd) -> 0.6V
+            B_err n_err gnd V = 1000*(0.6 - V(fb,gnd))
+            Rcomp n_err n_ctrl 1k
+            Ccomp n_ctrl gnd 10n
+            * Smoothly bounded output voltage in [0, 0.98*V(vin,gnd)]
+            B_vout n_reg gnd V = 0.5*max(0.05, 0.98*max(0, V(vin,gnd)))*(1 + tanh((V(n_ctrl,gnd) - 0.5*max(0.05, 0.98*max(0, V(vin,gnd))))/max(0.05, 0.5*0.98*max(0, V(vin,gnd)))))
+            Vsense n_reg n_int DC 0
+            Rout n_int vout 0.04
+            * Power-balanced input current draw (efficiency = 0.92)
+            B_iin vin gnd I = max(0, I(Vsense)*max(0, V(vout,gnd))/(0.92*max(1.0, V(vin,gnd))))
+            .ends X_SY8089
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="SY8113",
+        model_name="X_SY8113",
+        part_type="buck",
+        spice_prefix="X",
+        pin_order=("VIN", "GND", "VOUT", "FB"),
+        aliases=(
+            "SY8113",
+            "SY8113B",
+            "SY8113BADC",
+            "SY8113ADC",
+            "SY8113IADC",
+            "SY8120",
+            "SY8120B1ABC",
+        ),
+        notes=(
+            (
+                "Silergy 4.5V-18V 500kHz 3A averaged behavioral Buck converter macro "
+                "(Vref=0.6V, eff=92%, max_duty=0.95)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_SY8113 vin gnd vout fb
+            Rfb_in fb gnd 1e7
+            Riq vin gnd 40k
+            * Averaged error amplifier regulating V(fb,gnd) -> 0.6V
+            B_err n_err gnd V = 1000*(0.6 - V(fb,gnd))
+            Rcomp n_err n_ctrl 1k
+            Ccomp n_ctrl gnd 10n
+            * Smoothly bounded output voltage in [0, 0.95*V(vin,gnd)]
+            B_vout n_reg gnd V = 0.5*max(0.05, 0.95*max(0, V(vin,gnd)))*(1 + tanh((V(n_ctrl,gnd) - 0.5*max(0.05, 0.95*max(0, V(vin,gnd))))/max(0.05, 0.5*0.95*max(0, V(vin,gnd)))))
+            Vsense n_reg n_int DC 0
+            Rout n_int vout 0.04
+            * Power-balanced input current draw (efficiency = 0.92)
+            B_iin vin gnd I = max(0, I(Vsense)*max(0, V(vout,gnd))/(0.92*max(1.0, V(vin,gnd))))
+            .ends X_SY8113
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="MT3608",
+        model_name="X_MT3608",
+        part_type="boost",
+        spice_prefix="X",
+        pin_order=("VIN", "GND", "VOUT", "FB"),
+        aliases=(
+            "MT3608",
+            "MT3608L",
+            "B628",
+            "B6286",
+            "SX1308",
+            "FP6291",
+        ),
+        notes=(
+            (
+                "AeroSemi 2V-24V 1.2MHz 2A averaged behavioral Boost converter macro "
+                "(Vref=0.6V, Vout_max=28V, eff=88%)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_MT3608 vin gnd vout fb
+            Rfb_in fb gnd 1e7
+            Riq vin gnd 10k
+            * Averaged error amplifier regulating V(fb,gnd) -> 0.6V
+            B_err n_err gnd V = 1000*(0.6 - V(fb,gnd))
+            Rcomp n_err n_ctrl 1k
+            Ccomp n_ctrl gnd 10n
+            * Smoothly bounded Boost output in [max(0, Vin-0.3), min(28V, 6*Vin)]
+            B_vmin n_vmin gnd V = max(0, V(vin,gnd) - 0.3)
+            B_vmax n_vmax gnd V = min(28.0, max(V(n_vmin,gnd) + 0.1, 6.0*max(0, V(vin,gnd))))
+            B_mid n_mid gnd V = 0.5*(V(n_vmax,gnd) + V(n_vmin,gnd))
+            B_half n_half gnd V = max(0.05, 0.5*(V(n_vmax,gnd) - V(n_vmin,gnd)))
+            B_vout n_reg gnd V = V(n_mid,gnd) + V(n_half,gnd)*tanh((V(n_ctrl,gnd) - V(n_mid,gnd))/V(n_half,gnd))
+            Vsense n_reg n_int DC 0
+            Rout n_int vout 0.08
+            * Power-balanced input current draw (efficiency = 0.88)
+            B_iin vin gnd I = max(0, I(Vsense)*max(0, V(vout,gnd))/(0.88*max(1.0, V(vin,gnd))))
+            .ends X_MT3608
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="XL4015",
+        model_name="X_XL4015",
+        part_type="buck",
+        spice_prefix="X",
+        pin_order=("VIN", "GND", "VOUT", "FB"),
+        aliases=(
+            "XL4015",
+            "XL4015E1",
+            "XL4015E",
+            "XL4015-E1",
+            "XL4016",
+            "XL4016E1",
+        ),
+        notes=(
+            (
+                "XLSEMI 8V-36V 180kHz 5A averaged behavioral Buck converter macro "
+                "(Vref=1.25V, eff=88%, max_duty=0.92)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_XL4015 vin gnd vout fb
+            Rfb_in fb gnd 1e7
+            Riq vin gnd 8k
+            * Averaged error amplifier regulating V(fb,gnd) -> 1.25V
+            B_err n_err gnd V = 1000*(1.25 - V(fb,gnd))
+            Rcomp n_err n_ctrl 1k
+            Ccomp n_ctrl gnd 10n
+            * Smoothly bounded output voltage in [0, 0.92*V(vin,gnd)]
+            B_vout n_reg gnd V = 0.5*max(0.05, 0.92*max(0, V(vin,gnd)))*(1 + tanh((V(n_ctrl,gnd) - 0.5*max(0.05, 0.92*max(0, V(vin,gnd))))/max(0.05, 0.5*0.92*max(0, V(vin,gnd)))))
+            Vsense n_reg n_int DC 0
+            Rout n_int vout 0.04
+            * Power-balanced input current draw (efficiency = 0.88)
+            B_iin vin gnd I = max(0, I(Vsense)*max(0, V(vout,gnd))/(0.88*max(1.0, V(vin,gnd))))
+            .ends X_XL4015
+            """
+        ),
+    ),
+    # ---- Domestic Rail-to-Rail / Zero-Drift Op-Amps ----
+    BuiltinModelEntry(
+        canonical_name="GS8552",
+        model_name="X_GS8552",
+        part_type="opamp",
+        spice_prefix="X",
+        pin_order=("IN+", "IN-", "VCC", "VEE", "OUT"),
+        aliases=(
+            "GS8552",
+            "GS8552-SR",
+            "GS8552-MR",
+            "GS8552-TR",
+            "GS8552SR",
+            "GS8554",
+        ),
+        notes=(
+            (
+                "Gainsil 1.5MHz zero-drift CMOS rail-to-rail op-amp behavioral macro "
+                "(GBW=1.5MHz, Aol=120dB, 20mV rail headroom)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_GS8552 inp inn vcc vee out
+            Rin inp inn 1e12
+            Ricmp inp vee 1e12
+            Ricmn inn vee 1e12
+            Rq vcc vee 10k
+            * Single-pole gain stage: Aol=1e6 (120dB), f_p=1.5Hz => GBW=1.5MHz
+            G1 0 n_gain inp inn 1.0
+            Rpole n_gain 0 1e6
+            Cpole n_gain 0 106.1n
+            * Smooth rail-to-rail output stage (20mV headroom)
+            B_out n_drv 0 V = 0.5*((V(vcc)-0.02)+(V(vee)+0.02)) + 0.5*max(0.1, (V(vcc)-0.02)-(V(vee)+0.02))*tanh(V(n_gain)/max(0.05, 0.5*((V(vcc)-0.02)-(V(vee)+0.02))))
+            Rout n_drv out 40
+            .ends X_GS8552
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="TP1542",
+        model_name="X_TP1542",
+        part_type="opamp",
+        spice_prefix="X",
+        pin_order=("IN+", "IN-", "VCC", "VEE", "OUT"),
+        aliases=(
+            "TP1542",
+            "TP1542-SR",
+            "TP1542-VR",
+            "TP1542-TR",
+            "TP1542SR",
+            "TP1544",
+        ),
+        notes=(
+            (
+                "3PEAK 5MHz CMOS rail-to-rail op-amp behavioral macro "
+                "(GBW=5MHz, Aol=110dB, 30mV rail headroom)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_TP1542 inp inn vcc vee out
+            Rin inp inn 1e12
+            Ricmp inp vee 1e12
+            Ricmn inn vee 1e12
+            Rq vcc vee 8k
+            * Single-pole gain stage: Aol=3.162e5 (110dB), f_p=15.81Hz => GBW=5MHz
+            G1 0 n_gain inp inn 0.3162
+            Rpole n_gain 0 1e6
+            Cpole n_gain 0 10.07n
+            * Smooth rail-to-rail output stage (30mV headroom)
+            B_out n_drv 0 V = 0.5*((V(vcc)-0.03)+(V(vee)+0.03)) + 0.5*max(0.1, (V(vcc)-0.03)-(V(vee)+0.03))*tanh(V(n_gain)/max(0.05, 0.5*((V(vcc)-0.03)-(V(vee)+0.03))))
+            Rout n_drv out 35
+            .ends X_TP1542
+            """
+        ),
+    ),
+    BuiltinModelEntry(
+        canonical_name="SGM8552",
+        model_name="X_SGM8552",
+        part_type="opamp",
+        spice_prefix="X",
+        pin_order=("IN+", "IN-", "VCC", "VEE", "OUT"),
+        aliases=(
+            "SGM8552",
+            "SGM8552XS8G",
+            "SGM8552XS8G/TR",
+            "SGM8552XMS8G",
+            "SGM8552YN8G",
+            "SGM8554",
+        ),
+        notes=(
+            (
+                "SG Micro 1.5MHz zero-drift CMOS rail-to-rail op-amp behavioral macro "
+                "(GBW=1.5MHz, Aol=120dB, 20mV rail headroom)."
+            ),
+        ),
+        card=_card(
+            """
+            .subckt X_SGM8552 inp inn vcc vee out
+            Rin inp inn 1e12
+            Ricmp inp vee 1e12
+            Ricmn inn vee 1e12
+            Rq vcc vee 10k
+            * Single-pole gain stage: Aol=1e6 (120dB), f_p=1.5Hz => GBW=1.5MHz
+            G1 0 n_gain inp inn 1.0
+            Rpole n_gain 0 1e6
+            Cpole n_gain 0 106.1n
+            * Smooth rail-to-rail output stage (20mV headroom)
+            B_out n_drv 0 V = 0.5*((V(vcc)-0.02)+(V(vee)+0.02)) + 0.5*max(0.1, (V(vcc)-0.02)-(V(vee)+0.02))*tanh(V(n_gain)/max(0.05, 0.5*((V(vcc)-0.02)-(V(vee)+0.02))))
+            Rout n_drv out 40
+            .ends X_SGM8552
             """
         ),
     ),

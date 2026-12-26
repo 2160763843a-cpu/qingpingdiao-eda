@@ -11,14 +11,16 @@ from qingpingdiao.spice.subcircuit import extract_analog_subcircuit, is_digital_
 
 _OPAMP_RE = re.compile(
     r"(?:NE553[24]|LM358|LM324|TLV237\d|RS62\d|OPA\d+|TL07[124]|TL08[124]|"
-    r"MCP6\d+|AD8\d+|INA\d+|LMV\d+|LMC6\d+|GS8\d+|TP2\d+|OPAMP|OP-AMP)",
+    r"MCP6\d+|AD8\d+|INA\d+|LMV\d+|LMC6\d+|GS8\d+|TP15\d+|TP2\d+|"
+    r"SGM8\d+|SGM321(?!\d)|OPAMP|OP-AMP)",
     re.IGNORECASE,
 )
 
 _POWER_IC_RE = re.compile(
-    r"(?:AMS1117|LM1117|CJ78M?\d+|LM78\d+|LM79\d+|LM2596|ME6211|XC6206|RT9193|"
+    r"(?:AMS1117|LM1117|CJ78M?\d+|LM78\d+|LM79\d+|LM2596|ME6211|XC6206|RT9193|RT9013|"
     r"TPS5\d+|TPS6\d+|TPS7\d+|MP1584|MP23\d+|MP24\d+|MP14\d+|SY8\d+|XL40\d+|"
-    r"XL15\d+|MT3608|LM317|LD1117|AP2112|TLV1117|SGM20\d+|BL85\d+|MIC52\d+|LDO|BUCK|BOOST)",
+    r"XL15\d+|MT3608|SX1308|FP6291|\bB628\d*|LM317|LD1117|AP2112|TLV1117|SGM20\d+|"
+    r"HT73\d+|BL85\d+|MIC52\d+|LDO|BUCK|BOOST)",
     re.IGNORECASE,
 )
 

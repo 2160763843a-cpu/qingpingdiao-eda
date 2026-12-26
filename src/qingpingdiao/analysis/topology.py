@@ -38,15 +38,16 @@ _OPAMP_HINT_RE = re.compile(
     r"(?:opamp|op[-_\s]?amp|comparator|lm358|lm324|lm741|ua741|lm393|lm339|lm311|"
     r"lm290[134]|tl0[678][124]|opa\d+|ne553[24]|mcp6\d+|ad8\d+|ad62\d|op07|op27|op37|"
     r"ina1\d+|ina3\d+|ina8\d+|lmv\d+|lmc6\d+|tlv237\d|tlv27\d|tlv350\d|tlv9\d+|"
-    r"rs62\d|gs8\d+|tsv\d+|njm45\d+|rc4558|lf35[136]|lf41[12]|max4\d+|ca3140)",
+    r"rs62\d|gs8\d+|tp15\d+|sgm8\d+|sgm321(?!\d)|tsv\d+|njm45\d+|rc4558|lf35[136]|lf41[12]|max4\d+|ca3140)",
     re.IGNORECASE,
 )
 _DUAL_OPAMP_8PIN_RE = re.compile(
-    r"(?:lm358|tl0[678]2|ne5532|lm393|lm2903|opa2\d+|mcp600?2|ad80\d2|tlv2372|njm4558|rc4558|lf353|lf412)",
+    r"(?:lm358|tl0[678]2|ne5532|lm393|lm2903|opa2\d+|mcp600?2|ad80\d2|tlv2372|"
+    r"gs8552|tp1542|sgm8552|njm4558|rc4558|lf353|lf412)",
     re.IGNORECASE,
 )
 _QUAD_OPAMP_14PIN_RE = re.compile(
-    r"(?:lm324|tl0[678]4|lm339|lm290[12]|opa4\d+|mcp600?4|tlv2374)",
+    r"(?:lm324|tl0[678]4|lm339|lm290[12]|opa4\d+|mcp600?4|tlv2374|gs8554|tp1544|sgm8554)",
     re.IGNORECASE,
 )
 _SINGLE_OPAMP_8PIN_RE = re.compile(
@@ -56,12 +57,12 @@ _SINGLE_OPAMP_8PIN_RE = re.compile(
 _POWER_IC_HINT_RE = re.compile(
     r"(?:AMS1117|LM1117|LD1117|TLV1117|AZ1117|(?:LM|L|MC|UA|KA|CJ|WS)7[89][LM]?\d{2}|"
     r"(?<![A-Z0-9])7[89][LM]?(?:05|06|08|09|10|12|15|18|24|33)\b|"
-    r"LM317|LM337|ME62\d+|XC6206|RT9193|RT9013|AP2112|SGM20\d+|SGM32\d+|SGM6\d+|"
+    r"LM317|LM337|ME62\d+|XC6206|RT9193|RT9013|AP2112|SGM20\d+|SGM32\d{2}|SGM6\d+|"
     r"TPS5\d+|TPS6\d+|TPS7\d+|TPS228\d+|TPS25\d+|TLV7\d+|MIC52\d+|HT7[35]\d+|"
     r"LP2985|MCP170\d|LDLN0\d+|SE8550|SPX3819|SY628\d|SY7\d+|SY8\d+|"
     r"LM25\d+|LM26\d+|LM50\d+|LM51\d+|LM34[0789]\d|LMR\d+|"
     r"MP14\d{2}|MP15\d{2}|MP23\d{2}|MP24\d{2}|MP28\d{2}|MP45\d{2}|MP87\d{2}|MP99\d{2}|"
-    r"XL15\d+|XL40\d+|XL60\d+|MT3608|ETA14\d+|ETA28\d+|ETA34\d+|BL85\d+|"
+    r"XL15\d+|XL40\d+|XL60\d+|MT3608|SX1308|FP6291|\bB628\d*|ETA14\d+|ETA28\d+|ETA34\d+|BL85\d+|"
     r"LTC3\d+|LT8\d+|RT6\d+|RT8\d+|RY8\d+|RY9\d+|SC8[789]\d+|"
     r"BQ24\d+|BQ25\d+|TP405\d|TP5\d{3}|IP53\d+|IP23\d+|AXP\d+|"
     r"REF30\d+|TL431|LM4040|LDO|BUCK|BOOST|DCDC|DC[-_\s]?DC|SMPS|PMIC|VREG|REGULATOR)",

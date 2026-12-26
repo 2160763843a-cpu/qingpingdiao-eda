@@ -1,0 +1,867 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>清平调 · 在线交互报告展厅 | QingPingDiao v1.2.5</title>
+  <meta name="description" content="清平调（QingPingDiao）在线交互报告展厅 — 无需安装，浏览器直接体验真实 ngspice-47 离线 HTML+SVG 仿真与体检报告。" />
+  <style>
+    :root {
+      --bg-canvas: #0f172a;
+      --bg-panel: #111c33;
+      --bg-card: #1e293b;
+      --bg-card-hover: #25344b;
+      --bg-card-active: #172a45;
+      --border-subtle: #1e293b;
+      --border-default: #334155;
+      --border-strong: #475569;
+      --accent-cyan: #38bdf8;
+      --accent-cyan-deep: #0284c7;
+      --accent-emerald: #10b981;
+      --accent-emerald-light: #34d399;
+      --accent-amber: #f59e0b;
+      --text-primary: #f8fafc;
+      --text-secondary: #cbd5e1;
+      --text-muted: #94a3b8;
+      --font-sans: "PingFang SC", "Microsoft YaHei", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, ui-monospace, SFMono-Regular, monospace;
+      --radius-sm: 6px;
+      --radius-md: 10px;
+      --radius-lg: 14px;
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    html, body {
+      height: 100%;
+      background-color: var(--bg-canvas);
+      color: var(--text-primary);
+      font-family: var(--font-sans);
+      -webkit-font-smoothing: antialiased;
+      line-height: 1.5;
+    }
+
+    body {
+      display: flex;
+      flex-direction: column;
+      min-height: 100vh;
+      background-image:
+        radial-gradient(ellipse 80% 50% at 15% -10%, rgba(56, 189, 248, 0.12), transparent 60%),
+        radial-gradient(ellipse 60% 40% at 85% -10%, rgba(16, 185, 129, 0.08), transparent 60%);
+    }
+
+    /* Header */
+    .topbar {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      padding: 12px 20px;
+      background: rgba(17, 28, 51, 0.92);
+      border-bottom: 1px solid var(--border-default);
+      backdrop-filter: blur(8px);
+      z-index: 20;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      min-width: 0;
+    }
+
+    .brand-logo {
+      width: 36px;
+      height: 36px;
+      flex-shrink: 0;
+      border-radius: 9px;
+      background: linear-gradient(135deg, rgba(56, 189, 248, 0.2), rgba(16, 185, 129, 0.2));
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      display: grid;
+      place-items: center;
+    }
+
+    .brand-text {
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .brand-title-row {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+
+    .brand-title {
+      font-size: 17px;
+      font-weight: 700;
+      letter-spacing: 0.2px;
+      color: var(--text-primary);
+      white-space: nowrap;
+    }
+
+    .contest-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--accent-emerald-light);
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.4);
+      white-space: nowrap;
+    }
+
+    .contest-pill::before {
+      content: "";
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent-emerald-light);
+      box-shadow: 0 0 6px var(--accent-emerald);
+    }
+
+    .brand-subtitle {
+      font-size: 12px;
+      color: var(--text-muted);
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+      justify-content: flex-end;
+    }
+
+    .nav-link {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 11px;
+      border-radius: var(--radius-sm);
+      font-size: 12.5px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      background: var(--bg-card);
+      border: 1px solid var(--border-default);
+      text-decoration: none;
+      transition: border-color 0.15s ease, color 0.15s ease, background-color 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .nav-link:hover {
+      color: var(--text-primary);
+      border-color: var(--accent-cyan);
+      background: var(--bg-card-hover);
+    }
+
+    .nav-link svg {
+      width: 14px;
+      height: 14px;
+      flex-shrink: 0;
+    }
+
+    /* Main split layout */
+    .workspace {
+      flex: 1;
+      display: flex;
+      min-height: 0;
+      overflow: hidden;
+    }
+
+    /* Sidebar */
+    .sidebar {
+      width: 368px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      background: var(--bg-panel);
+      border-right: 1px solid var(--border-default);
+      min-height: 0;
+    }
+
+    .sidebar-header {
+      padding: 14px 16px 10px;
+      border-bottom: 1px solid rgba(51, 65, 85, 0.7);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .sidebar-heading {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--accent-cyan);
+      letter-spacing: 0.4px;
+    }
+
+    .report-count {
+      font-size: 11.5px;
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+      background: var(--bg-card);
+      border: 1px solid var(--border-default);
+      padding: 2px 8px;
+      border-radius: 999px;
+    }
+
+    .card-list {
+      flex: 1;
+      overflow-y: auto;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+
+    .card-list::-webkit-scrollbar {
+      width: 6px;
+    }
+    .card-list::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .card-list::-webkit-scrollbar-thumb {
+      background: var(--border-default);
+      border-radius: 3px;
+    }
+
+    .report-card {
+      position: relative;
+      width: 100%;
+      text-align: left;
+      background: var(--bg-card);
+      border: 1px solid var(--border-default);
+      border-radius: var(--radius-md);
+      padding: 12px 13px 12px 15px;
+      cursor: pointer;
+      color: inherit;
+      font-family: inherit;
+      transition: transform 0.12s ease, border-color 0.15s ease, background-color 0.15s ease, box-shadow 0.15s ease;
+    }
+
+    .report-card::before {
+      content: "";
+      position: absolute;
+      left: 0;
+      top: 10px;
+      bottom: 10px;
+      width: 3px;
+      border-radius: 0 3px 3px 0;
+      background: transparent;
+      transition: background-color 0.15s ease;
+    }
+
+    .report-card:hover {
+      background: var(--bg-card-hover);
+      border-color: var(--border-strong);
+    }
+
+    .report-card.active {
+      background: var(--bg-card-active);
+      border-color: var(--accent-cyan);
+      box-shadow: 0 0 0 1px rgba(56, 189, 248, 0.25), 0 6px 18px rgba(2, 132, 199, 0.15);
+    }
+
+    .report-card.active::before {
+      background: var(--accent-cyan);
+    }
+
+    .card-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 6px;
+    }
+
+    .type-badge {
+      font-size: 11px;
+      font-weight: 600;
+      padding: 2px 7px;
+      border-radius: 5px;
+      white-space: nowrap;
+    }
+
+    .type-audit {
+      color: #38bdf8;
+      background: rgba(56, 189, 248, 0.13);
+      border: 1px solid rgba(56, 189, 248, 0.35);
+    }
+
+    .type-multidomain {
+      color: #fbbf24;
+      background: rgba(245, 158, 11, 0.13);
+      border: 1px solid rgba(245, 158, 11, 0.35);
+    }
+
+    .type-stability {
+      color: #34d399;
+      background: rgba(16, 185, 129, 0.14);
+      border: 1px solid rgba(16, 185, 129, 0.38);
+    }
+
+    .type-diff {
+      color: #c084fc;
+      background: rgba(168, 85, 247, 0.14);
+      border: 1px solid rgba(168, 85, 247, 0.38);
+    }
+
+    .scale-tag {
+      font-size: 11px;
+      font-family: var(--font-mono);
+      color: var(--text-muted);
+      white-space: nowrap;
+    }
+
+    .card-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-primary);
+      margin-bottom: 4px;
+      line-height: 1.35;
+    }
+
+    .card-desc {
+      font-size: 12px;
+      color: var(--text-secondary);
+      margin-bottom: 8px;
+      line-height: 1.45;
+    }
+
+    .metrics-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 5px;
+    }
+
+    .metric-chip {
+      font-size: 11px;
+      font-family: var(--font-mono);
+      color: var(--text-secondary);
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid var(--border-default);
+      padding: 2px 7px;
+      border-radius: 4px;
+    }
+
+    .report-card.active .metric-chip {
+      border-color: rgba(56, 189, 248, 0.35);
+      color: #e0f2fe;
+    }
+
+    .sidebar-footer {
+      padding: 10px 14px;
+      border-top: 1px solid rgba(51, 65, 85, 0.7);
+      font-size: 11.5px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .sidebar-footer code {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      color: var(--accent-emerald-light);
+      background: rgba(16, 185, 129, 0.1);
+      padding: 1px 6px;
+      border-radius: 4px;
+    }
+
+    /* Viewer pane */
+    .viewer-pane {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+      min-height: 0;
+      background: var(--bg-canvas);
+    }
+
+    .viewer-toolbar {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 10px 16px;
+      background: rgba(17, 28, 51, 0.72);
+      border-bottom: 1px solid var(--border-default);
+      flex-wrap: wrap;
+    }
+
+    .viewer-meta {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+      flex-wrap: wrap;
+    }
+
+    .viewer-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--text-primary);
+    }
+
+    .viewer-file {
+      font-size: 11.5px;
+      font-family: var(--font-mono);
+      color: var(--accent-cyan);
+      background: rgba(56, 189, 248, 0.1);
+      border: 1px solid rgba(56, 189, 248, 0.3);
+      padding: 2px 8px;
+      border-radius: 5px;
+    }
+
+    .viewer-actions {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .btn-secondary {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 6px 10px;
+      border-radius: var(--radius-sm);
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--text-secondary);
+      background: var(--bg-card);
+      border: 1px solid var(--border-default);
+      cursor: pointer;
+      font-family: inherit;
+      transition: border-color 0.15s ease, color 0.15s ease;
+    }
+
+    .btn-secondary:hover {
+      color: var(--text-primary);
+      border-color: var(--border-strong);
+    }
+
+    .btn-primary {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 6px 13px;
+      border-radius: var(--radius-sm);
+      font-size: 12.5px;
+      font-weight: 600;
+      color: #082f49;
+      background: linear-gradient(135deg, #38bdf8, #34d399);
+      border: none;
+      text-decoration: none;
+      cursor: pointer;
+      transition: filter 0.15s ease, transform 0.1s ease;
+      white-space: nowrap;
+    }
+
+    .btn-primary:hover {
+      filter: brightness(1.08);
+    }
+
+    .hint-bar {
+      flex-shrink: 0;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 7px 16px;
+      background: rgba(15, 23, 42, 0.9);
+      border-bottom: 1px solid var(--border-subtle);
+      font-size: 12px;
+      color: var(--text-secondary);
+      flex-wrap: wrap;
+    }
+
+    .hint-text {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .hint-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: var(--accent-cyan);
+      flex-shrink: 0;
+    }
+
+    .hint-kbd {
+      font-size: 11px;
+      color: var(--text-muted);
+      font-family: var(--font-mono);
+    }
+
+    .iframe-stage {
+      position: relative;
+      flex: 1;
+      min-height: 520px;
+      background: #0b1220;
+    }
+
+    #report-frame {
+      width: 100%;
+      height: 100%;
+      border: 0;
+      display: block;
+      background: #ffffff;
+    }
+
+    .loading-overlay {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 10px;
+      background: rgba(15, 23, 42, 0.85);
+      color: var(--text-secondary);
+      font-size: 13px;
+      pointer-events: none;
+      opacity: 0;
+      transition: opacity 0.2s ease;
+    }
+
+    .loading-overlay.visible {
+      opacity: 1;
+    }
+
+    .spinner {
+      width: 24px;
+      height: 24px;
+      border: 2.5px solid var(--border-default);
+      border-top-color: var(--accent-cyan);
+      border-radius: 50%;
+      animation: spin 0.75s linear infinite;
+    }
+
+    @keyframes spin {
+      to { transform: rotate(360deg); }
+    }
+
+    /* Responsive layout */
+    @media (max-width: 980px) {
+      .topbar {
+        flex-direction: column;
+        align-items: flex-start;
+        padding: 12px 14px;
+      }
+
+      .nav-links {
+        width: 100%;
+        justify-content: flex-start;
+      }
+
+      .workspace {
+        flex-direction: column;
+        overflow: visible;
+      }
+
+      .sidebar {
+        width: 100%;
+        border-right: none;
+        border-bottom: 1px solid var(--border-default);
+      }
+
+      .card-list {
+        flex-direction: row;
+        overflow-x: auto;
+        overflow-y: hidden;
+        padding: 10px 12px;
+      }
+
+      .report-card {
+        min-width: 280px;
+        max-width: 310px;
+        flex-shrink: 0;
+      }
+
+      .sidebar-footer {
+        display: none;
+      }
+
+      .iframe-stage {
+        height: 75vh;
+        min-height: 540px;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand-group">
+      <div class="brand-logo" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <polyline points="2 12 6 12 9 4 14 20 17 12 22 12"></polyline>
+        </svg>
+      </div>
+      <div class="brand-text">
+        <div class="brand-title-row">
+          <h1 class="brand-title">清平调 · 在线交互报告展厅</h1>
+          <span class="contest-pill">#嘉立创EDA AI生态热身赛</span>
+        </div>
+        <p class="brand-subtitle">QingPingDiao v1.2.5 · 无需安装，浏览器直连体验真实 ngspice-47 离线 HTML+SVG 仿真与体检报告</p>
+      </div>
+    </div>
+
+    <nav class="nav-links" aria-label="项目快捷链接">
+      <a class="nav-link" href="https://github.com/2160763843a-cpu/qingpingdiao-eda" target="_blank" rel="noopener noreferrer">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5A12 12 0 0 0 8.2 23.9c.6.1.8-.3.8-.6v-2.2c-3.3.7-4-1.4-4-1.4-.5-1.4-1.3-1.8-1.3-1.8-1.1-.7.1-.7.1-.7 1.2.1 1.8 1.2 1.8 1.2 1.1 1.8 2.8 1.3 3.5 1 .1-.8.4-1.3.8-1.6-2.7-.3-5.5-1.3-5.5-5.9 0-1.3.5-2.4 1.2-3.2-.1-.3-.5-1.5.1-3.2 0 0 1-.3 3.3 1.2a11.5 11.5 0 0 1 6 0c2.3-1.5 3.3-1.2 3.3-1.2.6 1.7.2 2.9.1 3.2.8.8 1.2 1.9 1.2 3.2 0 4.6-2.8 5.6-5.5 5.9.4.4.8 1.1.8 2.2v3.3c0 .3.2.7.8.6A12 12 0 0 0 12 .5z"/></svg>
+        GitHub
+      </a>
+      <a class="nav-link" href="https://pypi.org/project/qingpingdiao/" target="_blank" rel="noopener noreferrer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"/><polyline points="3.27 6.96 12 12.01 20.73 6.96"/><line x1="12" y1="22.08" x2="12" y2="12"/></svg>
+        PyPI
+      </a>
+      <a class="nav-link" href="https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao" target="_blank" rel="noopener noreferrer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/></svg>
+        嘉立创扩展广场
+      </a>
+      <a class="nav-link" href="https://b23.tv/tFArPND" target="_blank" rel="noopener noreferrer">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polygon points="5 3 19 12 5 21 5 3"/></svg>
+        B站演示
+      </a>
+    </nav>
+  </header>
+
+  <main class="workspace">
+    <aside class="sidebar" aria-label="交互报告列表">
+      <div class="sidebar-header">
+        <span class="sidebar-heading">实测交互报告目录</span>
+        <span class="report-count" id="report-count">加载中</span>
+      </div>
+
+      <div class="card-list" id="card-list" role="tablist" aria-label="选择要查看的仿真报告"></div>
+
+      <div class="sidebar-footer">
+        <span>零 Mock · 零 CDN · 真物理仿真</span>
+        <code>qpd demo</code>
+      </div>
+    </aside>
+
+    <section class="viewer-pane" aria-label="报告实时预览区">
+      <div class="viewer-toolbar">
+        <div class="viewer-meta">
+          <span class="viewer-title" id="viewer-title">—</span>
+          <span class="viewer-file" id="viewer-file">—</span>
+        </div>
+        <div class="viewer-actions">
+          <button type="button" class="btn-secondary" id="reload-btn" title="重新加载当前报告">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+            重置视图
+          </button>
+          <a class="btn-primary" id="open-fullscreen" href="#" target="_blank" rel="noopener noreferrer">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" aria-hidden="true"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+            新标签页全屏打开
+          </a>
+        </div>
+      </div>
+
+      <div class="hint-bar">
+        <span class="hint-text">
+          <span class="hint-dot" aria-hidden="true"></span>
+          支持：悬停器件看参数 · 点击网络高亮整条连线 · 100% 离线真 ngspice-47 生成
+        </span>
+        <span class="hint-kbd">快捷键：↑ / ↓ 切换报告</span>
+      </div>
+
+      <div class="iframe-stage">
+        <iframe id="report-frame" title="清平调交互式仿真报告" loading="eager"></iframe>
+        <div class="loading-overlay" id="loading-overlay" aria-live="polite">
+          <div class="spinner"></div>
+          <span>正在加载离线 SVG 交互报告…</span>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script>
+    const REPORTS = [
+      {
+        id: "xm_power_kit_audit",
+        file: "reports/xm_power_kit_audit.html",
+        size: "324.4 KB",
+        typeLabel: "全板主动体检",
+        typeClass: "type-audit",
+        scale: "385 器件 · 254 网络",
+        title: "XM_POWER_KIT 四合一开源大板全板体检",
+        desc: "385 器件真实开源 .epro2 工程（数控电源/示波器/万用表/信号源），6/6 模块实测 PASS，含交互式 SVG 拓扑与 C1525 拓扑整改指引卡。",
+        metrics: ["6/6 模块 PASS", "0 致命 · 1 警告", "2600 走线 / 585 过孔"]
+      },
+      {
+        id: "xm_power_kit_multidomain",
+        file: "reports/xm_power_kit_multidomain.html",
+        size: "112.7 KB",
+        typeLabel: "多物理域热/PDN/EMI",
+        typeClass: "type-multidomain",
+        scale: "385 器件 · Ta=85°C",
+        title: "XM_POWER_KIT 85°C 结温 + 6 轨 PDN + EMI",
+        desc: "8/8 电源域热-电耦合收敛（145 耗散器件，总功耗 0.109 W），6 轨 PDN 阻抗扫描与开关节点 EMI FFT。",
+        metrics: ["Max Tj 92.0°C (R130)", "6 轨 PDN · 峰 24.12 Ω", "8/8 域收敛"]
+      },
+      {
+        id: "xm_power_kit_stability",
+        file: "reports/xm_power_kit_stability.html",
+        size: "16.6 KB",
+        typeLabel: "环路稳定性波特图",
+        typeClass: "type-stability",
+        scale: "U25 LMV321 运放",
+        title: "XM_POWER_KIT U25 1GH/1TF AC 断环波特图",
+        desc: "节点 $5N3156 经典 1GH/1TF AC 断环注入（1 Hz–10 MHz），开环增益 99.6 dB，稳定裕度充裕 PASS。",
+        metrics: ["PM = 90.0° (PASS)", "GM = ∞", "fc = 921 kHz"]
+      },
+      {
+        id: "demo_eco_diff",
+        file: "reports/demo_eco_diff.html",
+        size: "28.8 KB",
+        typeLabel: "ECO 改版对比",
+        typeClass: "type-diff",
+        scale: "qpd demo 闭环",
+        title: "Sallen-Key 滤波器 E24 自动调优前后对比",
+        desc: "LM358 二阶滤波器 R1/R2 联合寻优与原子写回前后对比：通带尖峰骤降 94.3%，高危风险清零。",
+        metrics: ["fc 595→1005 Hz", "尖峰 -94.3% (0.25 dB)", "HIGH 1→0"]
+      },
+      {
+        id: "foc_334p_audit",
+        file: "reports/foc_334p_audit.html",
+        size: "247.4 KB",
+        typeLabel: "全板主动体检",
+        typeClass: "type-audit",
+        scale: "326 器件 · 156 网络",
+        title: "STM32G4 FOC 电机驱动板全板体检与 EVA",
+        desc: "真实开源 FOC 驱动板（1751 走线 / 1742 过孔）6/6 模块仿真，检出 2 项高危（AC 尖峰 3.87 dB 与 C19 极值漂移 18.7%）。",
+        metrics: ["6/6 模块仿真", "检出 2 项 HIGH", "EVA 漂移 18.7% (C19)"]
+      }
+    ];
+
+    const cardListEl = document.getElementById("card-list");
+    const countEl = document.getElementById("report-count");
+    const frameEl = document.getElementById("report-frame");
+    const titleEl = document.getElementById("viewer-title");
+    const fileEl = document.getElementById("viewer-file");
+    const fullscreenEl = document.getElementById("open-fullscreen");
+    const reloadBtn = document.getElementById("reload-btn");
+    const loadingEl = document.getElementById("loading-overlay");
+
+    let activeIndex = 0;
+
+    function renderCards() {
+      countEl.textContent = REPORTS.length + " 份真机报告";
+      cardListEl.innerHTML = "";
+      REPORTS.forEach((item, idx) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "report-card" + (idx === activeIndex ? " active" : "");
+        btn.setAttribute("role", "tab");
+        btn.setAttribute("aria-selected", idx === activeIndex ? "true" : "false");
+        btn.dataset.index = String(idx);
+
+        const metricsHtml = item.metrics
+          .map((m) => '<span class="metric-chip">' + escapeHtml(m) + "</span>")
+          .join("");
+
+        btn.innerHTML =
+          '<div class="card-top">' +
+            '<span class="type-badge ' + item.typeClass + '">' + escapeHtml(item.typeLabel) + "</span>" +
+            '<span class="scale-tag">' + escapeHtml(item.scale) + "</span>" +
+          "</div>" +
+          '<div class="card-title">' + escapeHtml(item.title) + "</div>" +
+          '<div class="card-desc">' + escapeHtml(item.desc) + "</div>" +
+          '<div class="metrics-row">' + metricsHtml + "</div>";
+
+        btn.addEventListener("click", () => selectReport(idx, true));
+        cardListEl.appendChild(btn);
+      });
+    }
+
+    function escapeHtml(str) {
+      return String(str)
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function selectReport(idx, updateHash) {
+      if (idx < 0 || idx >= REPORTS.length) return;
+      activeIndex = idx;
+      const item = REPORTS[idx];
+
+      document.querySelectorAll(".report-card").forEach((el, i) => {
+        const isActive = i === idx;
+        el.classList.toggle("active", isActive);
+        el.setAttribute("aria-selected", isActive ? "true" : "false");
+      });
+
+      titleEl.textContent = item.title;
+      fileEl.textContent = item.file.replace(/^reports\//, "") + (item.size ? " · " + item.size : "");
+      fullscreenEl.href = item.file;
+
+      loadingEl.classList.add("visible");
+      frameEl.src = item.file;
+
+      if (updateHash && window.location.hash !== "#" + item.id) {
+        try {
+          history.replaceState(null, "", "#" + item.id);
+        } catch (_) {
+          window.location.hash = item.id;
+        }
+      }
+    }
+
+    frameEl.addEventListener("load", () => {
+      loadingEl.classList.remove("visible");
+    });
+
+    reloadBtn.addEventListener("click", () => {
+      const item = REPORTS[activeIndex];
+      if (!item) return;
+      loadingEl.classList.add("visible");
+      frameEl.src = item.file;
+    });
+
+    document.addEventListener("keydown", (e) => {
+      if (e.target && (e.target.tagName === "INPUT" || e.target.tagName === "TEXTAREA")) return;
+      if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+        e.preventDefault();
+        selectReport((activeIndex + 1) % REPORTS.length, true);
+      } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+        e.preventDefault();
+        selectReport((activeIndex - 1 + REPORTS.length) % REPORTS.length, true);
+      }
+    });
+
+    function initFromHash() {
+      const hashId = window.location.hash.replace(/^#/, "");
+      const foundIdx = REPORTS.findIndex((r) => r.id === hashId);
+      activeIndex = foundIdx >= 0 ? foundIdx : 0;
+      renderCards();
+      selectReport(activeIndex, false);
+    }
+
+    window.addEventListener("hashchange", initFromHash);
+    initFromHash();
+  </script>
+</body>
+</html>
