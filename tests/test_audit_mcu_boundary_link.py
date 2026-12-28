@@ -140,6 +140,29 @@ class TestAuditModuleMcuPinInterfaces:
         )
         assert risks == []
 
+    def test_5v_tolerant_digital_pin_not_flagged_as_adc_esd_risk(self) -> None:
+        r_pu = _comp("R1", "100k", [("1", "1", "+5V"), ("2", "2", "UART1_RX")])
+        mcu = _comp(
+            "U1",
+            "STM32F103C8T6",
+            [
+                ("1", "VDD", "+3V3"),
+                ("2", "VSS", "GND"),
+                ("3", "PA10/USART1_RX", "UART1_RX"),
+            ],
+        )
+        full_sch = _sch([r_pu, mcu])
+        sub_sch = _sch([r_pu])
+
+        risks = audit_module_mcu_pin_interfaces(
+            full_sch,
+            sub_sch,
+            {"uart1_rx": 5.0},
+            module_id="MOD_4",
+            module_name="5V-Tolerant Digital UART",
+        )
+        assert risks == []
+
 
 class TestAuditSingleModuleMcuLink:
     def test_audit_single_module_auto_links_esd_clamp_for_5v_divider(self) -> None:

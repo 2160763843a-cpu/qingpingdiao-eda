@@ -133,6 +133,7 @@ _PRIORITY_KEYS = frozenset(
         "auto_tune",
         "i_final_a",
         "v_sense_final_v",
+        "v_ref_v",
         "adc_saturated",
     }
 )
@@ -952,15 +953,15 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                 },
                 "kp": {
                     "type": "number",
-                    "description": "PID proportional gain for mode='pid' (default 0.35).",
+                    "description": "PID proportional gain for mode='pid' (default 0.025).",
                 },
                 "ki": {
                     "type": "number",
-                    "description": "PID integral gain for mode='pid' (default 280.0).",
+                    "description": "PID integral gain for mode='pid' (default 180.0).",
                 },
                 "kd": {
                     "type": "number",
-                    "description": "PID derivative gain for mode='pid' (default 0.00015).",
+                    "description": "PID derivative gain for mode='pid' (default 0.0000025).",
                 },
                 "hyst_v": {
                     "type": "number",
@@ -984,7 +985,7 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                 },
                 "f_ctrl_hz": {
                     "type": "number",
-                    "description": "Digital control loop update rate in Hz (default 20000.0 for FOC/auto_tune, 200000.0 for manual PID).",
+                    "description": "Digital control loop update rate in Hz (default 50000.0 across all modes).",
                 },
                 "pwm_bits": {
                     "type": "integer",
@@ -1017,6 +1018,10 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                 "csa_gain": {
                     "type": "number",
                     "description": "Current-sense amplifier gain for mode='foc_current' (default 20.0 or auto-extracted).",
+                },
+                "v_ref_v": {
+                    "type": "number",
+                    "description": "Mid-rail CSA bias voltage in Volts for mode='foc_current' (e.g. 1.65 for bidirectional FOC; auto-extracted from VREF net when project_path is provided, else 0.0).",
                 },
             },
             "required": [],

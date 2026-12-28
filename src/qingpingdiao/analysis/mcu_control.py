@@ -39,7 +39,7 @@ class McuClosedLoopResult:
     advice: list[str] = field(default_factory=list)
     time_ms: list[float] = field(default_factory=list)
     vout_v: list[float] = field(default_factory=list)
-    f_ctrl_hz: float = 200_000.0
+    f_ctrl_hz: float = 50_000.0
     pwm_bits: int = 12
     anti_windup: bool = True
 
@@ -100,6 +100,7 @@ class McuFocCurrentLoopResult:
     status: ControlStatus
     advice: list[str] = field(default_factory=list)
     c_header: str = ""
+    v_ref_v: float = 0.0
 
 
 def _parse_wrdata(path: Path) -> tuple[list[float], list[float], list[float]]:
@@ -185,6 +186,8 @@ def _build_control_netlist(
 
     if mode == "pid":
         ts_s = 1.0 / max(f_ctrl_hz, 500.0)
+        # 1-cycle digital compute delay + 0.5-cycle ZOH transport delay = 1.5 * Ts
+        t_delay_s = 1.5 * ts_s
         # Digital derivative filter time constant cannot be faster than 1 control period Ts
         tau_d = max(5e-6, ts_s)
         c_d = tau_d / 500.0
@@ -192,8 +195,8 @@ def _build_control_netlist(
         q_amp = q_step / (2.0 * math.pi)
         q_omega = (2.0 * math.pi) / q_step
 
-        # True digital PID with 1-cycle compute/ZOH transport delay, smooth PWM
-        # quantization, and optional conditional anti-windup clamping.
+        # True digital PID with 1.5-cycle compute+ZOH transport delay, smooth PWM
+        # quantization across all timer resolutions, and optional conditional anti-windup.
         lines.extend([
             "B_ERR err 0 V = V(vref) - V(vout)",
             "R_D err n_d 500",
@@ -219,19 +222,14 @@ def _build_control_netlist(
             "R_INT_LEAK n_int 0 1e7",
             # Smooth duty clamp in [0.02, 0.95] via tanh
             "B_DUTY_RAW duty_raw 0 V = 0.485 + 0.465 * tanh((V(u_unsat) - 0.485) / 0.465)",
-            # Exact 1-cycle digital compute + ZOH transport delay via matched lossless T-line
-            f"T_DELAY duty_raw 0 duty_del 0 Z0=1k TD={ts_s:g}",
+            # Exact 1.5-cycle digital compute + ZOH transport delay via matched lossless T-line
+            f"T_DELAY duty_raw 0 duty_del 0 Z0=1k TD={t_delay_s:g}",
             "R_TD_IN duty_raw 0 1Meg",
             "R_TD_OUT duty_del 0 1k",
-        ])
-        if pwm_bits <= 10:
             # C-infinity smooth PWM quantization staircase (exact on average & LSB ripple)
-            lines.append(
-                f"B_DUTY_Q duty_q 0 V = V(duty_del) - {q_amp:g} * sin({q_omega:g} * V(duty_del))"
-            )
-        else:
-            lines.append("B_DUTY_Q duty_q 0 V = V(duty_del)")
-        lines.append("B_SW sw 0 V = V(duty_q) * V(vin)")
+            f"B_DUTY_Q duty_q 0 V = V(duty_del) - {q_amp:g} * sin({q_omega:g} * V(duty_del))",
+            "B_SW sw 0 V = V(duty_q) * V(vin)",
+        ])
     elif mode == "hysteretic":
         # Smooth hysteretic bang-bang controller with positive feedback latch
         half_h = max(hyst_v * 0.5, 1e-3)
@@ -291,13 +289,13 @@ def simulate_mcu_closed_loop_control(
     r_load_ohm: float = 5.0,
     load_step_a: float = 0.0,
     load_step_ms: float = 4.0,
-    kp: float = 0.35,
-    ki: float = 280.0,
-    kd: float = 0.00015,
+    kp: float = 0.025,
+    ki: float = 180.0,
+    kd: float = 0.0000025,
     hyst_v: float = 0.08,
     soft_start_ms: float = 1.0,
     t_stop_ms: float = 8.0,
-    f_ctrl_hz: float = 200_000.0,
+    f_ctrl_hz: float = 50_000.0,
     pwm_bits: int = 12,
     anti_windup: bool = True,
     runner: NgspiceRunner | None = None,
@@ -465,12 +463,13 @@ def _build_bode_netlist(
     wrdata_path: Path,
 ) -> str:
     ts_s = 1.0 / max(f_ctrl_hz, 500.0)
+    t_delay_s = 1.5 * ts_s
     tau_d = max(5e-6, ts_s)
     c_d = tau_d / 500.0
-    # Two cascaded 1st-order Padé all-pass stages, each with tau = Ts / 4:
-    # H(s) = ((1 - s*Ts/4) / (1 + s*Ts/4))^2 -> |H(jw)| = 1, phase ≈ -w*Ts.
+    # Two cascaded 1st-order Padé all-pass stages, each with tau = t_delay / 4:
+    # H(s) = ((1 - s*t_delay/4) / (1 + s*t_delay/4))^2 -> |H(jw)| = 1, phase ≈ -w*1.5*Ts.
     r_ap = 1000.0
-    c_ap = (ts_s / 4.0) / r_ap
+    c_ap = (t_delay_s / 4.0) / r_ap
     l_h = l_uh * 1e-6
     c_f = c_uf * 1e-6
     f_stop = max(f_ctrl_hz * 2.0, 200_000.0)
@@ -524,10 +523,10 @@ def simulate_mcu_control_bode(
     r_esr_ohm: float = 0.05,
     r_dcr_ohm: float = 0.08,
     r_load_ohm: float = 5.0,
-    kp: float = 0.35,
-    ki: float = 280.0,
-    kd: float = 0.00015,
-    f_ctrl_hz: float = 20_000.0,
+    kp: float = 0.025,
+    ki: float = 180.0,
+    kd: float = 0.0000025,
+    f_ctrl_hz: float = 50_000.0,
     runner: NgspiceRunner | None = None,
 ) -> McuLoopStabilityResult:
     """Run a real ngspice-47 ``.ac`` sweep to measure open-loop crossover, PM, and GM."""
@@ -676,7 +675,7 @@ def render_pid_c_header(
     kp: float,
     ki: float,
     kd: float,
-    f_ctrl_hz: float = 20_000.0,
+    f_ctrl_hz: float = 50_000.0,
     pwm_bits: int = 12,
     u_min: float = 0.02,
     u_max: float = 0.95,
@@ -746,53 +745,74 @@ def autotune_mcu_pid(
     r_load_ohm: float = 5.0,
     load_step_a: float = 0.5,
     load_step_ms: float = 4.0,
-    f_ctrl_hz: float = 20_000.0,
+    f_ctrl_hz: float = 50_000.0,
     pwm_bits: int = 12,
     soft_start_ms: float = 1.0,
     t_stop_ms: float = 8.0,
     export_header_path: str | Path | None = None,
     runner: NgspiceRunner | None = None,
 ) -> McuPidTuneResult:
-    """Auto-tune digital PID gains via real ngspice-47 simulations and emit C99 ``pid_cfg.h``."""
+    """Auto-tune digital PID gains via real ngspice-47 transient + Bode simulations and emit C99 ``pid_cfg.h``."""
     if v_in_v <= 0 or v_target_v <= 0 or v_target_v >= v_in_v:
         raise ValueError("Require 0 < v_target_v < v_in_v for PID auto-tuning.")
     ng = runner if runner is not None else NgspiceRunner()
     if not ng.ready or ng.executable is None:
         raise RuntimeError("ngspice binary not available; run `qpd setup-ngspice` first.")
 
-    # Scale candidate grid to plant DC gain (v_in_v), LC resonance, and control rate.
-    # For digital control rates near/below 15x f_lc (e.g. 20 kHz on 47 uH / 100 uF),
-    # Nyquist phase lag requires below-resonance or lightly-damped gains; for high-rate
-    # HRTIM loops (>= 100 kHz), higher-bandwidth PID gains are also explored.
-    f_lc = 1.0 / (2.0 * math.pi * math.sqrt(max(l_uh, 0.1) * 1e-6 * max(c_uf, 0.1) * 1e-6))
+    # Scale candidate grid to plant DC gain (v_in_v), LC resonance, resonant peaking Q,
+    # and control rate. Include physics-scaled below-resonance I/PI candidates so low-ESR
+    # MLCC Buck stages (high Q) achieve both transient convergence and Bode PM/GM PASS.
+    l_h = max(l_uh, 0.1) * 1e-6
+    c_f = max(c_uf, 0.1) * 1e-6
+    f_lc = 1.0 / (2.0 * math.pi * math.sqrt(l_h * c_f))
+    z_lc = math.sqrt(l_h / c_f)
+    r_damp = max(r_esr_ohm + r_dcr_ohm + (z_lc * z_lc) / max(r_load_ohm, 0.1), 1e-4)
+    q_lc = max(z_lc / r_damp, 1.0)
+    g_peak = max(v_in_v * q_lc, 1.0)
     vin_scale = 12.0 / max(v_in_v, 1.0)
     bw_ratio = f_ctrl_hz / max(f_lc, 100.0)
 
+    # Below-resonance safe integrator gain placing LC resonant peak around -12 dB
+    ki_safe = (2.0 * math.pi * f_lc) / max(g_peak * 4.0, 1.0)
+    kp_safe = 0.25 / g_peak
+
     candidates: list[tuple[float, float, float]] = [
+        (0.0, max(ki_safe * 0.6, 10.0), 0.0),
+        (kp_safe * 0.5, max(ki_safe * 1.0, 15.0), 0.0),
+        (kp_safe, max(ki_safe * 1.5, 25.0), 0.0),
+        (kp_safe * 1.6, max(ki_safe * 2.0, 35.0), 0.0),
         (0.010 * vin_scale, 100.0 * vin_scale, 0.0),
         (0.015 * vin_scale, 120.0 * vin_scale, 0.0),
         (0.020 * vin_scale, 150.0 * vin_scale, 0.0),
         (0.015 * vin_scale, 150.0 * vin_scale, 2.0e-6 * vin_scale),
         (0.025 * vin_scale, 180.0 * vin_scale, 2.5e-6 * vin_scale),
-        (0.012 * vin_scale, 140.0 * vin_scale, 1.0e-6 * vin_scale),
         (0.030 * vin_scale, 200.0 * vin_scale, 4.0e-6 * vin_scale),
     ]
-    if bw_ratio >= 30.0:
+    if bw_ratio >= 20.0:
         candidates.extend([
             (0.15 * vin_scale, 240.0 * vin_scale, 5.0e-5 * vin_scale),
             (0.35 * vin_scale, 300.0 * vin_scale, 1.5e-4 * vin_scale),
         ])
-    else:
-        candidates.extend([
-            (0.008 * vin_scale, 80.0 * vin_scale, 0.0),
-            (0.018 * vin_scale, 160.0 * vin_scale, 1.5e-6 * vin_scale),
-        ])
 
     best_cost = float("inf")
-    best_gains = candidates[2]
+    best_gains = candidates[1]
     best_sim: McuClosedLoopResult | None = None
+    best_bode: McuLoopStabilityResult | None = None
 
     for kp_c, ki_c, kd_c in candidates:
+        bode_c = simulate_mcu_control_bode(
+            v_in_v=v_in_v,
+            l_uh=l_uh,
+            c_uf=c_uf,
+            r_esr_ohm=r_esr_ohm,
+            r_dcr_ohm=r_dcr_ohm,
+            r_load_ohm=r_load_ohm,
+            kp=kp_c,
+            ki=ki_c,
+            kd=kd_c,
+            f_ctrl_hz=f_ctrl_hz,
+            runner=ng,
+        )
         sim = simulate_mcu_closed_loop_control(
             mode="pid",
             v_in_v=v_in_v,
@@ -817,6 +837,11 @@ def autotune_mcu_pid(
         settle_pen = sim.settling_time_ms if sim.settling_time_ms is not None else t_stop_ms * 1.5
         status_pen = 100.0 if sim.status == "FAIL" else (20.0 if sim.status == "WARN" else 0.0)
         osc_pen = 500.0 if sim.oscillating else 0.0
+        bode_pen = 600.0 if bode_c.status == "FAIL" else (80.0 if bode_c.status == "WARN" else 0.0)
+        if bode_c.phase_margin_deg is not None and bode_c.phase_margin_deg < 45.0:
+            bode_pen += (45.0 - bode_c.phase_margin_deg) * 10.0
+        if bode_c.gain_margin_db is not None and bode_c.gain_margin_db < 6.0:
+            bode_pen += (6.0 - bode_c.gain_margin_db) * 20.0
         cost = (
             sim.overshoot_pct * 2.5
             + sim.steady_error_pct * 4.0
@@ -824,27 +849,17 @@ def autotune_mcu_pid(
             + settle_pen * 2.0
             + status_pen
             + osc_pen
+            + bode_pen
         )
         if cost < best_cost:
             best_cost = cost
             best_gains = (round(kp_c, 6), round(ki_c, 4), round(kd_c, 7))
             best_sim = sim
+            best_bode = bode_c
 
-    assert best_sim is not None
+    assert best_sim is not None and best_bode is not None
     kp_best, ki_best, kd_best = best_gains
-    bode = simulate_mcu_control_bode(
-        v_in_v=v_in_v,
-        l_uh=l_uh,
-        c_uf=c_uf,
-        r_esr_ohm=r_esr_ohm,
-        r_dcr_ohm=r_dcr_ohm,
-        r_load_ohm=r_load_ohm,
-        kp=kp_best,
-        ki=ki_best,
-        kd=kd_best,
-        f_ctrl_hz=f_ctrl_hz,
-        runner=ng,
-    )
+    bode = best_bode
 
     u_min, u_max = 0.02, 0.95
     b0, b1, b2 = _compute_tustin_pid_coeffs(kp_best, ki_best, kd_best, f_ctrl_hz)
@@ -962,6 +977,7 @@ def _build_foc_netlist(
     t_stop_s = t_stop_ms * 1e-3
     t_step_s = max(t_stop_s / 600.0, 1e-7)
     ts_s = 1.0 / max(f_ctrl_hz, 500.0)
+    t_delay_s = 1.5 * ts_s
     l_h = l_phase_uh * 1e-6
     sense_scale = max(r_shunt_ohm * csa_gain, 1e-6)
     wr_posix = wrdata_path.as_posix()
@@ -995,8 +1011,8 @@ def _build_foc_netlist(
             f"B_VCMD v_cmd 0 V = 0.5 * (V(v_cmd_hi) - {v_bus_v:g} "
             f"+ sqrt((V(v_cmd_hi) + {v_bus_v:g})*(V(v_cmd_hi) + {v_bus_v:g}) + 1e-3))"
         ),
-        # Exact 1-cycle digital FOC update delay + zero-impedance power-stage inverter buffer
-        f"T_DELAY v_cmd 0 v_del 0 Z0=1k TD={ts_s:g}",
+        # Exact 1.5-cycle digital FOC compute + ZOH delay + zero-impedance inverter buffer
+        f"T_DELAY v_cmd 0 v_del 0 Z0=1k TD={t_delay_s:g}",
         "R_TD_IN v_cmd 0 1Meg",
         "R_TD_OUT v_del 0 1k",
         "B_INV inv_out 0 V = V(v_del)",
@@ -1043,9 +1059,10 @@ def simulate_mcu_foc_current_loop(
         raise RuntimeError("ngspice binary not available; run `qpd setup-ngspice` first.")
 
     # Default internal-model-control PI tuning: pole-zero cancellation of RL winding
+    # sized for 1.5*Ts digital compute+ZOH delay (f_bw <= f_ctrl/20 -> PM >= 63 deg)
     r_tot = r_phase_ohm + r_shunt_ohm
     l_h = l_phase_uh * 1e-6
-    omega_bw = 2.0 * math.pi * min(f_ctrl_hz / 15.0, 1200.0)
+    omega_bw = 2.0 * math.pi * min(f_ctrl_hz / 20.0, 1000.0)
     kp_eff = round(l_h * omega_bw, 6) if kp_i is None else kp_i
     ki_eff = round(r_tot * omega_bw, 4) if ki_i is None else ki_i
 
@@ -1164,6 +1181,7 @@ def simulate_mcu_foc_current_loop(
         status=status,
         advice=advice,
         c_header=c_header,
+        v_ref_v=v_ref_v,
     )
 
 

@@ -165,6 +165,7 @@ class TestMcuClosedLoopControlSpice:
             kp=0.35,
             ki=300.0,
             kd=0.00015,
+            f_ctrl_hz=200_000.0,
             soft_start_ms=1.0,
             t_stop_ms=8.0,
         )

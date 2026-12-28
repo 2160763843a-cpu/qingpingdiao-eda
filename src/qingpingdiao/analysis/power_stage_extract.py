@@ -68,6 +68,7 @@ class ExtractedPowerStage:
     r_dcr_ohm: float = 0.08
     r_shunt_ohm: float | None = None
     csa_gain: float | None = None
+    v_ref_v: float | None = None
     inductor_designator: str = ""
     capacitor_designator: str = ""
     shunt_designator: str = ""
@@ -323,10 +324,10 @@ def _detect_buck_stage(
 
 def _detect_foc_current_sense(
     schematic: SchematicModel,
-) -> tuple[SchematicComponent | None, float | None, float | None, str]:
-    """Detect FOC current-sense shunt resistor and CSA op-amp gain.
+) -> tuple[SchematicComponent | None, float | None, float | None, float | None, str]:
+    """Detect FOC current-sense shunt resistor, CSA op-amp gain, and mid-rail VREF bias.
 
-    Returns ``(shunt_comp, r_shunt_ohm, csa_gain, opamp_designator)``.
+    Returns ``(shunt_comp, r_shunt_ohm, csa_gain, v_ref_v, opamp_designator)``.
     """
     # 1. Find candidate shunt resistors (0.5 mOhm - 50 mOhm)
     shunts: list[tuple[float, SchematicComponent, float]] = []
@@ -351,7 +352,7 @@ def _detect_foc_current_sense(
                 shunt_nets.add(n)
 
     if not shunts:
-        return None, None, None, ""
+        return None, None, None, None, ""
 
     shunts.sort(key=lambda item: (-item[0], item[1].designator))
     _, best_shunt, best_r_shunt = shunts[0]
@@ -370,6 +371,7 @@ def _detect_foc_current_sense(
 
     best_gain_score = -1.0
     best_gain: float | None = None
+    best_v_ref_v: float | None = None
     best_opamp_des = ""
 
     for comp in schematic.components:
@@ -434,15 +436,19 @@ def _detect_foc_current_sense(
                     elif _SHUNT_HINT_RE.search(in_other):
                         pair_score += 15.0
                     # Bias leg to VREF also confirms differential amplifier ratio
+                    vref_candidate: float | None = None
                     if "VREF" in fb_other.upper():
                         pair_score += 10.0
+                        inferred = _infer_voltage_from_net_name(fb_other)
+                        vref_candidate = inferred if (inferred is not None and 0.1 < inferred < 3.3) else 1.65
 
                     if pair_score > best_gain_score:
                         best_gain_score = pair_score
                         best_gain = round(ratio, 3)
+                        best_v_ref_v = vref_candidate
                         best_opamp_des = comp.designator
 
-    return best_shunt, best_r_shunt, best_gain, best_opamp_des
+    return best_shunt, best_r_shunt, best_gain, best_v_ref_v, best_opamp_des
 
 
 def extract_power_stage_from_schematic(schematic: SchematicModel) -> ExtractedPowerStage:
@@ -451,7 +457,7 @@ def extract_power_stage_from_schematic(schematic: SchematicModel) -> ExtractedPo
     notes: list[str] = []
 
     buck = _detect_buck_stage(schematic)
-    shunt_comp, r_shunt_ohm, csa_gain, opamp_des = _detect_foc_current_sense(schematic)
+    shunt_comp, r_shunt_ohm, csa_gain, v_ref_v, opamp_des = _detect_foc_current_sense(schematic)
     shunt_des = shunt_comp.designator if shunt_comp is not None else ""
 
     if buck is not None:
@@ -491,6 +497,7 @@ def extract_power_stage_from_schematic(schematic: SchematicModel) -> ExtractedPo
             r_dcr_ohm=r_dcr_ohm,
             r_shunt_ohm=r_shunt_ohm,
             csa_gain=csa_gain,
+            v_ref_v=v_ref_v,
             inductor_designator=ind_comp.designator,
             capacitor_designator=cap_des,
             shunt_designator=shunt_des,
@@ -512,6 +519,7 @@ def extract_power_stage_from_schematic(schematic: SchematicModel) -> ExtractedPo
             v_target_v=v_target_v,
             r_shunt_ohm=r_shunt_ohm,
             csa_gain=csa_gain,
+            v_ref_v=v_ref_v,
             shunt_designator=shunt_des,
             notes=notes,
         )
@@ -530,6 +538,7 @@ def extract_power_stage_from_schematic(schematic: SchematicModel) -> ExtractedPo
         stage_kind="default_fallback",
         r_shunt_ohm=r_shunt_ohm,
         csa_gain=csa_gain,
+        v_ref_v=v_ref_v,
         shunt_designator=shunt_des,
         notes=notes,
     )

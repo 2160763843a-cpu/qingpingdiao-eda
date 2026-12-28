@@ -635,6 +635,10 @@ def audit_module_mcu_pin_interfaces(
     seen_pairs: set[tuple[str, str]] = set()
 
     for pin in boundary_pins:
+        # Restrict SAR ADC settling & ESD clamp checks strictly to ADC pins so
+        # 5V-tolerant (FT) digital I/O, UART, SWD, and I2C pins do not emit false alarms.
+        if pin.role != "adc":
+            continue
         if _is_supply_rail(pin.net_name) or _VDDA_RE.search(pin.net_name) or _VDDA_RE.search(pin.pin_name):
             continue
         pair = (pin.mcu_designator, pin.net_name)
@@ -648,7 +652,7 @@ def audit_module_mcu_pin_interfaces(
         seen_pairs.add(pair)
         r_src_ohm, src_designators = _estimate_source_impedance_ohm(sub_sch, pin.net_name)
         check_esd = v_dc > pin.profile.vdd_v + 0.15 or v_dc < -0.15
-        check_settling = r_src_ohm >= 20_000.0 and pin.role != "i2c_od"
+        check_settling = r_src_ohm >= 20_000.0
         if not (check_esd or check_settling):
             continue
 

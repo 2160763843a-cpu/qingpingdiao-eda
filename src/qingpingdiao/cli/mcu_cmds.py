@@ -269,15 +269,15 @@ def mcu_control_cmd(
     kp: Annotated[
         float,
         typer.Option("--kp", help="PID 比例增益 Kp"),
-    ] = 0.35,
+    ] = 0.025,
     ki: Annotated[
         float,
         typer.Option("--ki", help="PID 积分增益 Ki"),
-    ] = 280.0,
+    ] = 180.0,
     kd: Annotated[
         float,
         typer.Option("--kd", help="PID 微分增益 Kd"),
-    ] = 0.00015,
+    ] = 0.0000025,
     hyst_v: Annotated[
         float,
         typer.Option("--hyst-v", help="滞环控制回差窗口 (V)"),
@@ -299,9 +299,9 @@ def mcu_control_cmd(
         typer.Option("--t-stop-ms", help="瞬态仿真总时长 (ms)"),
     ] = 8.0,
     f_ctrl_hz: Annotated[
-        float | None,
-        typer.Option("--f-ctrl-hz", help="数字控制环更新频率 (Hz；默认 FOC/auto-tune=20000，手动 PID=200000)"),
-    ] = None,
+        float,
+        typer.Option("--f-ctrl-hz", help="数字控制环更新频率 (Hz，默认 50000)"),
+    ] = 50_000.0,
     pwm_bits: Annotated[
         int,
         typer.Option("--pwm-bits", help="MCU PWM 定时器分辨率 (bit，默认 12)"),
@@ -334,6 +334,10 @@ def mcu_control_cmd(
         float | None,
         typer.Option("--csa-gain", help="foc_current 模式：电流采样运放增益 (默认 20.0)"),
     ] = None,
+    vref: Annotated[
+        float | None,
+        typer.Option("--vref", help="foc_current 模式：双向电流采样中点偏置电压 (V；传入 --project 时自动检测 VREF，否则默认 0.0)"),
+    ] = None,
     json_out: Annotated[
         Path | None,
         typer.Option("--json-out", help="可选输出结构化 JSON 结果路径"),
@@ -356,11 +360,7 @@ def mcu_control_cmd(
             raise typer.Exit(code=1) from exc
         _print_extracted_stage(stage)
 
-    effective_f_ctrl_hz = (
-        f_ctrl_hz
-        if f_ctrl_hz is not None
-        else (20_000.0 if (mode_norm == "foc_current" or auto_tune) else 200_000.0)
-    )
+    effective_f_ctrl_hz = f_ctrl_hz
 
     if mode_norm == "foc_current":
         eff_v_bus = vin if vin is not None else (stage.v_in_v if stage and stage.detected else 24.0)
@@ -374,11 +374,17 @@ def mcu_control_cmd(
             if csa_gain is not None
             else (stage.csa_gain if stage and stage.csa_gain is not None else 20.0)
         )
+        eff_v_ref = (
+            vref
+            if vref is not None
+            else (stage.v_ref_v if stage and stage.v_ref_v is not None else 0.0)
+        )
         try:
             foc_res = simulate_mcu_foc_current_loop(
                 v_bus_v=eff_v_bus,
                 r_shunt_ohm=eff_r_shunt,
                 csa_gain=eff_csa_gain,
+                v_ref_v=eff_v_ref,
                 i_target_a=i_target_a,
                 f_ctrl_hz=effective_f_ctrl_hz,
                 t_stop_ms=t_stop_ms if t_stop_ms != 8.0 else 4.0,

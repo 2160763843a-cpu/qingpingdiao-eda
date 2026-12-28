@@ -91,7 +91,9 @@ _MCU_FAMILY_PROFILES: tuple[tuple[str, float], ...] = (
 _ADC_RE = re.compile(
     r"(?:^|[^A-Z0-9])("
     r"V?ADC\w*|AIN\d*|VSENSE\d*|ISENSE\d*|CSENSE\d*|SENSE\d*|NTC\d*|TEMP\d*|SHUNT\d*|ANALOG\w*|"
-    r"V_SENSE\w*|I_SENSE\w*|VBAT_MON\w*|VBUS_MON\w*|VIN_MON\w*|VOUT_MON\w*|IOUT_MON\w*|BATT_MON\w*"
+    r"V_SENSE\w*|I_SENSE\w*|VBAT_MON\w*|VBUS_MON\w*|VIN_MON\w*|VOUT_MON\w*|IOUT_MON\w*|BATT_MON\w*|"
+    r"IA|IB|IC|IU|IV|IW|IBUS|I_A|I_B|I_C|I_U|I_V|I_W|I_BUS|IPHA|IPHB|IPHC|BEMF\w*|"
+    r"VBUS_SENSE\w*|VBUS_ADC\w*"
     r")(?:[^A-Z0-9]|$)"
 )
 _I2C_OD_RE = re.compile(

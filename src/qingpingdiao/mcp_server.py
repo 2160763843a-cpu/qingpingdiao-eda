@@ -1496,16 +1496,16 @@ def simulate_mcu_closed_loop(
     mode: str = "pid",
     v_in_v: float | None = None,
     v_target_v: float | None = None,
-    kp: float = 0.35,
-    ki: float = 280.0,
-    kd: float = 0.00015,
+    kp: float = 0.025,
+    ki: float = 180.0,
+    kd: float = 0.0000025,
     hyst_v: float = 0.08,
     soft_start_ms: float = 1.0,
     load_step_a: float = 0.0,
     load_step_ms: float = 4.0,
     t_stop_ms: float = 8.0,
     project_path: str | None = None,
-    f_ctrl_hz: float | None = None,
+    f_ctrl_hz: float = 50_000.0,
     pwm_bits: int = 12,
     anti_windup: bool = True,
     auto_tune: bool = False,
@@ -1514,6 +1514,7 @@ def simulate_mcu_closed_loop(
     i_target_a: float = 20.0,
     r_shunt_ohm: float | None = None,
     csa_gain: float | None = None,
+    v_ref_v: float | None = None,
 ) -> dict[str, Any]:
     """Run real ngspice-47 MCU closed-loop control simulation (digital PID, hysteretic, soft-start, Bode, auto-tune, or FOC current loop)."""
     from dataclasses import asdict
@@ -1543,11 +1544,7 @@ def simulate_mcu_closed_loop(
     if project_path is not None and project_path.strip():
         stage = extract_power_stage_from_project(project_path.strip())
 
-    effective_f_ctrl_hz = (
-        f_ctrl_hz
-        if f_ctrl_hz is not None
-        else (20_000.0 if (mode_lower == "foc_current" or auto_tune) else 200_000.0)
-    )
+    effective_f_ctrl_hz = f_ctrl_hz
 
     if mode_lower == "foc_current":
         eff_v_bus = v_in_v if v_in_v is not None else (stage.v_in_v if stage and stage.detected else 24.0)
@@ -1561,10 +1558,16 @@ def simulate_mcu_closed_loop(
             if csa_gain is not None
             else (stage.csa_gain if stage and stage.csa_gain is not None else 20.0)
         )
+        eff_v_ref = (
+            v_ref_v
+            if v_ref_v is not None
+            else (stage.v_ref_v if stage and stage.v_ref_v is not None else 0.0)
+        )
         foc_res = simulate_mcu_foc_current_loop(
             v_bus_v=eff_v_bus,
             r_shunt_ohm=eff_r_shunt,
             csa_gain=eff_csa_gain,
+            v_ref_v=eff_v_ref,
             i_target_a=i_target_a,
             f_ctrl_hz=effective_f_ctrl_hz,
             t_stop_ms=t_stop_ms if t_stop_ms != 8.0 else 4.0,
@@ -1583,6 +1586,7 @@ def simulate_mcu_closed_loop(
             "l_phase_uh": foc_res.l_phase_uh,
             "r_shunt_ohm": foc_res.r_shunt_ohm,
             "csa_gain": foc_res.csa_gain,
+            "v_ref_v": foc_res.v_ref_v,
             "i_target_a": foc_res.i_target_a,
             "f_ctrl_hz": foc_res.f_ctrl_hz,
             "kp_i": foc_res.kp_i,

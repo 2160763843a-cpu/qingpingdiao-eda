@@ -155,6 +155,11 @@ def test_non_mcu_digital_parts_return_none_profile(non_mcu_part: str) -> None:
 
 def test_classify_mcu_pin_role_covers_all_roles() -> None:
     assert classify_mcu_pin_role("PA0", "VSENSE_BATT") == "adc"
+    assert classify_mcu_pin_role("PB12", "IA") == "adc"
+    assert classify_mcu_pin_role("PB13", "IB") == "adc"
+    assert classify_mcu_pin_role("PB14", "IC") == "adc"
+    assert classify_mcu_pin_role("PB1", "IBUS") == "adc"
+    assert classify_mcu_pin_role("PA3", "VBUS_SENSE") == "adc"
     assert classify_mcu_pin_role("PB6", "I2C_SCL") == "i2c_od"
     assert classify_mcu_pin_role("PA8", "PWM_BUCK") == "pwm_gpio"
     assert classify_mcu_pin_role("SWDIO", "SWD_IO") == "other"

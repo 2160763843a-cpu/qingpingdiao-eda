@@ -187,6 +187,87 @@ class TestMcuDigitalPidAdvanced:
         assert saturated.status == "FAIL"
         assert saturated.v_sense_final_v > 3.2
 
+        # Bidirectional mid-rail biased FOC (v_ref_v=1.65V) shifts CSA output by +1.65V
+        biased = simulate_mcu_foc_current_loop(
+            v_bus_v=24.0,
+            r_phase_ohm=0.25,
+            l_phase_uh=120.0,
+            r_shunt_ohm=0.005,
+            csa_gain=10.0,
+            v_ref_v=1.65,
+            i_target_a=20.0,
+            f_ctrl_hz=20_000.0,
+        )
+        assert biased.v_ref_v == pytest.approx(1.65)
+        assert biased.status == "PASS"
+        assert abs(biased.v_sense_final_v - 2.65) < 0.15
+
+    def test_autotune_low_esr_high_q_buck_passes_both_transient_and_bode(self) -> None:
+        """Low-ESR MLCC Buck (e.g. OpenUPS 4.7uH/54uF, ESR=5.8mOhm) must pass both transient and Bode."""
+        res = autotune_mcu_pid(
+            v_in_v=19.0,
+            v_target_v=12.0,
+            l_uh=4.7,
+            c_uf=54.0,
+            r_esr_ohm=0.0058,
+            r_dcr_ohm=0.05,
+            r_load_ohm=5.0,
+            load_step_a=0.5,
+            load_step_ms=4.0,
+            f_ctrl_hz=20_000.0,
+            pwm_bits=12,
+        )
+        assert res.sim_result.status == "PASS"
+        assert res.bode_result.status == "PASS"
+        assert res.bode_result.phase_margin_deg is not None
+        assert res.bode_result.phase_margin_deg >= 45.0
+        assert res.bode_result.gain_margin_db is not None
+        assert res.bode_result.gain_margin_db >= 6.0
+
+    def test_12bit_pwm_quantization_active_and_1p5_ts_delay(self) -> None:
+        """12-bit PWM quantization must not be bypassed and digital delay must be 1.5 * Ts."""
+        from qingpingdiao.analysis.mcu_control import _build_bode_netlist, _build_control_netlist
+
+        cir = _build_control_netlist(
+            mode="pid",
+            v_in_v=12.0,
+            v_target_v=5.0,
+            l_uh=47.0,
+            c_uf=100.0,
+            r_esr_ohm=0.05,
+            r_dcr_ohm=0.08,
+            r_load_ohm=5.0,
+            load_step_a=0.0,
+            load_step_ms=4.0,
+            kp=0.025,
+            ki=180.0,
+            kd=0.0000025,
+            hyst_v=0.08,
+            soft_start_ms=1.0,
+            t_stop_ms=8.0,
+            f_ctrl_hz=20_000.0,
+            pwm_bits=12,
+            anti_windup=True,
+            wrdata_path=Path("out.dat"),
+        )
+        assert "TD=7.5e-05" in cir  # 1.5 / 20000 = 75 us
+        assert "sin(" in cir  # 12-bit quantization staircase active
+
+        bode_cir = _build_bode_netlist(
+            v_in_v=12.0,
+            l_uh=47.0,
+            c_uf=100.0,
+            r_esr_ohm=0.05,
+            r_dcr_ohm=0.08,
+            r_load_ohm=5.0,
+            kp=0.025,
+            ki=180.0,
+            kd=0.0000025,
+            f_ctrl_hz=20_000.0,
+            wrdata_path=Path("bode.dat"),
+        )
+        assert "1.875e-08" in bode_cir  # (1.5 * 50us / 4) / 1000 Ohm = 18.75 nF
+
 
 def test_c99_header_renderers_contain_expected_symbols() -> None:
     pid_h = render_pid_c_header(kp=0.35, ki=280.0, kd=0.00015, f_ctrl_hz=20_000.0, pwm_bits=12)
