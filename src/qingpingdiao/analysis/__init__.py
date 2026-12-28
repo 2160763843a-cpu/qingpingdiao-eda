@@ -13,6 +13,12 @@ from qingpingdiao.analysis.embedded import (
     simulate_mcu_adc_pin_interface,
     simulate_mcu_gpio_drive,
 )
+from qingpingdiao.analysis.mcu_control import (
+    ControlMode,
+    ControlStatus,
+    McuClosedLoopResult,
+    simulate_mcu_closed_loop_control,
+)
 from qingpingdiao.analysis.metrics import (
     evaluate_targets,
     extract_ac_cutoff_hz,
@@ -56,11 +62,14 @@ from qingpingdiao.analysis.topology import (
 
 __all__ = [
     "STANDARD_ADC_SAMPLE_CYCLES",
+    "ControlMode",
+    "ControlStatus",
     "CornerResult",
     "DiagnosticReportData",
     "EmbeddedRecommendation",
     "FindingSeverity",
     "McuAdcPinSimResult",
+    "McuClosedLoopResult",
     "McuGpioDriveSimResult",
     "McuPinStatus",
     "MetricEvaluation",
@@ -90,6 +99,7 @@ __all__ = [
     "rank_sensitivity",
     "render_html_report",
     "simulate_mcu_adc_pin_interface",
+    "simulate_mcu_closed_loop_control",
     "simulate_mcu_gpio_drive",
     "snap_standard_value",
     "write_html_report",

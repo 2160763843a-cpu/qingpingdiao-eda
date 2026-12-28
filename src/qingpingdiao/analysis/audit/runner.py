@@ -25,6 +25,7 @@ from qingpingdiao.analysis.audit.discovery import (
     discover_functional_modules,
 )
 from qingpingdiao.analysis.audit.html_report import render_board_audit_html
+from qingpingdiao.analysis.audit.mcu_minimal import audit_mcu_minimal_system
 from qingpingdiao.analysis.audit.schemas import (
     _SEVERITY_RANK,
     AuditRisk,
@@ -481,10 +482,10 @@ def audit_board_project(
             net_count=len(pcb_model.nets),
         )
 
-    all_risks: list[AuditRisk] = _convert_static_and_topology_risks(schematic, target)
-    discovered = discover_functional_modules(schematic, max_modules=max_modules)
-
     runner = NgspiceRunner()
+    all_risks: list[AuditRisk] = _convert_static_and_topology_risks(schematic, target)
+    all_risks.extend(audit_mcu_minimal_system(schematic, runner=runner))
+    discovered = discover_functional_modules(schematic, max_modules=max_modules)
     module_results: list[ModuleAuditResult] = []
     audit_start = time.monotonic()
     eva_degraded = False
