@@ -860,15 +860,16 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
             "Run real ngspice-47 MCU pin-level electrical boundary simulation: "
             "mode='adc' checks ESD clamp diode injection current and SAR ADC sampling-capacitor "
             "settling error; mode='gpio' checks push-pull GPIO high-level droop, peak IO current, "
-            "and 10%-90% rise time against the inferred MCU family profile."
+            "and 10%-90% rise time; mode='backpower' checks dual-rail power-on sequencing and "
+            "parasitic VDD ghost voltage from IO ESD back-powering."
         ),
         parameters={
             "type": "object",
             "properties": {
                 "mode": {
                     "type": "string",
-                    "enum": ["adc", "gpio"],
-                    "description": "Simulation mode: 'adc' (ADC pin ESD & SAR settling) or 'gpio' (GPIO drive). Default 'adc'.",
+                    "enum": ["adc", "gpio", "backpower"],
+                    "description": "Simulation mode: 'adc', 'gpio', or 'backpower' (power-on sequencing & IO back-powering). Default 'adc'.",
                 },
                 "mcu_model": {
                     "type": "string",
@@ -897,6 +898,14 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                 "freq_hz": {
                     "type": "number",
                     "description": "GPIO switching frequency in Hz for mode='gpio' (default 20000.0).",
+                },
+                "t_ext_on_ms": {
+                    "type": "number",
+                    "description": "External peripheral power-on time in ms for mode='backpower' (default 0.5).",
+                },
+                "t_mcu_on_ms": {
+                    "type": "number",
+                    "description": "MCU VDD power-on time in ms for mode='backpower' (default 4.0).",
                 },
             },
             "required": [],

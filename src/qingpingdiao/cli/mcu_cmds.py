@@ -11,6 +11,7 @@ from rich.table import Table
 
 from qingpingdiao.analysis.embedded import (
     simulate_mcu_adc_pin_interface,
+    simulate_mcu_back_powering,
     simulate_mcu_gpio_drive,
 )
 from qingpingdiao.analysis.mcu_control import (
@@ -52,7 +53,7 @@ def _write_json_out(path: Path, payload: dict[str, object]) -> None:
 def mcu_pin_cmd(
     mode: Annotated[
         str,
-        typer.Option("--mode", help="仿真模式：adc（ADC 引脚 ESD/采样建立）或 gpio（推挽驱动能力）"),
+        typer.Option("--mode", help="仿真模式：adc（ADC ESD/采样建立）、gpio（推挽驱动）或 backpower（上电时序与寄生反灌）"),
     ] = "adc",
     mcu: Annotated[
         str,
@@ -82,18 +83,55 @@ def mcu_pin_cmd(
         float,
         typer.Option("--freq", help="GPIO 推挽切换频率 (Hz)"),
     ] = 20000.0,
+    t_ext_on_ms: Annotated[
+        float,
+        typer.Option("--t-ext-on-ms", help="backpower 模式：外设电源上电时刻 (ms)"),
+    ] = 0.5,
+    t_mcu_on_ms: Annotated[
+        float,
+        typer.Option("--t-mcu-on-ms", help="backpower 模式：MCU VDD 上电时刻 (ms)"),
+    ] = 4.0,
     json_out: Annotated[
         Path | None,
         typer.Option("--json-out", help="可选输出结构化 JSON 结果路径"),
     ] = None,
 ) -> None:
-    """运行真实 ngspice-47 的 MCU 引脚级仿真（ADC 钳位/建立或 GPIO 驱动能力）。"""
+    """运行真实 ngspice-47 的 MCU 引脚级仿真（ADC 钳位/建立、GPIO 驱动或上电寄生反灌）。"""
     mode_norm = mode.strip().lower()
-    if mode_norm not in {"adc", "gpio"}:
-        console.print(f"[red]不支持的 --mode 参数:[/red] {mode}（仅支持 adc 或 gpio）")
+    if mode_norm not in {"adc", "gpio", "backpower"}:
+        console.print(f"[red]不支持的 --mode 参数:[/red] {mode}（仅支持 adc、gpio 或 backpower）")
         raise typer.Exit(code=1)
 
     profile = _resolve_mcu_profile(mcu)
+
+    if mode_norm == "backpower":
+        try:
+            bp_res = simulate_mcu_back_powering(
+                v_ext_v=v_source,
+                r_series_ohm=r_source,
+                profile=profile,
+                t_ext_on_ms=t_ext_on_ms,
+                t_mcu_on_ms=t_mcu_on_ms,
+            )
+        except (ValueError, RuntimeError) as exc:
+            console.print(f"[red]MCU 上电寄生反灌仿真失败:[/red] {exc}")
+            raise typer.Exit(code=1) from exc
+
+        tbl = Table(title=f"MCU 上电时序与 IO 寄生反灌仿真 — {bp_res.mcu_family} ({bp_res.vdd_target_v:g}V)")
+        tbl.add_column("指标", style="cyan", no_wrap=True)
+        tbl.add_column("实测结果")
+        tbl.add_row("评估状态", _status_badge(bp_res.status))
+        tbl.add_row("外设 / MCU 时序", f"外设 {bp_res.v_ext_v:g}V @ {bp_res.t_ext_on_ms:g}ms → MCU {bp_res.vdd_target_v:g}V @ {bp_res.t_mcu_on_ms:g}ms")
+        tbl.add_row("信号线串联阻抗", f"{bp_res.r_series_ohm:g} Ω")
+        tbl.add_row("反灌峰值电流", f"{bp_res.peak_backpower_ma:.3f} mA")
+        tbl.add_row("未上电 VDD 幽灵电压", f"{bp_res.vdd_ghost_peak_v:.3f} V")
+        tbl.add_row("工程建议", bp_res.advice)
+        if json_out is not None:
+            payload_bp: dict[str, object] = {"mode": "backpower", **asdict(bp_res)}
+            _write_json_out(json_out, payload_bp)
+            tbl.add_row("JSON 输出", f"[green]{json_out.as_posix()}[/green]")
+        console.print(tbl)
+        return
 
     if mode_norm == "adc":
         try:

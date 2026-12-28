@@ -4,6 +4,7 @@ from __future__ import annotations
 from qingpingdiao.analysis.embedded import (
     STANDARD_ADC_SAMPLE_CYCLES,
     McuAdcPinSimResult,
+    McuBackPowerSimResult,
     McuGpioDriveSimResult,
     McuPinStatus,
     build_load_step_stimulus,
@@ -11,6 +12,7 @@ from qingpingdiao.analysis.embedded import (
     build_pwm_stimulus,
     derive_firmware_recommendations,
     simulate_mcu_adc_pin_interface,
+    simulate_mcu_back_powering,
     simulate_mcu_gpio_drive,
 )
 from qingpingdiao.analysis.mcu_control import (
@@ -69,6 +71,7 @@ __all__ = [
     "EmbeddedRecommendation",
     "FindingSeverity",
     "McuAdcPinSimResult",
+    "McuBackPowerSimResult",
     "McuClosedLoopResult",
     "McuGpioDriveSimResult",
     "McuPinStatus",
@@ -99,6 +102,7 @@ __all__ = [
     "rank_sensitivity",
     "render_html_report",
     "simulate_mcu_adc_pin_interface",
+    "simulate_mcu_back_powering",
     "simulate_mcu_closed_loop_control",
     "simulate_mcu_gpio_drive",
     "snap_standard_value",

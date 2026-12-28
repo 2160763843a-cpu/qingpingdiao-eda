@@ -769,3 +769,151 @@ def simulate_mcu_gpio_drive(
         advice=" ".join(advice_parts),
         ok=res.ok,
     )
+
+
+@dataclass(frozen=True)
+class McuBackPowerSimResult:
+    """Real ngspice-47 power-on sequencing & IO parasitic back-powering result."""
+
+    mcu_family: str
+    vdd_target_v: float
+    v_ext_v: float
+    r_series_ohm: float
+    t_ext_on_ms: float
+    t_mcu_on_ms: float
+    peak_backpower_ma: float
+    vdd_ghost_peak_v: float
+    status: McuPinStatus
+    advice: str
+    ok: bool
+
+
+def simulate_mcu_back_powering(
+    *,
+    v_ext_v: float = 5.0,
+    r_series_ohm: float = 100.0,
+    profile: McuElectricalProfile | None = None,
+    t_ext_on_ms: float = 0.5,
+    t_mcu_on_ms: float = 4.0,
+    c_vdd_uf: float = 10.0,
+    r_vdd_leak_ohm: float = 1000.0,
+    t_stop_ms: float = 6.0,
+    runner: NgspiceRunner | None = None,
+) -> McuBackPowerSimResult:
+    """Simulate dual-rail power-on sequencing and IO ESD-diode back-powering in ngspice-47.
+
+    Models an external peripheral rail rising at ``t_ext_on_ms`` while the MCU VDD rail
+    remains unpowered until ``t_mcu_on_ms``, measuring peak reverse clamp injection
+    current and the parasitic 'ghost voltage' lifted onto the unpowered MCU VDD rail.
+    """
+    if v_ext_v <= 0.0:
+        raise ValueError("v_ext_v must be positive")
+    if r_series_ohm <= 0.0:
+        raise ValueError("r_series_ohm must be positive")
+    if t_ext_on_ms < 0.0 or t_mcu_on_ms < 0.0 or t_stop_ms <= 0.0:
+        raise ValueError("timing parameters must be non-negative and t_stop_ms > 0")
+
+    prof = profile if profile is not None else McuElectricalProfile(family="STM32", vdd_v=3.3)
+    sim_runner = runner if runner is not None else NgspiceRunner()
+    if not sim_runner.ready:
+        raise RuntimeError("ngspice binary not available; run `qpd setup-ngspice` first.")
+
+    stop_ms = max(t_stop_ms, t_ext_on_ms + 1.0, t_mcu_on_ms + 1.0)
+    t_stop_s = stop_ms * 1e-3
+    t_step_s = max(t_stop_s / 600.0, 1e-6)
+    t_ext_s = t_ext_on_ms * 1e-3
+    t_mcu_s = t_mcu_on_ms * 1e-3
+    ramp_s = 100e-6
+
+    # Reverse-blocking regulator output diode prevents unpowered LDO from sinking back-power
+    # while allowing normal forward regulation once V_REG_SRC rises to prof.vdd_v.
+    netlist = "\n".join([
+        "* QingPingDiao MCU Power-On Sequencing & IO Back-Powering Simulation",
+        MCU_ESD_DIODE_MODEL,
+        ".model D_REG_IDEAL D(Is=1e-6 Rs=0.05 N=0.05)",
+        f"V_EXT ext_src 0 PWL(0 0 {t_ext_s:g} 0 {t_ext_s + ramp_s:g} {v_ext_v:g} {t_stop_s:g} {v_ext_v:g})",
+        f"R_SER ext_src io_pin {r_series_ohm:g}",
+        "D_ESD_HI io_pin esd_hi D_MCU_ESD",
+        "V_CLAMP_HI esd_hi vdd_mcu DC 0",
+        "D_ESD_LO 0 io_pin D_MCU_ESD",
+        f"V_REG_SRC reg_src 0 PWL(0 0 {t_mcu_s:g} 0 {t_mcu_s + ramp_s:g} {prof.vdd_v:g} {t_stop_s:g} {prof.vdd_v:g})",
+        "D_REG reg_src vdd_mcu D_REG_IDEAL",
+        f"C_VDD vdd_mcu 0 {c_vdd_uf:g}u IC=0",
+        f"R_LEAK vdd_mcu 0 {r_vdd_leak_ohm:g}",
+        ".control",
+        "set wr_vecnames",
+        "set wr_singlescale",
+        "option numdgt=7",
+        f"tran {t_step_s:g} {t_stop_s:g} uic",
+        "wrdata qpd_out.dat v(vdd_mcu) v(io_pin) i(v_clamp_hi)",
+        "quit",
+        ".endc",
+        ".end",
+        "",
+    ])
+
+    res = sim_runner.run_netlist(
+        netlist,
+        SimulationRequest(
+            sim_type="tran",
+            tran_step=format_spice_value(t_step_s),
+            tran_stop=format_spice_value(t_stop_s),
+            use_cache=False,
+        ),
+    )
+
+    vdd_series = _lookup_waveform(res.waveforms, "v(vdd_mcu)", "vdd_mcu") if res.ok else []
+    i_clamp_series = (
+        _lookup_waveform(res.waveforms, "i(v_clamp_hi)", "v_clamp_hi#branch", "v_clamp_hi")
+        if res.ok
+        else []
+    )
+    xs = res.x_values if res.ok else []
+
+    peak_backpower_ma = max((max(0.0, x) for x in i_clamp_series), default=0.0) * 1e3
+
+    # Measure parasitic ghost voltage lifted on VDD strictly BEFORE MCU regulator turns on
+    pre_vdd = [v for t, v in zip(xs, vdd_series) if t < max(t_mcu_s, 1e-9)]
+    vdd_ghost_peak_v = max(pre_vdd, default=0.0) if t_ext_on_ms < t_mcu_on_ms else 0.0
+
+    status: McuPinStatus = "PASS"
+    if not res.ok or peak_backpower_ma > prof.esd_i_max_ma or vdd_ghost_peak_v >= 1.2:
+        status = "FAIL"
+    elif peak_backpower_ma > 1.0 or vdd_ghost_peak_v >= 0.6:
+        status = "WARN"
+
+    advice_parts: list[str] = []
+    if not res.ok:
+        advice_parts.append("ngspice 错峰上电瞬态仿真未收敛，请检查参数配置。")
+    elif status == "FAIL":
+        advice_parts.append(
+            f"检测到严重 IO 寄生反灌：外设在 {t_ext_on_ms:g} ms 先于 MCU（{t_mcu_on_ms:g} ms）上电，"
+            f"ESD 钳位二极管反灌峰值电流达 {peak_backpower_ma:.2f} mA（上限 {prof.esd_i_max_ma:g} mA），"
+            f"未上电 VDD 轨被抬升至 {vdd_ghost_peak_v:.2f} V（可能导致上电复位死锁或烧毁 IO）。"
+            "建议：1) 信号线串联 >=10 kΩ 限流电阻；2) 改用支持 Ioff 断电隔离的电平转换芯片（如 TXU0104 / SN74AXC）；"
+            "3) 调整上电时序让 MCU VDD 先于外设建立。"
+        )
+    elif status == "WARN":
+        advice_parts.append(
+            f"存在轻微 IO 寄生反灌（峰值 {peak_backpower_ma:.2f} mA，VDD 幽灵抬升 {vdd_ghost_peak_v:.2f} V）；"
+            "建议适当增大串联限流电阻至 10 kΩ 以上或优化双轨上电时序。"
+        )
+    else:
+        advice_parts.append(
+            f"上电时序与防反灌安全：反灌峰值电流仅 {peak_backpower_ma:.3f} mA，"
+            f"MCU 未上电阶段 VDD 幽灵电压 {vdd_ghost_peak_v:.3f} V。"
+        )
+
+    return McuBackPowerSimResult(
+        mcu_family=prof.family,
+        vdd_target_v=prof.vdd_v,
+        v_ext_v=v_ext_v,
+        r_series_ohm=r_series_ohm,
+        t_ext_on_ms=t_ext_on_ms,
+        t_mcu_on_ms=t_mcu_on_ms,
+        peak_backpower_ma=round(peak_backpower_ma, 4),
+        vdd_ghost_peak_v=round(vdd_ghost_peak_v, 4),
+        status=status,
+        advice=" ".join(advice_parts),
+        ok=res.ok,
+    )

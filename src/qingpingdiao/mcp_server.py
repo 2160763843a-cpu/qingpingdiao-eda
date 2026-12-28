@@ -1389,18 +1389,21 @@ def simulate_mcu_pin_interface(
     r_load_ohm: float = 1000.0,
     c_load_pf: float = 100.0,
     freq_hz: float = 20000.0,
+    t_ext_on_ms: float = 0.5,
+    t_mcu_on_ms: float = 4.0,
 ) -> dict[str, Any]:
-    """Run real ngspice-47 MCU pin-level simulation for ADC input interface or GPIO push-pull drive."""
+    """Run real ngspice-47 MCU pin-level simulation for ADC interface, GPIO drive, or power-on back-powering."""
     from qingpingdiao.analysis.embedded import (
         simulate_mcu_adc_pin_interface,
+        simulate_mcu_back_powering,
         simulate_mcu_gpio_drive,
     )
     from qingpingdiao.eda.models import SchematicComponent
     from qingpingdiao.spice.mcu_pins import McuElectricalProfile, infer_mcu_profile
 
     mode_lower = mode.strip().lower()
-    if mode_lower not in ("adc", "gpio"):
-        raise ValueError(f"Unsupported mode '{mode}'. Expected one of: adc, gpio.")
+    if mode_lower not in ("adc", "gpio", "backpower"):
+        raise ValueError(f"Unsupported mode '{mode}'. Expected one of: adc, gpio, backpower.")
 
     probe_comp = SchematicComponent(
         id="mcu_probe",
@@ -1438,6 +1441,30 @@ def simulate_mcu_pin_interface(
             "op_ok": res.op_ok,
             "tran_ok": res.tran_ok,
             "advice": res.advice,
+        }
+
+    if mode_lower == "backpower":
+        bp_res = simulate_mcu_back_powering(
+            v_ext_v=v_source_v,
+            r_series_ohm=r_source_ohm,
+            profile=profile,
+            t_ext_on_ms=t_ext_on_ms,
+            t_mcu_on_ms=t_mcu_on_ms,
+        )
+        return {
+            "ok": bool(bp_res.ok),
+            "mode": "backpower",
+            "mcu_model": mcu_model,
+            "mcu_family": bp_res.mcu_family,
+            "vdd_v": bp_res.vdd_target_v,
+            "v_ext_v": bp_res.v_ext_v,
+            "r_series_ohm": bp_res.r_series_ohm,
+            "t_ext_on_ms": bp_res.t_ext_on_ms,
+            "t_mcu_on_ms": bp_res.t_mcu_on_ms,
+            "peak_backpower_ma": bp_res.peak_backpower_ma,
+            "vdd_ghost_peak_v": bp_res.vdd_ghost_peak_v,
+            "status": bp_res.status,
+            "advice": bp_res.advice,
         }
 
     gpio_res = simulate_mcu_gpio_drive(
