@@ -25,7 +25,10 @@ from qingpingdiao.analysis.audit.discovery import (
     discover_functional_modules,
 )
 from qingpingdiao.analysis.audit.html_report import render_board_audit_html
-from qingpingdiao.analysis.audit.mcu_minimal import audit_mcu_minimal_system
+from qingpingdiao.analysis.audit.mcu_minimal import (
+    audit_mcu_minimal_system,
+    audit_module_mcu_pin_interfaces,
+)
 from qingpingdiao.analysis.audit.schemas import (
     _SEVERITY_RANK,
     AuditRisk,
@@ -376,6 +379,26 @@ def _audit_single_module(
         for k, v in sorted(op_res.op_voltages.items())
         if ":" not in k and "." not in k and math.isfinite(v)
     }
+
+    # 6. Pin-Level IBIS-lite MCU ADC Boundary Interface Check (real ngspice-47)
+    if clean_dc:
+        try:
+            risks.extend(
+                audit_module_mcu_pin_interfaces(
+                    schematic,
+                    sub_sch,
+                    clean_dc,
+                    module_id=module.module_id,
+                    module_name=module.name,
+                    runner=runner,
+                )
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "模块 %r MCU 引脚边界接口检查失败，已降级跳过: %s",
+                module.name,
+                exc,
+            )
 
     svg_str = (
         _render_module_svg_safe(

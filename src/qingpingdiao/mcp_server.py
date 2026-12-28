@@ -1379,6 +1379,149 @@ def diff_projects_tool(
     return payload
 
 
+@mcp.tool()
+def simulate_mcu_pin_interface(
+    mode: str = "adc",
+    mcu_model: str = "STM32F103",
+    v_source_v: float = 3.3,
+    r_source_ohm: float = 1000.0,
+    c_ext_pf: float = 0.0,
+    r_load_ohm: float = 1000.0,
+    c_load_pf: float = 100.0,
+    freq_hz: float = 20000.0,
+) -> dict[str, Any]:
+    """Run real ngspice-47 MCU pin-level simulation for ADC input interface or GPIO push-pull drive."""
+    from qingpingdiao.analysis.embedded import (
+        simulate_mcu_adc_pin_interface,
+        simulate_mcu_gpio_drive,
+    )
+    from qingpingdiao.eda.models import SchematicComponent
+    from qingpingdiao.spice.mcu_pins import McuElectricalProfile, infer_mcu_profile
+
+    mode_lower = mode.strip().lower()
+    if mode_lower not in ("adc", "gpio"):
+        raise ValueError(f"Unsupported mode '{mode}'. Expected one of: adc, gpio.")
+
+    probe_comp = SchematicComponent(
+        id="mcu_probe",
+        designator="U1",
+        value=mcu_model,
+        manufacturer_part=mcu_model,
+    )
+    profile = infer_mcu_profile(probe_comp) or McuElectricalProfile(
+        family=mcu_model.strip() or "STM32",
+        vdd_v=3.3,
+    )
+
+    if mode_lower == "adc":
+        res = simulate_mcu_adc_pin_interface(
+            v_source_v=v_source_v,
+            r_source_ohm=r_source_ohm,
+            profile=profile,
+            c_ext_pf=c_ext_pf,
+        )
+        return {
+            "ok": bool(res.op_ok and res.tran_ok),
+            "mode": "adc",
+            "mcu_model": mcu_model,
+            "mcu_family": res.mcu_family,
+            "vdd_v": res.vdd_v,
+            "status": res.status,
+            "v_source_v": res.v_source_v,
+            "r_source_ohm": res.r_source_ohm,
+            "c_ext_pf": res.c_ext_pf,
+            "sample_time_us": res.sample_time_us,
+            "v_pin_v": res.v_pin_v,
+            "v_sh_end_v": res.v_sh_end_v,
+            "clamp_current_ma": res.clamp_current_ma,
+            "settling_error_pct": res.settling_error_pct,
+            "op_ok": res.op_ok,
+            "tran_ok": res.tran_ok,
+            "advice": res.advice,
+        }
+
+    gpio_res = simulate_mcu_gpio_drive(
+        r_load_ohm=r_load_ohm,
+        c_load_pf=c_load_pf,
+        profile=profile,
+        freq_hz=freq_hz,
+    )
+    return {
+        "ok": bool(gpio_res.ok),
+        "mode": "gpio",
+        "mcu_model": mcu_model,
+        "mcu_family": gpio_res.mcu_family,
+        "vdd_v": gpio_res.vdd_v,
+        "status": gpio_res.status,
+        "r_out_ohm": gpio_res.r_out_ohm,
+        "r_load_ohm": gpio_res.r_load_ohm,
+        "c_load_pf": gpio_res.c_load_pf,
+        "freq_hz": freq_hz,
+        "v_high_actual_v": gpio_res.v_high_actual_v,
+        "i_peak_ma": gpio_res.i_peak_ma,
+        "rise_time_ns": gpio_res.rise_time_ns,
+        "advice": gpio_res.advice,
+    }
+
+
+@mcp.tool()
+def simulate_mcu_closed_loop(
+    mode: str = "pid",
+    v_in_v: float = 12.0,
+    v_target_v: float = 5.0,
+    kp: float = 0.35,
+    ki: float = 280.0,
+    kd: float = 0.00015,
+    hyst_v: float = 0.08,
+    soft_start_ms: float = 1.0,
+    load_step_a: float = 0.0,
+    load_step_ms: float = 4.0,
+    t_stop_ms: float = 8.0,
+) -> dict[str, Any]:
+    """Run real ngspice-47 MCU closed-loop control transient (PID, hysteretic, or soft-start) on a Buck LC stage."""
+    from qingpingdiao.analysis.mcu_control import (
+        ControlMode,
+        simulate_mcu_closed_loop_control,
+    )
+
+    mode_lower = mode.strip().lower()
+    if mode_lower not in ("pid", "hysteretic", "soft_start"):
+        raise ValueError(
+            f"Unsupported mode '{mode}'. Expected one of: pid, hysteretic, soft_start."
+        )
+    typed_mode: ControlMode = mode_lower  # type: ignore[assignment]
+
+    res = simulate_mcu_closed_loop_control(
+        mode=typed_mode,
+        v_in_v=v_in_v,
+        v_target_v=v_target_v,
+        kp=kp,
+        ki=ki,
+        kd=kd,
+        hyst_v=hyst_v,
+        soft_start_ms=soft_start_ms,
+        load_step_a=load_step_a,
+        load_step_ms=load_step_ms,
+        t_stop_ms=t_stop_ms,
+    )
+    return {
+        "ok": True,
+        "mode": res.mode,
+        "v_in_v": res.v_in_v,
+        "v_target_v": res.v_target_v,
+        "v_final_v": res.v_final_v,
+        "steady_error_pct": res.steady_error_pct,
+        "overshoot_pct": res.overshoot_pct,
+        "undershoot_pct": res.undershoot_pct,
+        "peak_inductor_current_a": res.peak_inductor_current_a,
+        "settling_time_ms": res.settling_time_ms,
+        "oscillating": res.oscillating,
+        "status": res.status,
+        "advice": list(res.advice),
+        "waveform_points": len(res.time_ms),
+    }
+
+
 def main() -> None:
     mcp.run()
 

@@ -34,6 +34,10 @@ from qingpingdiao.cli.ext_and_model_cmds import (
     model_synth_cmd,
     serve_ext_cmd,
 )
+from qingpingdiao.cli.mcu_cmds import (
+    mcu_control_cmd,
+    mcu_pin_cmd,
+)
 from qingpingdiao.cli.multidomain_cmds import (
     multidomain_cmd,
     post_layout_cmd,
@@ -75,6 +79,8 @@ app.command(name="model-synth")(model_synth_cmd)
 app.command(name="diff")(diff_cmd)
 app.command(name="serve-ext")(serve_ext_cmd)
 app.command(name="demo")(demo_cmd)
+app.command(name="mcu-pin")(mcu_pin_cmd)
+app.command(name="mcu-control")(mcu_control_cmd)
 
 
 def main() -> None:
@@ -106,6 +112,8 @@ __all__ = [
     "fw_cal_cmd",
     "inspect",
     "main",
+    "mcu_control_cmd",
+    "mcu_pin_cmd",
     "model_import_cmd",
     "model_synth_cmd",
     "multidomain_cmd",

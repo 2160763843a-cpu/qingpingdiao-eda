@@ -6,19 +6,25 @@ frequent MCU bring-up defects on JLCEDA / OSHWHub boards.
 """
 from __future__ import annotations
 
+import math
 import re
 import subprocess
 import tempfile
 from pathlib import Path
 
 from qingpingdiao.analysis.audit.schemas import AuditRisk
+from qingpingdiao.analysis.embedded import simulate_mcu_adc_pin_interface
 from qingpingdiao.eda.eprj3_parser import (
     is_ground_net,
     is_power_net,
     parse_engineering_value,
 )
 from qingpingdiao.eda.models import SchematicComponent, SchematicModel
-from qingpingdiao.spice.mcu_pins import McuElectricalProfile, infer_mcu_profile
+from qingpingdiao.spice.mcu_pins import (
+    McuElectricalProfile,
+    extract_mcu_boundary_pins,
+    infer_mcu_profile,
+)
 from qingpingdiao.spice.runner import NgspiceRunner
 
 _BOOT0_RE = re.compile(r"(?:^|[_\-/])BOOT0(?:$|[_\-/])", re.IGNORECASE)
@@ -32,6 +38,7 @@ _HSE_PIN_RE = re.compile(
 )
 _CRYSTAL_DES_RE = re.compile(r"^(?:Y|X|XTAL)\d+", re.IGNORECASE)
 _CRYSTAL_VAL_RE = re.compile(r"(MHZ|KHZ|XTAL|CRYSTAL|晶振)", re.IGNORECASE)
+_ACTIVE_OUT_PIN_RE = re.compile(r"^(?:V?OUT\w*|OUTPUT\w*|VO\d*)$", re.IGNORECASE)
 _STM_BOOT_FAMILIES = frozenset({"STM32", "GD32", "AT32", "CW32", "PY32", "MM32", "APM32", "HC32", "HK32"})
 
 
@@ -512,4 +519,157 @@ def audit_mcu_minimal_system(
     return risks
 
 
-__all__ = ["audit_mcu_minimal_system"]
+def _lookup_dc_voltage(
+    dc_voltages: dict[str, float],
+    net_name: str,
+    sub_sch: SchematicModel,
+) -> float | None:
+    if not net_name or not dc_voltages:
+        return None
+    spice_node = sub_sch.nets[net_name].spice_node if net_name in sub_sch.nets else net_name
+    candidates = (net_name, net_name.lower(), spice_node, spice_node.lower())
+    for key in candidates:
+        val = dc_voltages.get(key)
+        if val is not None and math.isfinite(val):
+            return float(val)
+    lowered = {k.lower(): v for k, v in dc_voltages.items()}
+    for key in (net_name.lower(), spice_node.lower()):
+        val = lowered.get(key)
+        if val is not None and math.isfinite(val):
+            return float(val)
+    return None
+
+
+def _estimate_source_impedance_ohm(
+    sub_sch: SchematicModel,
+    net_name: str,
+) -> tuple[float, list[str]]:
+    """Estimate Thevenin driving impedance on ``net_name`` inside ``sub_sch``."""
+    for comp in sub_sch.components:
+        des_up = comp.designator.strip().upper()
+        if not des_up.startswith(("U", "IC", "AMP", "OA")):
+            continue
+        for pin in comp.pins:
+            if pin.net_name == net_name and _ACTIVE_OUT_PIN_RE.match(pin.pin_name.strip()):
+                return 100.0, [comp.designator]
+
+    r_vals: list[float] = []
+    r_des: list[str] = []
+    for comp in sub_sch.components:
+        if not _is_resistor(comp):
+            continue
+        if not any(p.net_name == net_name for p in comp.pins):
+            continue
+        if not _component_other_nets(comp, net_name):
+            continue
+        val = _parse_passive_value(comp, "R")
+        if val is not None:
+            r_vals.append(val)
+            r_des.append(comp.designator)
+
+    if r_vals:
+        return 1.0 / sum(1.0 / r for r in r_vals), r_des
+    return 100.0, []
+
+
+def audit_module_mcu_pin_interfaces(
+    schematic: SchematicModel,
+    sub_sch: SchematicModel,
+    dc_voltages: dict[str, float],
+    *,
+    module_id: str,
+    module_name: str,
+    runner: NgspiceRunner | None = None,
+) -> list[AuditRisk]:
+    """Run pin-level IBIS-lite MCU ADC boundary checks via real ngspice-47.
+
+    Detects ESD clamp diode conduction (over/under-voltage) and high source-impedance
+    SAR ADC sampling settling errors whenever ``sub_sch`` drives a stripped MCU pin.
+    """
+    boundary_pins = extract_mcu_boundary_pins(schematic, sub_sch)
+    if not boundary_pins or not dc_voltages:
+        return []
+
+    ng = runner if runner is not None else NgspiceRunner()
+    if not ng.ready:
+        return []
+
+    risks: list[AuditRisk] = []
+    seen_pairs: set[tuple[str, str]] = set()
+
+    for pin in boundary_pins:
+        pair = (pin.mcu_designator, pin.net_name)
+        if pair in seen_pairs:
+            continue
+
+        v_dc = _lookup_dc_voltage(dc_voltages, pin.net_name, sub_sch)
+        if v_dc is None:
+            continue
+
+        seen_pairs.add(pair)
+        r_src_ohm, src_designators = _estimate_source_impedance_ohm(sub_sch, pin.net_name)
+        check_esd = v_dc > pin.profile.vdd_v + 0.15 or v_dc < -0.15
+        check_settling = r_src_ohm >= 20_000.0 and pin.role != "i2c_od"
+        if not (check_esd or check_settling):
+            continue
+
+        res = simulate_mcu_adc_pin_interface(
+            v_source_v=v_dc,
+            r_source_ohm=r_src_ohm,
+            profile=pin.profile,
+            tag=f"{pin.mcu_designator}_{pin.pin_number}",
+            runner=ng,
+        )
+        if res.status not in ("WARN", "FAIL"):
+            continue
+
+        affected_des = list(dict.fromkeys([pin.mcu_designator, *src_designators]))
+        if abs(res.clamp_current_ma) >= 1.0:
+            risks.append(
+                AuditRisk(
+                    risk_id=f"{module_id}_mcu_esd_{pin.mcu_designator}_{pin.net_name}",
+                    severity="HIGH" if res.status == "FAIL" else "WARN",
+                    code="MCU_ADC_ESD_CLAMP",
+                    module_id=module_id,
+                    module_name=module_name,
+                    title=(
+                        f"{pin.mcu_designator} ({pin.profile.family}) 引脚 "
+                        f"{pin.pin_name}/{pin.net_name} ESD 钳位导通风险"
+                    ),
+                    measured_detail=(
+                        f"ngspice-47 实测引脚电压 v_pin={res.v_pin_v:.3f} V（VDD={pin.profile.vdd_v:g} V），"
+                        f"ESD 钳位电流 I_clamp={res.clamp_current_ma:.2f} mA"
+                        f"（驱动源 V_dc={v_dc:.3f} V，R_src={r_src_ohm:g} Ω）"
+                    ),
+                    root_cause=res.advice,
+                    affected_designators=affected_des,
+                    affected_nets=[pin.net_name],
+                )
+            )
+        if res.settling_error_pct >= 1.0 and pin.role != "i2c_od":
+            risks.append(
+                AuditRisk(
+                    risk_id=f"{module_id}_mcu_highz_{pin.mcu_designator}_{pin.net_name}",
+                    severity="WARN",
+                    code="MCU_ADC_HIGH_Z_SETTLING",
+                    module_id=module_id,
+                    module_name=module_name,
+                    title=(
+                        f"{pin.mcu_designator} ({pin.profile.family}) ADC 引脚 "
+                        f"{pin.pin_name}/{pin.net_name} 源阻抗过高导致采样建立误差"
+                    ),
+                    measured_detail=(
+                        f"估算驱动源阻抗 R_src={r_src_ohm:g} Ω，ngspice-47 实测 "
+                        f"{res.sample_time_us:g} µs 采样窗口建立误差 {res.settling_error_pct:.2f}%"
+                        f"（v_pin={res.v_pin_v:.3f} V，v_sh={res.v_sh_end_v:.3f} V）"
+                    ),
+                    root_cause=res.advice,
+                    affected_designators=affected_des,
+                    affected_nets=[pin.net_name],
+                )
+            )
+
+    return risks
+
+
+__all__ = ["audit_mcu_minimal_system", "audit_module_mcu_pin_interfaces"]

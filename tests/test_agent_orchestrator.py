@@ -47,6 +47,8 @@ EXPECTED_TOOLS = {
     "import_spice_model",
     "synthesize_spice_model",
     "diff_projects_tool",
+    "simulate_mcu_pin_interface",
+    "simulate_mcu_closed_loop",
 }
 
 
@@ -54,8 +56,8 @@ def test_tool_schema_generation_openai_and_anthropic() -> None:
     openai_tools = get_openai_tools()
     anthropic_tools = get_anthropic_tools()
 
-    assert len(openai_tools) == 17
-    assert len(anthropic_tools) == 17
+    assert len(openai_tools) == 19
+    assert len(anthropic_tools) == 19
     assert set(TOOL_DISPATCH.keys()) == EXPECTED_TOOLS
 
     openai_names = set()
@@ -389,7 +391,7 @@ def test_anthropic_messages_tool_use_loop(tmp_path: Path) -> None:
         assert request.headers.get("anthropic-version") == "2023-06-01"
         body = json.loads(request.content.decode("utf-8"))
         assert "system" in body
-        assert len(body["tools"]) == 17
+        assert len(body["tools"]) == 19
 
         turn_state["call"] += 1
         step = turn_state["call"]

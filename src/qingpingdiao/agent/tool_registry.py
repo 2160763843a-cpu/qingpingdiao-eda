@@ -106,6 +106,25 @@ _PRIORITY_KEYS = frozenset(
         "risk_delta",
         "before_total_risks",
         "after_total_risks",
+        "mode",
+        "mcu_family",
+        "vdd_v",
+        "v_pin_v",
+        "v_sh_end_v",
+        "clamp_current_ma",
+        "settling_error_pct",
+        "v_high_actual_v",
+        "i_peak_ma",
+        "rise_time_ns",
+        "v_final_v",
+        "steady_error_pct",
+        "overshoot_pct",
+        "undershoot_pct",
+        "peak_inductor_current_a",
+        "settling_time_ms",
+        "oscillating",
+        "advice",
+        "waveform_points",
     }
 )
 
@@ -835,13 +854,123 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
         },
         func=mcp_server.diff_projects_tool,
     ),
+    ToolSpec(
+        name="simulate_mcu_pin_interface",
+        description=(
+            "Run real ngspice-47 MCU pin-level electrical boundary simulation: "
+            "mode='adc' checks ESD clamp diode injection current and SAR ADC sampling-capacitor "
+            "settling error; mode='gpio' checks push-pull GPIO high-level droop, peak IO current, "
+            "and 10%-90% rise time against the inferred MCU family profile."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": ["adc", "gpio"],
+                    "description": "Simulation mode: 'adc' (ADC pin ESD & SAR settling) or 'gpio' (GPIO drive). Default 'adc'.",
+                },
+                "mcu_model": {
+                    "type": "string",
+                    "description": "MCU/SoC part number used to infer VDD/ESD/GPIO/ADC profile (e.g. 'STM32F103', 'ESP32', 'ATmega328P'). Default 'STM32F103'.",
+                },
+                "v_source_v": {
+                    "type": "number",
+                    "description": "Analog source open-circuit voltage in Volts for mode='adc' (default 3.3).",
+                },
+                "r_source_ohm": {
+                    "type": "number",
+                    "description": "Analog source output impedance in Ohms for mode='adc' (default 1000.0).",
+                },
+                "c_ext_pf": {
+                    "type": "number",
+                    "description": "Optional external filter capacitance at ADC pin in pF for mode='adc' (default 0.0).",
+                },
+                "r_load_ohm": {
+                    "type": "number",
+                    "description": "Resistive load on GPIO pin in Ohms for mode='gpio' (default 1000.0).",
+                },
+                "c_load_pf": {
+                    "type": "number",
+                    "description": "Capacitive load on GPIO pin in pF for mode='gpio' (default 100.0).",
+                },
+                "freq_hz": {
+                    "type": "number",
+                    "description": "GPIO switching frequency in Hz for mode='gpio' (default 20000.0).",
+                },
+            },
+            "required": [],
+        },
+        func=mcp_server.simulate_mcu_pin_interface,
+    ),
+    ToolSpec(
+        name="simulate_mcu_closed_loop",
+        description=(
+            "Run real ngspice-47 transient simulation of an MCU digital control law "
+            "(PID, hysteretic bang-bang, or open-loop soft-start) driving a Buck LC power stage, "
+            "measuring steady-state error, overshoot, load-step undershoot, settling time, "
+            "inductor peak current, and oscillation stability."
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": ["pid", "hysteretic", "soft_start"],
+                    "description": "MCU control law mode (default 'pid').",
+                },
+                "v_in_v": {
+                    "type": "number",
+                    "description": "Buck stage input supply voltage in Volts (default 12.0).",
+                },
+                "v_target_v": {
+                    "type": "number",
+                    "description": "Desired regulated output voltage in Volts, must satisfy 0 < v_target_v < v_in_v (default 5.0).",
+                },
+                "kp": {
+                    "type": "number",
+                    "description": "PID proportional gain for mode='pid' (default 0.35).",
+                },
+                "ki": {
+                    "type": "number",
+                    "description": "PID integral gain for mode='pid' (default 280.0).",
+                },
+                "kd": {
+                    "type": "number",
+                    "description": "PID derivative gain for mode='pid' (default 0.00015).",
+                },
+                "hyst_v": {
+                    "type": "number",
+                    "description": "Hysteresis window in Volts for mode='hysteretic' (default 0.08).",
+                },
+                "soft_start_ms": {
+                    "type": "number",
+                    "description": "Reference/duty soft-start ramp time in ms (default 1.0).",
+                },
+                "load_step_a": {
+                    "type": "number",
+                    "description": "Optional dynamic load current step in Amperes (default 0.0).",
+                },
+                "load_step_ms": {
+                    "type": "number",
+                    "description": "Time in ms when the load step is applied (default 4.0).",
+                },
+                "t_stop_ms": {
+                    "type": "number",
+                    "description": "Total transient simulation duration in ms (default 8.0).",
+                },
+            },
+            "required": [],
+        },
+        func=mcp_server.simulate_mcu_closed_loop,
+    ),
 )
 
 TOOL_DISPATCH: dict[str, ToolSpec] = {spec.name: spec for spec in TOOL_SPECS}
 
 
 def get_openai_tools() -> list[dict[str, Any]]:
-    """Return all 17 QingPingDiao tools formatted for OpenAI-compatible chat completions."""
+    """Return all 19 QingPingDiao tools formatted for OpenAI-compatible chat completions."""
     return [
         {
             "type": "function",
@@ -856,7 +985,7 @@ def get_openai_tools() -> list[dict[str, Any]]:
 
 
 def get_anthropic_tools() -> list[dict[str, Any]]:
-    """Return all 17 QingPingDiao tools formatted for Anthropic Messages API."""
+    """Return all 19 QingPingDiao tools formatted for Anthropic Messages API."""
     return [
         {
             "name": spec.name,
