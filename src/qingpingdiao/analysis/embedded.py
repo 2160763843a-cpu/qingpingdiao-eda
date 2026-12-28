@@ -2,12 +2,58 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
+from typing import Literal
 
 from qingpingdiao.analysis.schemas import AdcCosimWaveform, EmbeddedRecommendation
 from qingpingdiao.eda.eprj3_parser import format_spice_value
-from qingpingdiao.spice.schemas import StimulusSpec
+from qingpingdiao.spice.mcu_pins import (
+    MCU_ESD_DIODE_MODEL,
+    McuElectricalProfile,
+    render_mcu_adc_pin_cards,
+)
+from qingpingdiao.spice.runner import NgspiceRunner, _format_stimulus_line, _parse_op_output
+from qingpingdiao.spice.schemas import SimulationRequest, StimulusSpec
 
 STANDARD_ADC_SAMPLE_CYCLES: tuple[int, ...] = (3, 15, 28, 56, 84, 112, 144, 480)
+McuPinStatus = Literal["PASS", "WARN", "FAIL"]
+
+
+@dataclass(frozen=True)
+class McuAdcPinSimResult:
+    """Real ngspice-47 simulation result for an MCU ADC pin interface."""
+
+    mcu_family: str
+    vdd_v: float
+    v_source_v: float
+    r_source_ohm: float
+    c_ext_pf: float
+    sample_time_us: float
+    v_pin_v: float
+    v_sh_end_v: float
+    clamp_current_ma: float
+    settling_error_pct: float
+    status: McuPinStatus
+    advice: str
+    op_ok: bool = True
+    tran_ok: bool = True
+
+
+@dataclass(frozen=True)
+class McuGpioDriveSimResult:
+    """Real ngspice-47 simulation result for an MCU push-pull GPIO driving a load."""
+
+    mcu_family: str
+    vdd_v: float
+    r_out_ohm: float
+    r_load_ohm: float | None
+    c_load_pf: float
+    v_high_actual_v: float
+    i_peak_ma: float
+    rise_time_ns: float
+    status: McuPinStatus
+    advice: str
+    ok: bool = True
 
 
 def build_pwm_stimulus(
@@ -19,6 +65,7 @@ def build_pwm_stimulus(
     rise_ns: float = 20.0,
     fall_ns: float = 20.0,
     name: str = "VPWM",
+    r_out_ohm: float = 0.0,
 ) -> StimulusSpec:
     """Build a SPICE PULSE voltage stimulus representing an MCU PWM output."""
     if freq_hz <= 0:
@@ -27,28 +74,60 @@ def build_pwm_stimulus(
         raise ValueError("duty must be strictly between 0 and 1")
     if rise_ns < 0 or fall_ns < 0:
         raise ValueError("rise_ns and fall_ns must be non-negative")
+    if r_out_ohm < 0:
+        raise ValueError("r_out_ohm must be non-negative")
 
     period_s = 1.0 / freq_hz
     pulse_width_s = period_s * duty
     rise_s = rise_ns * 1e-9
     fall_s = fall_ns * 1e-9
 
+    params: dict[str, object] = {
+        "v1": v_low,
+        "v2": v_high,
+        "td": 0.0,
+        "tr": format_spice_value(rise_s) if rise_s > 0 else "0",
+        "tf": format_spice_value(fall_s) if fall_s > 0 else "0",
+        "pw": format_spice_value(pulse_width_s),
+        "per": format_spice_value(period_s),
+        "freq": freq_hz,
+        "duty": duty,
+    }
+    if r_out_ohm > 0:
+        params["r_out_ohm"] = r_out_ohm
+
     return StimulusSpec(
         name=name,
         node_pos=node_pos,
         node_neg="0",
         kind="pulse",
-        params={
-            "v1": v_low,
-            "v2": v_high,
-            "td": 0.0,
-            "tr": format_spice_value(rise_s) if rise_s > 0 else "0",
-            "tf": format_spice_value(fall_s) if fall_s > 0 else "0",
-            "pw": format_spice_value(pulse_width_s),
-            "per": format_spice_value(period_s),
-            "freq": freq_hz,
-            "duty": duty,
-        },
+        params=params,
+    )
+
+
+def build_mcu_gpio_stimulus(
+    node_pos: str,
+    freq_hz: float,
+    *,
+    profile: McuElectricalProfile | None = None,
+    duty: float = 0.5,
+    rise_ns: float = 10.0,
+    fall_ns: float = 10.0,
+    name: str = "VGPIO",
+) -> StimulusSpec:
+    """Build a push-pull MCU GPIO PULSE stimulus with realistic VDD and output resistance."""
+    vdd_v = profile.vdd_v if profile is not None else 3.3
+    r_out_ohm = profile.gpio_ron_ohm if profile is not None else 33.0
+    return build_pwm_stimulus(
+        node_pos=node_pos,
+        freq_hz=freq_hz,
+        duty=duty,
+        v_high=vdd_v,
+        v_low=0.0,
+        rise_ns=rise_ns,
+        fall_ns=fall_ns,
+        name=name,
+        r_out_ohm=r_out_ohm,
     )
 
 
@@ -320,4 +399,373 @@ def simulate_adc_firmware_cosim(
         analog_v=[round(x, 6) for x in a_out],
         adc_quantized_v=quantized,
         firmware_filtered_v=filtered,
+    )
+
+
+def _worst_status(*statuses: McuPinStatus) -> McuPinStatus:
+    order: dict[McuPinStatus, int] = {"PASS": 0, "WARN": 1, "FAIL": 2}
+    worst: McuPinStatus = "PASS"
+    for st in statuses:
+        if order[st] > order[worst]:
+            worst = st
+    return worst
+
+
+def _lookup_waveform(waveforms: dict[str, list[float]], *candidates: str) -> list[float]:
+    low_map = {k.lower(): v for k, v in waveforms.items()}
+    for name in candidates:
+        series = low_map.get(name.lower())
+        if series:
+            return series
+    return []
+
+
+def _extract_rise_time_ns(time_s: list[float], values: list[float], v_final: float) -> float:
+    """Compute 10%-to-90% rise time in nanoseconds using linear interpolation."""
+    n = min(len(time_s), len(values))
+    if n < 2 or v_final <= 1e-6:
+        return 0.0
+
+    v10 = 0.1 * v_final
+    v90 = 0.9 * v_final
+    t10: float | None = None
+    t90: float | None = None
+
+    for i in range(n):
+        v = values[i]
+        t = time_s[i]
+        if t10 is None and v >= v10:
+            if i > 0 and values[i] > values[i - 1]:
+                frac = (v10 - values[i - 1]) / (values[i] - values[i - 1])
+                t10 = time_s[i - 1] + frac * (t - time_s[i - 1])
+            else:
+                t10 = t
+        if t90 is None and v >= v90:
+            if i > 0 and values[i] > values[i - 1]:
+                frac = (v90 - values[i - 1]) / (values[i] - values[i - 1])
+                t90 = time_s[i - 1] + frac * (t - time_s[i - 1])
+            else:
+                t90 = t
+            break
+
+    if t10 is None or t90 is None:
+        return 0.0
+    return max(0.0, (t90 - t10) * 1e9)
+
+
+def simulate_mcu_adc_pin_interface(
+    v_source_v: float,
+    r_source_ohm: float,
+    *,
+    profile: McuElectricalProfile | None = None,
+    c_ext_pf: float = 0.0,
+    sample_time_us: float = 1.0,
+    tag: str = "ADC1",
+    runner: NgspiceRunner | None = None,
+) -> McuAdcPinSimResult:
+    """Run real ngspice-47 ``.op`` + ``.tran`` on an analog source driving an MCU ADC pin.
+
+    Verifies two physical MCU boundary hazards:
+    1. ESD clamp diode conduction (over-voltage above VDD or under-voltage below GND).
+    2. SAR ADC sampling-capacitor (``C_SH``) settling error within ``sample_time_us``.
+    """
+    if r_source_ohm < 0:
+        raise ValueError("r_source_ohm must be non-negative")
+    if c_ext_pf < 0:
+        raise ValueError("c_ext_pf must be non-negative")
+    if sample_time_us <= 0:
+        raise ValueError("sample_time_us must be positive")
+
+    prof = profile or McuElectricalProfile(family="STM32", vdd_v=3.3)
+    sim_runner = runner or NgspiceRunner()
+    clean_tag = "".join(ch if (ch.isalnum() or ch == "_") else "_" for ch in tag).strip("_") or "ADC1"
+    tag_low = clean_tag.lower()
+    r_src_eff = max(r_source_ohm, 1e-3)
+
+    adc_cards = render_mcu_adc_pin_cards("adc_pin", prof, tag=clean_tag)
+
+    # 1. DC operating point: measure pin voltage and upper/lower ESD clamp injection current
+    op_lines: list[str] = [
+        f"* QingPingDiao MCU ADC Pin OP ({prof.family} {prof.vdd_v:g}V)",
+        f"V_SRC src_in 0 DC {v_source_v:g}",
+        f"R_SRC src_in adc_pin {r_src_eff:g}",
+    ]
+    if c_ext_pf > 0:
+        op_lines.append(f"C_EXT adc_pin 0 {c_ext_pf:g}p")
+    op_lines.extend(adc_cards)
+    op_lines.extend([MCU_ESD_DIODE_MODEL, ".end"])
+    op_netlist = "\n".join(op_lines) + "\n"
+
+    op_res = sim_runner.run_netlist(
+        op_netlist,
+        SimulationRequest(sim_type="op", use_cache=False),
+    )
+
+    v_pin_v = op_res.op_voltages.get("adc_pin", 0.0) if op_res.ok else 0.0
+    _, op_currents = _parse_op_output(op_res.raw_stdout) if op_res.ok else ({}, {})
+    i_hi_a = op_currents.get(f"v_clamp_hi_{tag_low}", 0.0)
+    i_lo_a = op_currents.get(f"v_clamp_lo_{tag_low}", 0.0)
+    clamp_current_ma = max(abs(i_hi_a), abs(i_lo_a)) * 1e3
+
+    # 2. Transient SAR sampling window: C_SH starts discharged (uic), C_EXT pre-charged to v_pin_v
+    t_stop_s = sample_time_us * 1e-6
+    t_step_s = max(t_stop_s / 200.0, 1e-11)
+    step_str = format_spice_value(t_step_s)
+    stop_str = format_spice_value(t_stop_s)
+
+    tran_lines: list[str] = [
+        f"* QingPingDiao MCU ADC Pin SAR Settling ({prof.family} {prof.vdd_v:g}V)",
+        f"V_SRC src_in 0 DC {v_source_v:g}",
+        f"R_SRC src_in adc_pin {r_src_eff:g}",
+    ]
+    if c_ext_pf > 0:
+        tran_lines.append(f"C_EXT adc_pin 0 {c_ext_pf:g}p IC={v_pin_v:g}")
+    tran_lines.extend(adc_cards)
+    tran_lines.extend(
+        [
+            MCU_ESD_DIODE_MODEL,
+            ".control",
+            "set wr_vecnames",
+            "set wr_singlescale",
+            "option numdgt=7",
+            f"tran {step_str} {stop_str} uic",
+            f"wrdata qpd_out.dat v(adc_pin) v(mcu_sh_{clean_tag})",
+            "quit",
+            ".endc",
+            ".end",
+        ]
+    )
+    tran_netlist = "\n".join(tran_lines) + "\n"
+
+    tran_res = sim_runner.run_netlist(
+        tran_netlist,
+        SimulationRequest(
+            sim_type="tran",
+            tran_step=step_str,
+            tran_stop=stop_str,
+            use_cache=False,
+        ),
+    )
+
+    sh_series = (
+        _lookup_waveform(tran_res.waveforms, f"v(mcu_sh_{tag_low})", f"mcu_sh_{tag_low}")
+        if tran_res.ok
+        else []
+    )
+    v_sh_end_v = sh_series[-1] if sh_series else 0.0
+    if abs(v_pin_v) > 1e-3:
+        settling_error_pct = abs(v_pin_v - v_sh_end_v) / abs(v_pin_v) * 100.0
+    else:
+        settling_error_pct = 0.0
+
+    # Evaluate ESD clamp and SAR settling statuses
+    esd_status: McuPinStatus = "PASS"
+    if clamp_current_ma > prof.esd_i_max_ma:
+        esd_status = "FAIL"
+    elif clamp_current_ma > 1.0:
+        esd_status = "WARN"
+
+    settling_status: McuPinStatus = "PASS"
+    if settling_error_pct > 1.0:
+        settling_status = "FAIL"
+    elif settling_error_pct > 0.1:
+        settling_status = "WARN"
+
+    status = _worst_status(esd_status, settling_status)
+    if not (op_res.ok and tran_res.ok):
+        status = "FAIL"
+
+    advice_parts: list[str] = []
+    if esd_status != "PASS":
+        direction = "过压（高于 VDD）" if abs(i_hi_a) >= abs(i_lo_a) else "欠压（低于 GND）"
+        advice_parts.append(
+            f"检测到 {prof.family}({prof.vdd_v:g}V) ADC 引脚 ESD 钳位二极管{direction}导通，"
+            f"注入电流 {clamp_current_ma:.2f} mA（引脚电压 {v_pin_v:.2f} V，上限 {prof.esd_i_max_ma:g} mA）；"
+            "建议增加电阻分压、串联限流电阻或电平转换电路，防止烧毁 IO 或干扰片内 ADC 基准。"
+        )
+    if settling_status != "PASS":
+        advice_parts.append(
+            f"源阻抗 {r_source_ohm:g} Ω 导致 SAR ADC 在 {sample_time_us:g} us 采样窗口内未充分建立"
+            f"（建立误差 {settling_error_pct:.2f}%，C_SH={prof.adc_csh_pf:g} pF）；"
+            "建议降低源阻抗、增加电压跟随器缓冲、延长 ADC 采样周期或在引脚端并联滤波电容。"
+        )
+    if not (op_res.ok and tran_res.ok):
+        advice_parts.append("ngspice 仿真未正常收敛，请检查输入激励与元件参数。")
+    if not advice_parts:
+        advice_parts.append(
+            f"{prof.family}({prof.vdd_v:g}V) ADC 引脚接口正常：引脚电压 {v_pin_v:.3f} V，"
+            f"ESD 钳位电流 {clamp_current_ma:.4f} mA，{sample_time_us:g} us 采样建立误差 {settling_error_pct:.3f}%。"
+        )
+
+    return McuAdcPinSimResult(
+        mcu_family=prof.family,
+        vdd_v=prof.vdd_v,
+        v_source_v=v_source_v,
+        r_source_ohm=r_source_ohm,
+        c_ext_pf=c_ext_pf,
+        sample_time_us=sample_time_us,
+        v_pin_v=round(v_pin_v, 6),
+        v_sh_end_v=round(v_sh_end_v, 6),
+        clamp_current_ma=round(clamp_current_ma, 6),
+        settling_error_pct=round(settling_error_pct, 4),
+        status=status,
+        advice=" ".join(advice_parts),
+        op_ok=op_res.ok,
+        tran_ok=tran_res.ok,
+    )
+
+
+def simulate_mcu_gpio_drive(
+    *,
+    r_load_ohm: float | None = 1000.0,
+    c_load_pf: float = 20.0,
+    profile: McuElectricalProfile | None = None,
+    r_out_ohm: float | None = None,
+    freq_hz: float = 100_000.0,
+    duty: float = 0.5,
+    rise_ns: float = 10.0,
+    fall_ns: float = 10.0,
+    runner: NgspiceRunner | None = None,
+) -> McuGpioDriveSimResult:
+    """Run real ngspice-47 ``.tran`` for an MCU push-pull GPIO driving an R/C load.
+
+    Uses ``build_pwm_stimulus(..., r_out_ohm=...)`` and measures actual high-level voltage,
+    peak IO current via ``i(vgpio)``, and 10%-90% rise time.
+    """
+    if r_load_ohm is not None and r_load_ohm <= 0:
+        raise ValueError("r_load_ohm must be positive when provided")
+    if c_load_pf < 0:
+        raise ValueError("c_load_pf must be non-negative")
+    if r_out_ohm is not None and r_out_ohm < 0:
+        raise ValueError("r_out_ohm must be non-negative")
+
+    prof = profile or McuElectricalProfile(family="STM32", vdd_v=3.3)
+    eff_r_out = prof.gpio_ron_ohm if r_out_ohm is None else r_out_ohm
+    sim_runner = runner or NgspiceRunner()
+
+    stim = build_pwm_stimulus(
+        "gpio_out",
+        freq_hz=freq_hz,
+        duty=duty,
+        v_high=prof.vdd_v,
+        v_low=0.0,
+        rise_ns=rise_ns,
+        fall_ns=fall_ns,
+        name="VGPIO",
+        r_out_ohm=eff_r_out,
+    )
+    stim_cards = _format_stimulus_line(stim)
+
+    pulse_width_s = (1.0 / freq_hz) * duty
+    edge_s = max(rise_ns * 1e-9, 1e-9)
+    r_eff_rc = max(eff_r_out, 1.0)
+    if r_load_ohm is not None and eff_r_out > 0:
+        r_eff_rc = (eff_r_out * r_load_ohm) / (eff_r_out + r_load_ohm)
+    tau_est_s = r_eff_rc * max(c_load_pf, 1.0) * 1e-12
+    t_stop_s = min(pulse_width_s * 0.9, max(15.0 * tau_est_s, 30.0 * edge_s, 200e-9))
+    t_step_s = max(min(edge_s / 10.0, t_stop_s / 400.0), t_stop_s / 2000.0, 1e-11)
+    step_str = format_spice_value(t_step_s)
+    stop_str = format_spice_value(t_stop_s)
+
+    lines: list[str] = [
+        f"* QingPingDiao MCU GPIO Drive ({prof.family} {prof.vdd_v:g}V, Rout={eff_r_out:g} Ohm)",
+        stim_cards,
+    ]
+    if r_load_ohm is not None:
+        lines.append(f"R_LOAD gpio_out 0 {r_load_ohm:g}")
+    else:
+        lines.append("R_LEAK gpio_out 0 10Meg")
+    if c_load_pf > 0:
+        lines.append(f"C_LOAD gpio_out 0 {c_load_pf:g}p")
+
+    lines.extend(
+        [
+            ".control",
+            "set wr_vecnames",
+            "set wr_singlescale",
+            "option numdgt=7",
+            f"tran {step_str} {stop_str}",
+            "wrdata qpd_out.dat v(gpio_out) i(vgpio)",
+            "quit",
+            ".endc",
+            ".end",
+        ]
+    )
+    netlist = "\n".join(lines) + "\n"
+
+    res = sim_runner.run_netlist(
+        netlist,
+        SimulationRequest(
+            sim_type="tran",
+            tran_step=step_str,
+            tran_stop=stop_str,
+            use_cache=False,
+        ),
+    )
+
+    v_series = _lookup_waveform(res.waveforms, "v(gpio_out)", "gpio_out") if res.ok else []
+    i_series = _lookup_waveform(res.waveforms, "i(vgpio)", "vgpio#branch", "vgpio") if res.ok else []
+
+    if v_series:
+        tail_n = max(1, len(v_series) // 20)
+        v_high_actual_v = sum(v_series[-tail_n:]) / float(tail_n)
+    else:
+        v_high_actual_v = 0.0
+
+    i_peak_ma = max((abs(x) for x in i_series), default=0.0) * 1e3
+    rise_time_ns = _extract_rise_time_ns(res.x_values, v_series, v_high_actual_v) if res.ok else 0.0
+
+    sag_pct = (
+        max(0.0, (prof.vdd_v - v_high_actual_v) / prof.vdd_v * 100.0)
+        if prof.vdd_v > 1e-6
+        else 0.0
+    )
+
+    curr_status: McuPinStatus = "PASS"
+    if i_peak_ma > prof.gpio_i_max_ma:
+        curr_status = "FAIL"
+    elif i_peak_ma > prof.gpio_i_max_ma * 0.8:
+        curr_status = "WARN"
+
+    sag_status: McuPinStatus = "PASS"
+    if sag_pct > 25.0:
+        sag_status = "FAIL"
+    elif sag_pct > 15.0:
+        sag_status = "WARN"
+
+    status = _worst_status(curr_status, sag_status)
+    if not res.ok:
+        status = "FAIL"
+
+    advice_parts: list[str] = []
+    if curr_status != "PASS":
+        advice_parts.append(
+            f"{prof.family} GPIO 峰值输出电流达 {i_peak_ma:.1f} mA，超过单引脚额定上限 {prof.gpio_i_max_ma:g} mA；"
+            "建议串联限流电阻或增加 MOSFET/三极管/专用栅极驱动级，避免拉坏 IO 口。"
+        )
+    if sag_status != "PASS":
+        advice_parts.append(
+            f"在 {eff_r_out:g} Ω 内阻驱动下，高电平跌落至 {v_high_actual_v:.2f} V（相对 {prof.vdd_v:g} V 跌落 {sag_pct:.1f}%）；"
+            "负载过重，建议提高负载阻抗或增加缓冲驱动。"
+        )
+    if not res.ok:
+        advice_parts.append("ngspice 瞬态仿真未正常完成，请检查负载与激励参数。")
+    if not advice_parts:
+        advice_parts.append(
+            f"{prof.family} GPIO 驱动正常：实际高电平 {v_high_actual_v:.3f} V，"
+            f"峰值电流 {i_peak_ma:.2f} mA，10%-90% 上升时间 {rise_time_ns:.1f} ns。"
+        )
+
+    return McuGpioDriveSimResult(
+        mcu_family=prof.family,
+        vdd_v=prof.vdd_v,
+        r_out_ohm=eff_r_out,
+        r_load_ohm=r_load_ohm,
+        c_load_pf=c_load_pf,
+        v_high_actual_v=round(v_high_actual_v, 6),
+        i_peak_ma=round(i_peak_ma, 4),
+        rise_time_ns=round(rise_time_ns, 3),
+        status=status,
+        advice=" ".join(advice_parts),
+        ok=res.ok,
     )

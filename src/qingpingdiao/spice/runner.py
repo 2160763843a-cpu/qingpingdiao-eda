@@ -735,6 +735,15 @@ def _format_stimulus_line(spec: StimulusSpec, *, inst_name: str | None = None) -
             pw = "1m"
         if per is None:
             per = "2m"
+        r_out_raw = params.get("r_out_ohm", params.get("r_out", 0.0))
+        r_out_val = _parse_float_param(r_out_raw) or 0.0
+        if r_out_val > 0.0:
+            int_node = f"{inst}_INT"
+            r_val_str = format_spice_value(r_out_val)
+            return (
+                f"{inst} {int_node} {neg} PULSE({v1} {v2} {td} {tr} {tf} {pw} {per})\n"
+                f"R_OUT_{inst} {int_node} {pos} {r_val_str}"
+            )
         return f"{inst} {pos} {neg} PULSE({v1} {v2} {td} {tr} {tf} {pw} {per})"
 
     if spec.kind == "pwl":

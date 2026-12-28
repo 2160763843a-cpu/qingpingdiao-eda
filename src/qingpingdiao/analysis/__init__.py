@@ -3,9 +3,15 @@ from __future__ import annotations
 
 from qingpingdiao.analysis.embedded import (
     STANDARD_ADC_SAMPLE_CYCLES,
+    McuAdcPinSimResult,
+    McuGpioDriveSimResult,
+    McuPinStatus,
     build_load_step_stimulus,
+    build_mcu_gpio_stimulus,
     build_pwm_stimulus,
     derive_firmware_recommendations,
+    simulate_mcu_adc_pin_interface,
+    simulate_mcu_gpio_drive,
 )
 from qingpingdiao.analysis.metrics import (
     evaluate_targets,
@@ -54,6 +60,9 @@ __all__ = [
     "DiagnosticReportData",
     "EmbeddedRecommendation",
     "FindingSeverity",
+    "McuAdcPinSimResult",
+    "McuGpioDriveSimResult",
+    "McuPinStatus",
     "MetricEvaluation",
     "MetricTarget",
     "OptimizationResult",
@@ -63,6 +72,7 @@ __all__ = [
     "TopologyFinding",
     "apply_topology_patch_to_netlist",
     "build_load_step_stimulus",
+    "build_mcu_gpio_stimulus",
     "build_pwm_stimulus",
     "check_soa_derating",
     "derive_firmware_recommendations",
@@ -79,6 +89,8 @@ __all__ = [
     "optimize_parameters",
     "rank_sensitivity",
     "render_html_report",
+    "simulate_mcu_adc_pin_interface",
+    "simulate_mcu_gpio_drive",
     "snap_standard_value",
     "write_html_report",
 ]
