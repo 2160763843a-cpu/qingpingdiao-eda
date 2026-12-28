@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 
@@ -185,3 +186,100 @@ def test_agent_execute_tool_mcu_simulators() -> None:
     assert "time_ms" not in parsed_ctrl
     assert "vout_v" not in parsed_ctrl
     assert len(compact_ctrl) < 1500
+
+
+def test_analysis_public_reexports_mcu_control_and_stage_extractor() -> None:
+    """All 6 MCU control upgrades are cleanly re-exported from `qingpingdiao.analysis`."""
+    from qingpingdiao import analysis
+
+    expected = [
+        "ExtractedPowerStage",
+        "McuFocCurrentLoopResult",
+        "McuLoopStabilityResult",
+        "McuPidTuneResult",
+        "autotune_mcu_pid",
+        "extract_power_stage_from_project",
+        "extract_power_stage_from_schematic",
+        "render_foc_pi_c_header",
+        "render_pid_c_header",
+        "simulate_mcu_control_bode",
+        "simulate_mcu_foc_current_loop",
+    ]
+    for name in expected:
+        assert hasattr(analysis, name), f"Missing re-export: {name}"
+        assert name in analysis.__all__
+
+
+def test_mcp_simulate_mcu_closed_loop_project_autotune_bode_and_header(tmp_path: Path) -> None:
+    """MCP `simulate_mcu_closed_loop` supports project extraction, auto-tune, Bode, and C99 header export."""
+    project_path = (
+        Path(__file__).resolve().parents[1]
+        / "benchmarks"
+        / "case6_buck_pdn_4layer"
+        / "case6_buck_pdn_4layer.eprj3"
+    )
+    header_path = tmp_path / "mcp_pid_cfg.h"
+    res = simulate_mcu_closed_loop(
+        project_path=str(project_path),
+        auto_tune=True,
+        run_bode=True,
+        export_header_path=str(header_path),
+    )
+    assert res["ok"] is True
+    assert res["status"] == "PASS"
+    assert res["v_in_v"] == pytest.approx(24.0)
+    assert res["v_target_v"] == pytest.approx(5.0)
+    assert res["extracted_stage"]["detected"] is True
+    assert res["extracted_stage"]["stage_kind"] == "buck"
+    assert res["bode"]["crossover_hz"] is not None
+    assert res["bode"]["phase_margin_deg"] is not None
+    assert res["auto_tune"]["kp"] > 0
+    assert res["header_path"] == header_path.as_posix()
+    assert "time_ms" not in res
+    assert "vout_v" not in res
+    assert header_path.is_file()
+    assert "QPD_PID_B0" in header_path.read_text(encoding="utf-8")
+    json.dumps(res)
+
+
+def test_mcp_simulate_mcu_closed_loop_bode_and_foc_current(tmp_path: Path) -> None:
+    """MCP `simulate_mcu_closed_loop` supports standalone Bode and `mode='foc_current'` via agent registry."""
+    bode_res = simulate_mcu_closed_loop(
+        mode="pid",
+        v_in_v=12.0,
+        v_target_v=5.0,
+        kp=0.015,
+        ki=120.0,
+        kd=0.0,
+        f_ctrl_hz=20000.0,
+        run_bode=True,
+    )
+    assert bode_res["ok"] is True
+    assert bode_res["f_ctrl_hz"] == pytest.approx(20000.0)
+    assert bode_res["bode"]["crossover_hz"] is not None
+    assert bode_res["bode"]["phase_margin_deg"] is not None
+    assert "time_ms" not in bode_res
+    json.dumps(bode_res)
+
+    foc_header = tmp_path / "mcp_foc_pi_cfg.h"
+    raw_foc, compact_foc = execute_tool(
+        "simulate_mcu_closed_loop",
+        {
+            "mode": "foc_current",
+            "i_target_a": 20.0,
+            "r_shunt_ohm": 0.005,
+            "csa_gain": 20.0,
+            "export_header_path": str(foc_header),
+        },
+    )
+    assert raw_foc["ok"] is True
+    assert raw_foc["mode"] == "foc_current"
+    assert raw_foc["status"] == "PASS"
+    assert raw_foc["i_final_a"] == pytest.approx(20.0, abs=1.0)
+    assert raw_foc["adc_saturated"] is False
+    assert foc_header.is_file()
+    assert "QPD_FOC_PI_CFG_H" in foc_header.read_text(encoding="utf-8")
+    parsed_foc = json.loads(compact_foc)
+    assert parsed_foc["mode"] == "foc_current"
+    assert parsed_foc["status"] == "PASS"
+    assert len(compact_foc) < 2000

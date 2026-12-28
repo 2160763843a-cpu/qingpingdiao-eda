@@ -125,6 +125,15 @@ _PRIORITY_KEYS = frozenset(
         "oscillating",
         "advice",
         "waveform_points",
+        "f_ctrl_hz",
+        "pwm_bits",
+        "anti_windup",
+        "extracted_stage",
+        "bode",
+        "auto_tune",
+        "i_final_a",
+        "v_sense_final_v",
+        "adc_saturated",
     }
 )
 
@@ -915,26 +924,31 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         name="simulate_mcu_closed_loop",
         description=(
-            "Run real ngspice-47 transient simulation of an MCU digital control law "
-            "(PID, hysteretic bang-bang, or open-loop soft-start) driving a Buck LC power stage, "
-            "measuring steady-state error, overshoot, load-step undershoot, settling time, "
-            "inductor peak current, and oscillation stability."
+            "Run real ngspice-47 MCU digital closed-loop control simulation "
+            "(digital PID with 1-cycle delay/PWM quantization/anti-windup, hysteretic, "
+            "soft-start, or STM32G4 FOC current loop), optionally auto-extracting real "
+            "Buck/FOC power-stage parameters from a JLCEDA project, running open-loop AC "
+            "Bode PM/GM stability analysis, auto-tuning PID gains, and exporting a C99 header."
         ),
         parameters={
             "type": "object",
             "properties": {
                 "mode": {
                     "type": "string",
-                    "enum": ["pid", "hysteretic", "soft_start"],
+                    "enum": ["pid", "hysteretic", "soft_start", "foc_current"],
                     "description": "MCU control law mode (default 'pid').",
+                },
+                "project_path": {
+                    "type": "string",
+                    "description": "Optional JLCEDA .epro2/.eprj3/.esch2 project path to auto-extract Buck LC or FOC shunt/CSA parameters.",
                 },
                 "v_in_v": {
                     "type": "number",
-                    "description": "Buck stage input supply voltage in Volts (default 12.0).",
+                    "description": "Input/bus supply voltage in Volts (default 12.0 for Buck, 24.0 for FOC, or auto-extracted from project_path).",
                 },
                 "v_target_v": {
                     "type": "number",
-                    "description": "Desired regulated output voltage in Volts, must satisfy 0 < v_target_v < v_in_v (default 5.0).",
+                    "description": "Desired regulated Buck output voltage in Volts, 0 < v_target_v < v_in_v (default 5.0 or auto-extracted).",
                 },
                 "kp": {
                     "type": "number",
@@ -967,6 +981,42 @@ TOOL_SPECS: tuple[ToolSpec, ...] = (
                 "t_stop_ms": {
                     "type": "number",
                     "description": "Total transient simulation duration in ms (default 8.0).",
+                },
+                "f_ctrl_hz": {
+                    "type": "number",
+                    "description": "Digital control loop update rate in Hz (default 20000.0 for FOC/auto_tune, 200000.0 for manual PID).",
+                },
+                "pwm_bits": {
+                    "type": "integer",
+                    "description": "MCU PWM timer resolution in bits (default 12).",
+                },
+                "anti_windup": {
+                    "type": "boolean",
+                    "description": "Enable conditional integrator anti-windup clamping (default true).",
+                },
+                "auto_tune": {
+                    "type": "boolean",
+                    "description": "Auto-tune digital PID gains via real ngspice grid search + Bode verification (default false).",
+                },
+                "run_bode": {
+                    "type": "boolean",
+                    "description": "Run real ngspice .ac open-loop Bode sweep for PM/GM/crossover_hz (default false).",
+                },
+                "export_header_path": {
+                    "type": "string",
+                    "description": "Optional output path for the generated C99 firmware header (pid_cfg.h or foc_pi_cfg.h).",
+                },
+                "i_target_a": {
+                    "type": "number",
+                    "description": "Target phase current step in Amperes for mode='foc_current' (default 20.0).",
+                },
+                "r_shunt_ohm": {
+                    "type": "number",
+                    "description": "Current-sense shunt resistance in Ohms for mode='foc_current' (default 0.005 or auto-extracted).",
+                },
+                "csa_gain": {
+                    "type": "number",
+                    "description": "Current-sense amplifier gain for mode='foc_current' (default 20.0 or auto-extracted).",
                 },
             },
             "required": [],

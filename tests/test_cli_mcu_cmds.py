@@ -156,3 +156,122 @@ def test_cli_mcu_control_aggressive_pid_warn_or_fail(tmp_path: Path) -> None:
     data = json.loads(json_path.read_text(encoding="utf-8"))
     assert data["status"] in {"WARN", "FAIL"}
     assert data["status"] in res.output
+
+
+def test_cli_mcu_control_project_autotune_bode_and_export_header(tmp_path: Path) -> None:
+    """`qpd mcu-control --project ... --auto-tune --bode --export-header` extracts Buck stage, tunes PID, and writes C99 header."""
+    project_path = (
+        Path(__file__).resolve().parents[1]
+        / "benchmarks"
+        / "case6_buck_pdn_4layer"
+        / "case6_buck_pdn_4layer.eprj3"
+    )
+    header_path = tmp_path / "pid_cfg.h"
+    json_path = tmp_path / "autotune_case6.json"
+    res = runner.invoke(
+        app,
+        [
+            "mcu-control",
+            "--project",
+            str(project_path),
+            "--auto-tune",
+            "--bode",
+            "--export-header",
+            str(header_path),
+            "--json-out",
+            str(json_path),
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert "Bode" in res.output
+    assert "phase_margin_deg" in res.output
+    assert header_path.is_file()
+    header_text = header_path.read_text(encoding="utf-8")
+    assert "QPD_PID_CFG_H" in header_text
+    assert "qpd_pid_step" in header_text
+
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+    assert data["status"] == "PASS"
+    assert data["v_in_v"] == 24.0
+    assert data["v_target_v"] == 5.0
+    assert data["extracted_stage"]["detected"] is True
+    assert data["extracted_stage"]["stage_kind"] == "buck"
+    assert data["bode"]["crossover_hz"] is not None
+    assert data["bode"]["phase_margin_deg"] is not None
+    assert data["auto_tune"]["kp"] > 0
+    assert data["header_path"] == header_path.as_posix()
+
+
+def test_cli_mcu_control_bode_flag_and_no_anti_windup(tmp_path: Path) -> None:
+    """`qpd mcu-control --bode --no-anti-windup --f-ctrl-hz 20000` runs transient + AC Bode sweep."""
+    json_path = tmp_path / "bode_manual.json"
+    res = runner.invoke(
+        app,
+        [
+            "mcu-control",
+            "--mode",
+            "pid",
+            "--vin",
+            "12.0",
+            "--vtarget",
+            "5.0",
+            "--kp",
+            "0.015",
+            "--ki",
+            "120.0",
+            "--kd",
+            "0.0",
+            "--f-ctrl-hz",
+            "20000",
+            "--pwm-bits",
+            "10",
+            "--no-anti-windup",
+            "--bode",
+            "--json-out",
+            str(json_path),
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert "phase_margin_deg" in res.output
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+    assert data["f_ctrl_hz"] == 20000.0
+    assert data["pwm_bits"] == 10
+    assert data["anti_windup"] is False
+    assert data["bode"]["crossover_hz"] is not None
+    assert data["bode"]["phase_margin_deg"] is not None
+
+
+def test_cli_mcu_control_foc_current_mode(tmp_path: Path) -> None:
+    """`qpd mcu-control --mode foc_current` runs real ngspice FOC PI current loop and exports C99 header."""
+    header_path = tmp_path / "foc_pi_cfg.h"
+    json_path = tmp_path / "foc_res.json"
+    res = runner.invoke(
+        app,
+        [
+            "mcu-control",
+            "--mode",
+            "foc_current",
+            "--i-target-a",
+            "20.0",
+            "--r-shunt-ohm",
+            "0.005",
+            "--csa-gain",
+            "20.0",
+            "--export-header",
+            str(header_path),
+            "--json-out",
+            str(json_path),
+        ],
+    )
+    assert res.exit_code == 0, res.output
+    assert "PASS" in res.output
+    assert "i_final_a" in res.output
+    assert header_path.is_file()
+    assert "QPD_FOC_PI_CFG_H" in header_path.read_text(encoding="utf-8")
+
+    data = json.loads(json_path.read_text(encoding="utf-8"))
+    assert data["mode"] == "foc_current"
+    assert data["status"] == "PASS"
+    assert abs(data["i_final_a"] - 20.0) < 1.0
+    assert data["adc_saturated"] is False
+    assert data["header_path"] == header_path.as_posix()

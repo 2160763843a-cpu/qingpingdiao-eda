@@ -1494,8 +1494,8 @@ def simulate_mcu_pin_interface(
 @mcp.tool()
 def simulate_mcu_closed_loop(
     mode: str = "pid",
-    v_in_v: float = 12.0,
-    v_target_v: float = 5.0,
+    v_in_v: float | None = None,
+    v_target_v: float | None = None,
     kp: float = 0.35,
     ki: float = 280.0,
     kd: float = 0.00015,
@@ -1504,34 +1504,187 @@ def simulate_mcu_closed_loop(
     load_step_a: float = 0.0,
     load_step_ms: float = 4.0,
     t_stop_ms: float = 8.0,
+    project_path: str | None = None,
+    f_ctrl_hz: float | None = None,
+    pwm_bits: int = 12,
+    anti_windup: bool = True,
+    auto_tune: bool = False,
+    run_bode: bool = False,
+    export_header_path: str | None = None,
+    i_target_a: float = 20.0,
+    r_shunt_ohm: float | None = None,
+    csa_gain: float | None = None,
 ) -> dict[str, Any]:
-    """Run real ngspice-47 MCU closed-loop control transient (PID, hysteretic, or soft-start) on a Buck LC stage."""
+    """Run real ngspice-47 MCU closed-loop control simulation (digital PID, hysteretic, soft-start, Bode, auto-tune, or FOC current loop)."""
+    from dataclasses import asdict
+
     from qingpingdiao.analysis.mcu_control import (
         ControlMode,
+        McuLoopStabilityResult,
+        McuPidTuneResult,
+        autotune_mcu_pid,
+        render_pid_c_header,
         simulate_mcu_closed_loop_control,
+        simulate_mcu_control_bode,
+        simulate_mcu_foc_current_loop,
+    )
+    from qingpingdiao.analysis.power_stage_extract import (
+        ExtractedPowerStage,
+        extract_power_stage_from_project,
     )
 
     mode_lower = mode.strip().lower()
-    if mode_lower not in ("pid", "hysteretic", "soft_start"):
+    if mode_lower not in ("pid", "hysteretic", "soft_start", "foc_current"):
         raise ValueError(
-            f"Unsupported mode '{mode}'. Expected one of: pid, hysteretic, soft_start."
+            f"Unsupported mode '{mode}'. Expected one of: pid, hysteretic, soft_start, foc_current."
         )
-    typed_mode: ControlMode = mode_lower  # type: ignore[assignment]
 
-    res = simulate_mcu_closed_loop_control(
-        mode=typed_mode,
-        v_in_v=v_in_v,
-        v_target_v=v_target_v,
-        kp=kp,
-        ki=ki,
-        kd=kd,
-        hyst_v=hyst_v,
-        soft_start_ms=soft_start_ms,
-        load_step_a=load_step_a,
-        load_step_ms=load_step_ms,
-        t_stop_ms=t_stop_ms,
+    stage: ExtractedPowerStage | None = None
+    if project_path is not None and project_path.strip():
+        stage = extract_power_stage_from_project(project_path.strip())
+
+    effective_f_ctrl_hz = (
+        f_ctrl_hz
+        if f_ctrl_hz is not None
+        else (20_000.0 if (mode_lower == "foc_current" or auto_tune) else 200_000.0)
     )
-    return {
+
+    if mode_lower == "foc_current":
+        eff_v_bus = v_in_v if v_in_v is not None else (stage.v_in_v if stage and stage.detected else 24.0)
+        eff_r_shunt = (
+            r_shunt_ohm
+            if r_shunt_ohm is not None
+            else (stage.r_shunt_ohm if stage and stage.r_shunt_ohm is not None else 0.005)
+        )
+        eff_csa_gain = (
+            csa_gain
+            if csa_gain is not None
+            else (stage.csa_gain if stage and stage.csa_gain is not None else 20.0)
+        )
+        foc_res = simulate_mcu_foc_current_loop(
+            v_bus_v=eff_v_bus,
+            r_shunt_ohm=eff_r_shunt,
+            csa_gain=eff_csa_gain,
+            i_target_a=i_target_a,
+            f_ctrl_hz=effective_f_ctrl_hz,
+            t_stop_ms=t_stop_ms if t_stop_ms != 8.0 else 4.0,
+        )
+        header_path_str: str | None = None
+        if export_header_path:
+            out_path = Path(export_header_path)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(foc_res.c_header, encoding="utf-8")
+            header_path_str = out_path.as_posix()
+        payload_foc: dict[str, Any] = {
+            "ok": True,
+            "mode": "foc_current",
+            "v_bus_v": foc_res.v_bus_v,
+            "r_phase_ohm": foc_res.r_phase_ohm,
+            "l_phase_uh": foc_res.l_phase_uh,
+            "r_shunt_ohm": foc_res.r_shunt_ohm,
+            "csa_gain": foc_res.csa_gain,
+            "i_target_a": foc_res.i_target_a,
+            "f_ctrl_hz": foc_res.f_ctrl_hz,
+            "kp_i": foc_res.kp_i,
+            "ki_i": foc_res.ki_i,
+            "i_final_a": foc_res.i_final_a,
+            "steady_error_pct": foc_res.steady_error_pct,
+            "overshoot_pct": foc_res.overshoot_pct,
+            "settling_time_ms": foc_res.settling_time_ms,
+            "v_sense_final_v": foc_res.v_sense_final_v,
+            "adc_saturated": foc_res.adc_saturated,
+            "status": foc_res.status,
+            "advice": list(foc_res.advice),
+        }
+        if header_path_str is not None:
+            payload_foc["header_path"] = header_path_str
+        if stage is not None:
+            payload_foc["extracted_stage"] = asdict(stage)
+        return payload_foc
+
+    eff_vin = v_in_v if v_in_v is not None else (stage.v_in_v if stage and stage.detected else 12.0)
+    eff_vtarget = (
+        v_target_v if v_target_v is not None else (stage.v_target_v if stage and stage.detected else 5.0)
+    )
+    eff_l_uh = stage.l_uh if stage and stage.detected else 47.0
+    eff_c_uf = stage.c_uf if stage and stage.detected else 100.0
+    eff_r_esr = stage.r_esr_ohm if stage and stage.detected else 0.05
+    eff_r_dcr = stage.r_dcr_ohm if stage and stage.detected else 0.08
+
+    typed_mode: ControlMode = mode_lower  # type: ignore[assignment]
+    tune_res: McuPidTuneResult | None = None
+    bode_res: McuLoopStabilityResult | None = None
+    header_path_str = None
+
+    if auto_tune:
+        tune_res = autotune_mcu_pid(
+            v_in_v=eff_vin,
+            v_target_v=eff_vtarget,
+            l_uh=eff_l_uh,
+            c_uf=eff_c_uf,
+            r_esr_ohm=eff_r_esr,
+            r_dcr_ohm=eff_r_dcr,
+            load_step_a=load_step_a,
+            load_step_ms=load_step_ms,
+            f_ctrl_hz=effective_f_ctrl_hz,
+            pwm_bits=pwm_bits,
+            soft_start_ms=soft_start_ms,
+            t_stop_ms=t_stop_ms,
+            export_header_path=export_header_path,
+        )
+        res = tune_res.sim_result
+        bode_res = tune_res.bode_result
+        header_path_str = (
+            Path(tune_res.header_path).as_posix() if tune_res.header_path else None
+        )
+    else:
+        res = simulate_mcu_closed_loop_control(
+            mode=typed_mode,
+            v_in_v=eff_vin,
+            v_target_v=eff_vtarget,
+            l_uh=eff_l_uh,
+            c_uf=eff_c_uf,
+            r_esr_ohm=eff_r_esr,
+            r_dcr_ohm=eff_r_dcr,
+            kp=kp,
+            ki=ki,
+            kd=kd,
+            hyst_v=hyst_v,
+            soft_start_ms=soft_start_ms,
+            load_step_a=load_step_a,
+            load_step_ms=load_step_ms,
+            t_stop_ms=t_stop_ms,
+            f_ctrl_hz=effective_f_ctrl_hz,
+            pwm_bits=pwm_bits,
+            anti_windup=anti_windup,
+        )
+        if run_bode:
+            bode_res = simulate_mcu_control_bode(
+                v_in_v=eff_vin,
+                l_uh=eff_l_uh,
+                c_uf=eff_c_uf,
+                r_esr_ohm=eff_r_esr,
+                r_dcr_ohm=eff_r_dcr,
+                kp=kp,
+                ki=ki,
+                kd=kd,
+                f_ctrl_hz=effective_f_ctrl_hz,
+            )
+        if export_header_path:
+            c_hdr = render_pid_c_header(
+                kp=kp,
+                ki=ki,
+                kd=kd,
+                f_ctrl_hz=effective_f_ctrl_hz,
+                pwm_bits=pwm_bits,
+                v_target_v=eff_vtarget,
+            )
+            out_path = Path(export_header_path)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(c_hdr, encoding="utf-8")
+            header_path_str = out_path.as_posix()
+
+    payload: dict[str, Any] = {
         "ok": True,
         "mode": res.mode,
         "v_in_v": res.v_in_v,
@@ -1543,10 +1696,33 @@ def simulate_mcu_closed_loop(
         "peak_inductor_current_a": res.peak_inductor_current_a,
         "settling_time_ms": res.settling_time_ms,
         "oscillating": res.oscillating,
+        "f_ctrl_hz": res.f_ctrl_hz,
+        "pwm_bits": res.pwm_bits,
+        "anti_windup": res.anti_windup,
         "status": res.status,
         "advice": list(res.advice),
         "waveform_points": len(res.time_ms),
     }
+    if stage is not None:
+        payload["extracted_stage"] = asdict(stage)
+    if bode_res is not None:
+        payload["bode"] = asdict(bode_res)
+    if tune_res is not None:
+        payload["auto_tune"] = {
+            "kp": tune_res.kp,
+            "ki": tune_res.ki,
+            "kd": tune_res.kd,
+            "f_ctrl_hz": tune_res.f_ctrl_hz,
+            "pwm_bits": tune_res.pwm_bits,
+            "b0": tune_res.b0,
+            "b1": tune_res.b1,
+            "b2": tune_res.b2,
+            "u_min": tune_res.u_min,
+            "u_max": tune_res.u_max,
+        }
+    if header_path_str is not None:
+        payload["header_path"] = header_path_str
+    return payload
 
 
 def main() -> None:
