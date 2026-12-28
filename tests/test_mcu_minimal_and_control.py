@@ -125,6 +125,33 @@ class TestMcuMinimalSystemAudit:
         assert "MCU_NRST_RC_ABNORMAL" in codes
         assert "MCU_HSE_ASYMMETRIC_CAP" in codes
 
+    def test_decodes_smd_mpns_and_ignores_peripheral_reset_and_spi_lcd_sda(self) -> None:
+        sch = _sch([
+            _comp(
+                "U1",
+                "STM32G431RBT6",
+                [
+                    ("1", "VDD", "+3V3"),
+                    ("2", "NRST", "NRST"),
+                    ("3", "PB1", "LCD_RESET"),
+                    ("4", "PB2", "CTP_RST"),
+                    ("5", "PB3", "LCD_SDA"),
+                    ("6", "PB4", "LCD_SCK"),
+                    ("7", "I2C1_SCL", "IIC1_SCL"),
+                    ("8", "OSC_IN", "O_IN"),
+                    ("9", "OSC_OUT", "O_OUT"),
+                ],
+            ),
+            _comp("C_VDD", "0603B104K500NT", [("1", "1", "+3V3"), ("2", "2", "GND")]),
+            _comp("R_RST", "0603WAF1002T5E", [("1", "1", "+3V3"), ("2", "2", "NRST")]),
+            _comp("C_RST", "CGA0603X7R104K500JT", [("1", "1", "NRST"), ("2", "2", "GND")]),
+            _comp("R_SCL", "2kΩ", [("1", "1", "+3V3"), ("2", "2", "IIC1_SCL")]),
+            _comp("X1", "X32258MSB4SI", [("1", "1", "O_IN"), ("2", "2", "O_OUT")]),
+            _comp("C_OSC1", "0603CG220J500NT", [("1", "1", "O_IN"), ("2", "2", "GND")]),
+            _comp("C_OSC2", "CAI0603C0G220J500JT", [("1", "1", "O_OUT"), ("2", "2", "GND")]),
+        ])
+        assert audit_mcu_minimal_system(sch) == []
+
 
 @pytest.mark.skipif(not NgspiceRunner().ready, reason="ngspice not available")
 class TestMcuClosedLoopControlSpice:

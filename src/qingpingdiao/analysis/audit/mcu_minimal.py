@@ -15,6 +15,7 @@ from pathlib import Path
 from qingpingdiao.analysis.audit.schemas import AuditRisk
 from qingpingdiao.analysis.embedded import simulate_mcu_adc_pin_interface
 from qingpingdiao.eda.eprj3_parser import (
+    decode_smd_mpn_value,
     is_ground_net,
     is_power_net,
     parse_engineering_value,
@@ -29,9 +30,18 @@ from qingpingdiao.spice.runner import NgspiceRunner
 
 _BOOT0_RE = re.compile(r"(?:^|[_\-/])BOOT0(?:$|[_\-/])", re.IGNORECASE)
 _NRST_RE = re.compile(r"(?:^|[_\-/])(N?RST|N?RESET|MCU_RST|SYS_RST)(?:$|[_\-/])", re.IGNORECASE)
-_I2C_RE = re.compile(r"(?:^|[_\-/])(I2C\d*[_-]?(?:SDA|SCL)|(?:SDA|SCL)\d*)(?:$|[_\-/])", re.IGNORECASE)
+_PERIPHERAL_RST_RE = re.compile(
+    r"^(?:LCD|TFT|OLED|CTP|TP|TOUCH|DISP|ETH|PHY|CAN|USB|SPI|SD|WIFI|BT|BLE|CAM|FLASH|SENSOR|AUDIO|CODEC|DAC|ADC|MOTOR|DRV|PMIC|LORA|NFC|GPS|RF)[_\-]",
+    re.IGNORECASE,
+)
+_SPI_DISPLAY_SDA_RE = re.compile(r"^(?:LCD|TFT|DISP|SPI\d*)[_\-]SDA\d*$", re.IGNORECASE)
+_I2C_RE = re.compile(r"(?:^|[_\-/])((?:I2C|IIC)\d*[_-]?(?:SDA|SCL)|(?:SDA|SCL)\d*)(?:$|[_\-/])", re.IGNORECASE)
 _VDDA_RE = re.compile(r"(?:^|[_\-/])(VDDA|AVDD|VREF\+?)(?:$|[_\-/])", re.IGNORECASE)
 _VDD_RE = re.compile(r"^(VDD|VCC|3V3|\+3V3|\+3\.3V|3\.3V|5V|\+5V)(?:_\d+)?$", re.IGNORECASE)
+_SUPPLY_RAIL_RE = re.compile(
+    r"^(?:\+?(?:3V3|3\.3V|5V|1V8|1\.8V|2V5|12V|24V)|(?:VCC|VDD|AVDD|DVDD|VBUS|VREF|VIN)(?:[_\-][\w.+]+)?)$",
+    re.IGNORECASE,
+)
 _HSE_PIN_RE = re.compile(
     r"(?:^|[_\-/])(OSC_?IN|OSC_?OUT|HSE_?IN|HSE_?OUT|XTAL_?IN|XTAL_?OUT|XTAL[12]|OSCI|OSCO|XIN|XOUT)(?:$|[_\-/])",
     re.IGNORECASE,
@@ -58,17 +68,32 @@ def _is_crystal(comp: SchematicComponent) -> bool:
     return bool(_CRYSTAL_VAL_RE.search(hay)) and len(comp.pins) in (2, 4)
 
 
+def _is_supply_rail(net_name: str) -> bool:
+    return is_power_net(net_name) or bool(_SUPPLY_RAIL_RE.match(net_name.strip()))
+
+
 def _component_other_nets(comp: SchematicComponent, net_name: str) -> list[str]:
     return [p.net_name for p in comp.pins if p.net_name and p.net_name != net_name]
 
 
 def _parse_passive_value(comp: SchematicComponent, kind: str) -> float | None:
-    """Parse resistance (Ohm) or capacitance (F) from component value."""
-    try:
-        val = parse_engineering_value(comp.value)
-    except ValueError:
-        return None
-    if val <= 0:
+    """Parse resistance (Ohm) or capacitance (F) from component value or SMD MPN."""
+    val: float | None = None
+    raw = (comp.value or "").strip()
+    if raw:
+        cleaned = raw.replace("Ω", "").replace("Ω", "").replace("OHM", "").replace("ohm", "").strip()
+        try:
+            val = parse_engineering_value(cleaned)
+        except ValueError:
+            val = None
+    if val is None:
+        for candidate in (comp.value, comp.manufacturer_part):
+            if candidate:
+                decoded = decode_smd_mpn_value(candidate, comp.designator)
+                if decoded is not None:
+                    val = decoded
+                    break
+    if val is None or val <= 0:
         return None
     if kind == "R" and 0.1 <= val <= 1e8:
         return float(val)
@@ -186,11 +211,14 @@ def _check_nrst(
     runner: NgspiceRunner,
     risks: list[AuditRisk],
 ) -> None:
-    nrst_nets = {
-        pin.net_name
-        for pin in mcu.pins
-        if pin.net_name and (_NRST_RE.search(pin.pin_name) or _NRST_RE.search(pin.net_name))
-    }
+    nrst_nets: set[str] = set()
+    for pin in mcu.pins:
+        if not pin.net_name:
+            continue
+        if _NRST_RE.search(pin.pin_name) or (
+            _NRST_RE.search(pin.net_name) and not _PERIPHERAL_RST_RE.match(pin.net_name.strip())
+        ):
+            nrst_nets.add(pin.net_name)
     for net in sorted(nrst_nets):
         if is_power_net(net) or is_ground_net(net):
             continue
@@ -200,7 +228,7 @@ def _check_nrst(
         for nb in net_to_comps.get(net, []):
             if nb.designator == mcu.designator:
                 continue
-            if _is_resistor(nb) and any(is_power_net(on) for on in _component_other_nets(nb, net)):
+            if _is_resistor(nb) and any(_is_supply_rail(on) for on in _component_other_nets(nb, net)):
                 val = _parse_passive_value(nb, "R")
                 if val is not None:
                     r_pu = val
@@ -274,11 +302,20 @@ def _check_i2c(
     risks: list[AuditRisk],
     checked_i2c_nets: set[str],
 ) -> None:
-    i2c_nets = {
-        pin.net_name
-        for pin in mcu.pins
-        if pin.net_name and (_I2C_RE.search(pin.pin_name) or _I2C_RE.search(pin.net_name))
-    }
+    mcu_net_names = {pin.net_name.upper() for pin in mcu.pins if pin.net_name}
+    i2c_nets: set[str] = set()
+    for pin in mcu.pins:
+        if not pin.net_name:
+            continue
+        if not (_I2C_RE.search(pin.pin_name) or _I2C_RE.search(pin.net_name)):
+            continue
+        net_s = pin.net_name.strip()
+        # Exclude 3/4-wire SPI display MOSI pins named LCD_SDA / TFT_SDA when no paired *_SCL exists
+        if _SPI_DISPLAY_SDA_RE.match(net_s):
+            paired_scl = re.sub(r"SDA(\d*)$", r"SCL\1", net_s.upper())
+            if paired_scl not in mcu_net_names:
+                continue
+        i2c_nets.add(pin.net_name)
     c_bus_f = 50e-12  # Typical compact PCB + 2-3 I2C slave pins (~50 pF)
     for net in sorted(i2c_nets):
         if net in checked_i2c_nets or is_power_net(net) or is_ground_net(net):
@@ -288,7 +325,7 @@ def _check_i2c(
         for nb in net_to_comps.get(net, []):
             if nb.designator == mcu.designator:
                 continue
-            if _is_resistor(nb) and any(is_power_net(on) for on in _component_other_nets(nb, net)):
+            if _is_resistor(nb) and any(_is_supply_rail(on) for on in _component_other_nets(nb, net)):
                 val = _parse_passive_value(nb, "R")
                 if val is not None:
                     pullups.append((nb.designator, val))
@@ -598,6 +635,8 @@ def audit_module_mcu_pin_interfaces(
     seen_pairs: set[tuple[str, str]] = set()
 
     for pin in boundary_pins:
+        if _is_supply_rail(pin.net_name) or _VDDA_RE.search(pin.net_name) or _VDDA_RE.search(pin.pin_name):
+            continue
         pair = (pin.mcu_designator, pin.net_name)
         if pair in seen_pairs:
             continue
