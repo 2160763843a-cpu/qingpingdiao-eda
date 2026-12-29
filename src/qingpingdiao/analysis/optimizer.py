@@ -206,7 +206,9 @@ def _snap_within_bounds(
     phys_bounds: tuple[float, float],
 ) -> tuple[float, str]:
     """Snap ``value`` to the nearest E-series value inside ``phys_bounds``."""
-    lo, hi = phys_bounds
+    raw_lo, raw_hi = phys_bounds
+    lo = max(float(raw_lo), 1e-15)
+    hi = max(float(raw_hi), lo * 1.0001)
     clamped = max(lo, min(hi, float(value)))
     mantissas = _SERIES_MAP[series]
     min_exp = math.floor(math.log10(lo)) - 1
