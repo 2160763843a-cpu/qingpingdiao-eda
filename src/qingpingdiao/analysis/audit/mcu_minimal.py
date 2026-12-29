@@ -132,15 +132,18 @@ def _sim_rc_rise_time_ns(
     with tempfile.TemporaryDirectory(prefix="qpd_mcu_rc_") as td:
         cir = Path(td) / "rc_check.cir"
         cir.write_text(netlist, encoding="utf-8")
-        proc = subprocess.run(
-            [str(runner.executable), "-b", str(cir)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=15.0,
-            check=False,
-        )
+        try:
+            proc = subprocess.run(
+                [str(runner.executable), "-b", str(cir)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=15.0,
+                check=False,
+            )
+        except (subprocess.TimeoutExpired, OSError):
+            return None
         out = f"{proc.stdout}\n{proc.stderr}"
     m_lo = re.search(r"t_lo\s*=\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)", out)
     m_hi = re.search(r"t_hi\s*=\s*([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)", out)

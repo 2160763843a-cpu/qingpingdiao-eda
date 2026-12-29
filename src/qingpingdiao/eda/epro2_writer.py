@@ -174,47 +174,48 @@ def _write_epro2_temp(
     All non-``.epru`` entries are copied byte-for-byte preserving entry order,
     timestamps, compression type, comments, and external attributes.
     """
-    fd, tmp_name = tempfile.mkstemp(
-        prefix=f".{dest_name}.",
-        suffix=".tmp",
-        dir=str(dest_dir),
-    )
-    tmp_path = Path(tmp_name)
-    try:
-        with zipfile.ZipFile(src_path, "r") as zin, os.fdopen(fd, "wb") as raw_fh:
-            with zipfile.ZipFile(raw_fh, "w") as zout:
-                for info in zin.infolist():
-                    out_info = zipfile.ZipInfo(
-                        filename=info.filename,
-                        date_time=info.date_time,
-                    )
-                    out_info.compress_type = info.compress_type
-                    out_info.comment = info.comment
-                    out_info.extra = info.extra
-                    out_info.create_system = info.create_system
-                    out_info.external_attr = info.external_attr
+    with zipfile.ZipFile(src_path, "r") as zin:
+        fd, tmp_name = tempfile.mkstemp(
+            prefix=f".{dest_name}.",
+            suffix=".tmp",
+            dir=str(dest_dir),
+        )
+        tmp_path = Path(tmp_name)
+        try:
+            with os.fdopen(fd, "wb") as raw_fh:
+                with zipfile.ZipFile(raw_fh, "w") as zout:
+                    for info in zin.infolist():
+                        out_info = zipfile.ZipInfo(
+                            filename=info.filename,
+                            date_time=info.date_time,
+                        )
+                        out_info.compress_type = info.compress_type
+                        out_info.comment = info.comment
+                        out_info.extra = info.extra
+                        out_info.create_system = info.create_system
+                        out_info.external_attr = info.external_attr
 
-                    if info.filename == epru_entry_name:
-                        zout.writestr(
-                            out_info,
-                            new_epru_bytes,
-                            compress_type=info.compress_type,
-                        )
-                    elif info.is_dir():
-                        zout.writestr(out_info, b"", compress_type=info.compress_type)
-                    else:
-                        zout.writestr(
-                            out_info,
-                            zin.read(info.filename),
-                            compress_type=info.compress_type,
-                        )
-            raw_fh.flush()
-            os.fsync(raw_fh.fileno())
-        return tmp_path
-    except Exception:
-        if tmp_path.exists():
-            tmp_path.unlink(missing_ok=True)
-        raise
+                        if info.filename == epru_entry_name:
+                            zout.writestr(
+                                out_info,
+                                new_epru_bytes,
+                                compress_type=info.compress_type,
+                            )
+                        elif info.is_dir():
+                            zout.writestr(out_info, b"", compress_type=info.compress_type)
+                        else:
+                            zout.writestr(
+                                out_info,
+                                zin.read(info.filename),
+                                compress_type=info.compress_type,
+                            )
+                raw_fh.flush()
+                os.fsync(raw_fh.fileno())
+            return tmp_path
+        except Exception:
+            if tmp_path.exists():
+                tmp_path.unlink(missing_ok=True)
+            raise
 
 
 def _write_epru_temp(

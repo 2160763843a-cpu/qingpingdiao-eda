@@ -303,6 +303,10 @@ def simulate_mcu_closed_loop_control(
     """Run a real ngspice-47 transient of an MCU control law driving a Buck LC power stage."""
     if v_in_v <= 0 or v_target_v <= 0 or v_target_v >= v_in_v:
         raise ValueError("Require 0 < v_target_v < v_in_v for Buck closed-loop simulation.")
+    if l_uh <= 0 or c_uf <= 0 or r_load_ohm <= 0 or t_stop_ms <= 0:
+        raise ValueError("l_uh, c_uf, r_load_ohm, and t_stop_ms must be positive.")
+    if r_esr_ohm < 0 or r_dcr_ohm < 0:
+        raise ValueError("r_esr_ohm and r_dcr_ohm must be non-negative.")
     if f_ctrl_hz <= 0:
         raise ValueError("f_ctrl_hz must be positive.")
     if pwm_bits < 4 or pwm_bits > 24:
@@ -338,15 +342,18 @@ def simulate_mcu_closed_loop_control(
             wrdata_path=wr_path,
         )
         cir_path.write_text(netlist, encoding="utf-8")
-        proc = subprocess.run(
-            [str(ng.executable), "-b", str(cir_path)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=25.0,
-            check=False,
-        )
+        try:
+            proc = subprocess.run(
+                [str(ng.executable), "-b", str(cir_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=25.0,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("ngspice closed-loop control simulation timed out (25s).") from exc
         ts, vs, il = _parse_wrdata(wr_path)
         if not ts:
             err_tail = re.sub(r"\s+", " ", f"{proc.stdout} {proc.stderr}")[-400:]
@@ -532,6 +539,10 @@ def simulate_mcu_control_bode(
     """Run a real ngspice-47 ``.ac`` sweep to measure open-loop crossover, PM, and GM."""
     if v_in_v <= 0 or f_ctrl_hz <= 0:
         raise ValueError("v_in_v and f_ctrl_hz must be positive.")
+    if l_uh <= 0 or c_uf <= 0 or r_load_ohm <= 0:
+        raise ValueError("l_uh, c_uf, and r_load_ohm must be positive.")
+    if r_esr_ohm < 0 or r_dcr_ohm < 0:
+        raise ValueError("r_esr_ohm and r_dcr_ohm must be non-negative.")
     ng = runner if runner is not None else NgspiceRunner()
     if not ng.ready or ng.executable is None:
         raise RuntimeError("ngspice binary not available; run `qpd setup-ngspice` first.")
@@ -554,15 +565,18 @@ def simulate_mcu_control_bode(
             wrdata_path=wr_path,
         )
         cir_path.write_text(netlist, encoding="utf-8")
-        proc = subprocess.run(
-            [str(ng.executable), "-b", str(cir_path)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=20.0,
-            check=False,
-        )
+        try:
+            proc = subprocess.run(
+                [str(ng.executable), "-b", str(cir_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=20.0,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("ngspice Bode AC simulation timed out (20s).") from exc
         freqs, reals, imags = _parse_ac_wrdata(wr_path)
         if not freqs:
             err_tail = re.sub(r"\s+", " ", f"{proc.stdout} {proc.stderr}")[-400:]
@@ -1052,8 +1066,10 @@ def simulate_mcu_foc_current_loop(
     """Run a real ngspice-47 transient of an STM32G4 FOC digital PI current loop."""
     if v_bus_v <= 0 or r_phase_ohm <= 0 or l_phase_uh <= 0 or r_shunt_ohm <= 0 or csa_gain <= 0:
         raise ValueError("v_bus_v, r_phase_ohm, l_phase_uh, r_shunt_ohm, and csa_gain must be positive.")
-    if i_target_a <= 0 or f_ctrl_hz <= 0:
-        raise ValueError("i_target_a and f_ctrl_hz must be positive.")
+    if i_target_a <= 0 or f_ctrl_hz <= 0 or t_stop_ms <= 0:
+        raise ValueError("i_target_a, f_ctrl_hz, and t_stop_ms must be positive.")
+    if v_adc_max_v <= 0 or v_ref_v < 0 or v_ref_v >= v_adc_max_v:
+        raise ValueError("Require 0 <= v_ref_v < v_adc_max_v for FOC current-loop simulation.")
     ng = runner if runner is not None else NgspiceRunner()
     if not ng.ready or ng.executable is None:
         raise RuntimeError("ngspice binary not available; run `qpd setup-ngspice` first.")
@@ -1086,15 +1102,18 @@ def simulate_mcu_foc_current_loop(
             wrdata_path=wr_path,
         )
         cir_path.write_text(netlist, encoding="utf-8")
-        proc = subprocess.run(
-            [str(ng.executable), "-b", str(cir_path)],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=25.0,
-            check=False,
-        )
+        try:
+            proc = subprocess.run(
+                [str(ng.executable), "-b", str(cir_path)],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=25.0,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise RuntimeError("ngspice FOC current-loop simulation timed out (25s).") from exc
         ts, i_wave, vsense_wave = _parse_wrdata(wr_path)
         if not ts:
             err_tail = re.sub(r"\s+", " ", f"{proc.stdout} {proc.stderr}")[-400:]
