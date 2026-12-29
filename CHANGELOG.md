@@ -1,5 +1,13 @@
 # 更新日志（CHANGELOG）
 
+## 1.2.7 (2026-12-29)
+
+### 4 层 MCU 硬件/数字控制仿真与软硬协同闭环、19 项 MCP 工具与展厅 MCU 专题上线
+- **26+ 国内外 MCU 识别与引脚级 IBIS-lite 电气仿真（`spice/mcu_pins.py`、`analysis/embedded.py`、`qpd mcu-pin`）**：扩展覆盖 `CW32`/`CH32`/`PY32`/`STC8`/`STC32`/`MM32`/`APM32`/`HC32`/`AIR001`/`AIR32`/`NRF52`/`ATMEGA` 等 26+ 主流及国产 MCU；新增 `qpd mcu-pin`（`adc`/`gpio`/`backpower`）与 `simulate_mcu_pin_interface` MCP 工具，基于真实 `ngspice-47` 量化 SAR ADC 高阻采样建立误差、ESD 钳位过压电流、GPIO 有限内阻驱动与掉电反灌（Back-Powering），并自动联动 `qpd audit`（精准限定 ADC/电流采样引脚，覆盖 FOC `IA/IB/IC/IBUS` 网络且不误报 5V 耐压数字引脚）。
+- **MCU 最小系统自动体检（`analysis/audit/mcu_minimal.py`）**：接入 `qpd audit`，自动核查 `BOOT0` 下拉、`NRST` 复位网络、`I2C` 400 kHz `ngspice` 实测上升时间、`VDDA/VDD` 去耦及 `HSE` 晶振负载电容，集成贴片料号解码与带点电源轨/外设复位防误报过滤（`XM_POWER_KIT` 与 `STM32G4 FOC` 实板误报清零）。
+- **数字控制闭环、Bode 自动整定、FOC 电流环与 C99 固件直出（`analysis/mcu_control.py`、`analysis/power_stage_extract.py`、`qpd mcu-control`）**：支持从 `.epro2`/`.eprj3` 自动提取 Buck LC 与 FOC 采样功率级，完整建模 `1.5×Ts` 数字计算+ZOH 延迟（瞬态 `T_DELAY` + `.ac` 二阶 Padé）、全分辨率 PWM 量化与条件抗饱和，内置瞬态+Bode 联合自动整定（`OpenUPS` 低 ESR 板 `PM: -204.7° → +70.8°, GM=11.99 dB PASS`、`case6` `PM=88.4° PASS`）、双向 FOC `--vref` 偏置支持，并一键导出可编译 C99 头文件（`pid_cfg.h` / `foc_pi_cfg.h`）；MCP 扩展至 **19 项工具**。
+- **GitHub Pages 在线展厅新增第 7 份专题报告与全量测试跃升至 854 项**：新增 `OpenUPS` MCU 数字 PID 自动整定 + Bode + C99 导出实测交互报告，全量 `pytest` 增至 **854 项全绿**，同步发布 GitHub Release、PyPI `1.2.7` 与 `jlceda-qingpingdiao-1.2.7.eext`。
+
 ## 1.2.6 (2026-12-26)
 
 ### PDN 物理模型修正、11 款高频国产芯片内置模型库与 GitHub Pages 在线交互展厅上线
