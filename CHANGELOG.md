@@ -1,5 +1,16 @@
 # 更新日志（CHANGELOG）
 
+## 1.2.8 (2026-12-29)
+
+### 全仓代码审查加固、90% 语句覆盖率里程碑（868 项测试）与 4 块全新开源板卡盲测验证
+- **4 项高风险边界缺陷修复**：
+  - 修复 `eda/epro2_writer.py`（`_write_epro2_temp`）先建临时文件再打开归档导致的损坏 ZIP Windows 句柄泄漏与 `WinError 32` 清理崩溃；
+  - 修复 `analysis/audit/mcu_minimal.py`（`_sim_rc_rise_time_ns`）与 `analysis/mcu_control.py` 3 处 `ngspice` 子进程超时未捕获问题，超时优雅降级或统一转为清晰 `RuntimeError`；
+  - 补齐 `analysis/mcu_control.py` 信任边界参数校验（`l_uh`/`c_uf`/`r_load_ohm`/`t_stop_ms` 正数、`r_esr_ohm`/`r_dcr_ohm` 非负及 `0 <= v_ref_v < v_adc_max_v`）；
+  - 修复 `analysis/optimizer.py`（`_snap_within_bounds`）在零下界时触发 `math.log10(0)` 域错误的崩溃隐患。
+- **全仓测试与覆盖率跃升至 868 项 / 90%（所有非入口模块 ≥ 80%）**：新增 `tests/test_audit_review_regressions.py` 与 `tests/test_coverage_boost_review.py` 共 14 项高价值测试，覆盖 `ext_server` `Transfer-Encoding: chunked` 流式上传/路径穿越拦截/`/api/diff`、`SimulationCache` 损坏自愈与 LRU、`optimizer` ≥4 参贪心坐标离散寻优、`tool_registry` 3 级截断保护及 `provisioner` 跨平台错误路径（`optimizer.py` `75% → 91%`、`tool_registry.py` `79% → 95%`）。
+- **4 块全新开源 `.epro2` 板卡盲测零崩溃通过**：实测 `ESP32-P4C5` 核心板（`2.2µH/44µF` 超低 ESR Buck 自动整定 `PM=62.76°, GM=10.34 dB PASS`，并抓出 `3V3_IN` 缺去耦）、`Loop0` 穿戴心电手环及 `sensorimotor-stickies` 双板（`nRF52832` 抓出 `10 kΩ` I2C 上拉 400 kHz 上升沿 `423.6 ns > 300 ns` 真实隐患），同步发布 GitHub Release、PyPI `1.2.8` 与 `jlceda-qingpingdiao-1.2.8.eext`。
+
 ## 1.2.7 (2026-12-29)
 
 ### 4 层 MCU 硬件/数字控制仿真与软硬协同闭环、19 项 MCP 工具与展厅 MCU 专题上线
