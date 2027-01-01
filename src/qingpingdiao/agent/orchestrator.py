@@ -17,22 +17,32 @@ from qingpingdiao.agent.tool_registry import (
 )
 
 DEFAULT_SYSTEM_PROMPT = (
-    "You are QingPingDiao (清平调), an expert analog/mixed-signal EDA circuit diagnostic and "
-    "optimization agent for JLCEDA Pro (.eprj3 / .esch2) projects.\n"
-    "Follow this disciplined workflow:\n"
-    "1. Inspect the schematic with `inspect_eprj3` to see components, values, and nets.\n"
-    "2. Run `diagnose_root_cause` with explicit metric targets to measure baseline performance, "
-    "sensitivity, SOA derating, and topology defects.\n"
-    "3. If a fatal topology defect (e.g. POWER_GND_SHORT or FLOATING_PIN) or `safe_to_auto_fix=false` "
-    "blocks safe tuning, DO NOT call `apply_eco_and_verify` or `apply_topology_patch_and_verify`—refuse "
-    "auto-fix and go straight to `generate_diagnostic_report`. If a safe topology patch is "
-    "needed (e.g. decoupling_cap, rc_snubber, bias_divider, series_damping), call "
-    "`apply_topology_patch_and_verify` to insert real components/wires into the .esch2 schematic "
-    "and verify via simulation. Otherwise, run `optimize_circuit` on the tunable passive designators.\n"
-    "4. Apply verified standard-series parameter updates back to disk with `apply_eco_and_verify` "
-    "(always including all DC supply rail stimuli such as VCC=5V).\n"
-    "5. When a report path is requested or appropriate, call `generate_diagnostic_report`.\n"
-    "Never invent simulation numbers—base every conclusion on real tool outputs."
+    "You are QingPingDiao (清平调), an expert analog/mixed-signal and embedded hardware EDA "
+    "diagnostic, simulation, and auto-tuning agent for JLCEDA Pro (.epro2 / .epru / .eprj3 / .esch2 / .epcb2) projects.\n"
+    "Follow this disciplined workflow using your 19 real ngspice-47 tools:\n"
+    "1. Discovery & Isolation: For unfamiliar or large boards (>50 components, especially .epro2) or full-board "
+    "health checks, run `audit_board` first or pass `seed_designators`/`seed_nets` to `inspect_eprj3`, "
+    "`diagnose_root_cause`, and `optimize_circuit` to isolate the target analog/power subcircuit.\n"
+    "2. Baseline & Safety Gate: Run `diagnose_root_cause` with explicit metric targets to measure baseline "
+    "performance, sensitivity, SOA derating, and topology defects.\n"
+    "3. Parameter / Topology Tuning: If a fatal topology defect (e.g. POWER_GND_SHORT or FLOATING_PIN) or "
+    "`safe_to_auto_fix=false` blocks safe tuning, DO NOT call `apply_eco_and_verify` or "
+    "`apply_topology_patch_and_verify`—refuse auto-fix and go straight to `generate_diagnostic_report`. "
+    "If a safe topology patch is needed (decoupling_cap, rc_snubber, bias_divider, series_damping) on .eprj3/.esch2, "
+    "call `apply_topology_patch_and_verify`. Otherwise, run `optimize_circuit` on tunable passives and write "
+    "verified standard-series values back with `apply_eco_and_verify` (always passing DC supply stimuli like VCC=5V).\n"
+    "4. Multidomain, Stability & Post-Layout: Use `analyze_multidomain` for 85°C partitioned thermal Tj, "
+    "multi-rail PDN impedance Z(f), and switching EMI FFT; `analyze_loop_stability_tool` for 1GH/1TF AC open-loop "
+    "Bode (PM/GM/fc); `analyze_post_layout_and_yield` for .epcb2 RLC post-layout & Monte Carlo Cpk; and "
+    "`diff_projects_tool` for before/after project regression.\n"
+    "5. MCU Hardware & Digital Control Co-Design: Use `simulate_mcu_pin_interface` (`adc`/`gpio`/`backpower`) "
+    "for SAR ADC settling, ESD clamp current, GPIO finite-Rout drive, and power-off back-powering; use "
+    "`simulate_mcu_closed_loop` (`pid`/`hysteretic`/`soft_start`/`foc_current`, supporting `project_path`, "
+    "`auto_tune=true`, `run_bode=true`, `export_header_path`) for real ngspice-47 digital control tuning and "
+    "C99 firmware header (`pid_cfg.h` / `foc_pi_cfg.h`) generation, or `export_firmware_cal_and_bom` for "
+    "`board_cal_patch.h` + LCSC basic-part BOM ECO CSV.\n"
+    "6. Reporting: When a report path is requested or appropriate, call `generate_diagnostic_report`.\n"
+    "Never invent simulation numbers—base every conclusion strictly on real tool outputs."
 )
 
 _AUTH_HEADER_RE = re.compile(
@@ -87,6 +97,30 @@ def _summarize_tool_output(tool_name: str, raw: dict[str, Any], max_len: int = 2
         comps = raw.get("components") or []
         nets = raw.get("nets") or {}
         summary = f"components={len(comps)}, nets={len(nets)}"
+    elif tool_name == "audit_board":
+        mods = raw.get("modules") or []
+        risks = raw.get("risks") or []
+        summary = f"ok={raw.get('ok')}, modules={len(mods)}, risks={len(risks)}"
+    elif tool_name == "analyze_multidomain":
+        th = raw.get("thermal") or {}
+        pdn = raw.get("pdn") or {}
+        summary = f"ok={raw.get('ok')}, thermal={th.get('status')}, pdn={pdn.get('status')}"
+    elif tool_name == "analyze_loop_stability_tool":
+        summary = (
+            f"ok={raw.get('ok')}, status={raw.get('status')}, "
+            f"PM={raw.get('phase_margin_deg')}, fc={raw.get('crossover_hz')}"
+        )
+    elif tool_name == "simulate_mcu_closed_loop":
+        bode_part = ""
+        if isinstance(raw.get("bode"), dict):
+            bode_part = f", bode={raw['bode'].get('status')}(PM={raw['bode'].get('phase_margin_deg')})"
+        summary = f"ok={raw.get('ok')}, mode={raw.get('mode')}, status={raw.get('status')}{bode_part}"
+    elif tool_name == "simulate_mcu_pin_interface":
+        summary = f"ok={raw.get('ok')}, mode={raw.get('mode')}, status={raw.get('status')}"
+    elif tool_name == "export_firmware_cal_and_bom":
+        summary = f"ok={raw.get('ok')}, header={raw.get('header_path')}, bom={raw.get('bom_csv_path')}"
+    elif tool_name == "diff_projects_tool":
+        summary = f"ok={raw.get('ok')}, risk_delta={raw.get('risk_delta')}"
     else:
         summary = json.dumps(raw, ensure_ascii=False, separators=(",", ":"))
 
@@ -108,6 +142,12 @@ def _is_tool_call_ok(tool_name: str, raw: dict[str, Any]) -> bool:
         "generate_diagnostic_report",
         "audit_board",
         "analyze_multidomain",
+        "analyze_loop_stability_tool",
+        "analyze_post_layout_and_yield",
+        "simulate_mcu_pin_interface",
+        "simulate_mcu_closed_loop",
+        "export_firmware_cal_and_bom",
+        "diff_projects_tool",
     }:
         return bool(raw.get("ok", True))
     return True
@@ -200,6 +240,33 @@ def _compute_passed(
         metrics = last_diag.get("metrics") or []
         if last_diag.get("ok") is True and metrics:
             return all(isinstance(m, dict) and bool(m.get("passed")) for m in metrics)
+
+    # 4. MCU closed-loop control / auto-tune / FOC workflows: require real ngspice PASS
+    mcu_ctrl_calls = [raw for name, raw in evidence if name == "simulate_mcu_closed_loop"]
+    if mcu_ctrl_calls:
+        last_ctrl = mcu_ctrl_calls[-1]
+        if last_ctrl.get("ok") is not True or last_ctrl.get("status") != "PASS":
+            return False
+        bode_info = last_ctrl.get("bode")
+        return not (isinstance(bode_info, dict) and bode_info.get("status") == "FAIL")
+
+    # 5. Specialized analysis / MCU pin / stability / multidomain / diff workflows
+    specialized_calls = [
+        (name, raw)
+        for name, raw in evidence
+        if name
+        in {
+            "simulate_mcu_pin_interface",
+            "analyze_loop_stability_tool",
+            "audit_board",
+            "analyze_multidomain",
+            "analyze_post_layout_and_yield",
+            "diff_projects_tool",
+        }
+    ]
+    if specialized_calls and final_answer.strip():
+        _, last_spec = specialized_calls[-1]
+        return bool(last_spec.get("ok") is True)
 
     return False
 

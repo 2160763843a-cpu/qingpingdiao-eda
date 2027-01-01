@@ -401,6 +401,10 @@ def diff_cmd(
         bool,
         typer.Option("--no-sim", help="跳过 ngspice 仿真回归，仅执行器件/网络/PCB 结构对比"),
     ] = False,
+    official_drc: Annotated[
+        bool,
+        typer.Option("--official-drc/--no-official-drc", help="改版后联动本机嘉立创EDA官方 lceda-pro CLI 执行原生 DRC/格式复验"),
+    ] = False,
     html: Annotated[
         Path | None,
         typer.Option("--html", help="导出离线单文件中文 HTML+SVG 工程改版对比报告路径"),
@@ -425,6 +429,7 @@ def diff_cmd(
             before_path,
             after_path,
             run_sim=not no_sim,
+            verify_official_cli=official_drc,
             html_out=html,
             json_out=json_out,
         )
@@ -468,6 +473,14 @@ def diff_cmd(
         )
     else:
         overview.add_row("仿真回归", "[yellow]已跳过 (--no-sim)[/yellow]")
+    if report.official_drc is not None:
+        drc_style = {"PASS": "green", "WARN": "green", "FAIL": "red", "SKIPPED": "yellow"}.get(
+            report.official_drc.status, "white"
+        )
+        overview.add_row(
+            "嘉立创官方 DRC",
+            f"[{drc_style}]{report.official_drc.status}[/{drc_style}] — {report.official_drc.summary_zh}",
+        )
     if report.html_path:
         overview.add_row("中文 HTML 报告", f"[green]{report.html_path}[/green]")
     if report.json_path:

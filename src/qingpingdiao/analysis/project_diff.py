@@ -15,7 +15,7 @@ import logging
 import math
 import re
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from pydantic import BaseModel, Field
 
@@ -143,6 +143,17 @@ class SimMetricDelta(BaseModel):
     status: DeltaDirection = "unchanged"
 
 
+class OfficialDrcStamp(BaseModel):
+    """嘉立创EDA官方原生 DRC / 格式一致性校验印章（来自画布 API 或 lceda-pro CLI）。"""
+
+    checked: bool = False
+    status: Literal["PASS", "WARN", "FAIL", "SKIPPED"] = "SKIPPED"
+    source: str = ""
+    error_count: int = 0
+    warn_count: int = 0
+    summary_zh: str = ""
+
+
 class ProjectDiffReport(BaseModel):
     """两版嘉立创EDA工程的完整差异与真实仿真回归报告。"""
 
@@ -169,6 +180,7 @@ class ProjectDiffReport(BaseModel):
     risk_delta: int = 0
     sim_deltas: list[SimMetricDelta] = Field(default_factory=list)
     svg_topology: str = ""
+    official_drc: OfficialDrcStamp | None = None
     summary_zh: str = ""
     notes: list[str] = Field(default_factory=list)
     html_path: str | None = None
@@ -798,6 +810,121 @@ def _extract_audit_deltas(
     return deltas
 
 
+def _count_drc_violations(raw_drc: Any) -> tuple[int, int]:
+    """Count (fatal/error, warn) violations from ``eda.sch_Drc.check`` output."""
+    if isinstance(raw_drc, bool):
+        return (0, 0) if raw_drc else (1, 0)
+    if isinstance(raw_drc, dict):
+        if "error_count" in raw_drc or "warn_count" in raw_drc:
+            return int(raw_drc.get("error_count", 0)), int(raw_drc.get("warn_count", 0))
+        items = raw_drc.get("violations") or raw_drc.get("errors") or raw_drc.get("value")
+        if isinstance(items, (list, bool)):
+            return _count_drc_violations(items)
+        return (0, 0)
+    if isinstance(raw_drc, list):
+        err_n = 0
+        warn_n = 0
+        for entry in raw_drc:
+            if isinstance(entry, dict):
+                sev = str(entry.get("type") or entry.get("errorType") or entry.get("severity") or "").lower()
+                children = entry.get("children") or entry.get("items")
+                if isinstance(children, list) and children:
+                    ce, cw = _count_drc_violations(children)
+                    err_n += ce
+                    warn_n += cw
+                elif sev in {"fatalerror", "fatal", "error"}:
+                    err_n += 1
+                else:
+                    warn_n += 1
+            elif isinstance(entry, list):
+                ce, cw = _count_drc_violations(entry)
+                err_n += ce
+                warn_n += cw
+        return err_n, warn_n
+    return (0, 0)
+
+
+def verify_project_with_official_cli(after_path: Path) -> OfficialDrcStamp:
+    """Best-effort native verification via local JLCEDA Pro CLI (``lceda-pro``).
+
+    Never fabricates a PASS when ``lceda-pro`` is absent or its desktop bridge is offline.
+    """
+    from qingpingdiao.eda.cli_client import EdaCliClient, EdaCliError
+    from qingpingdiao.eda.detector import detect_eda_cli
+
+    install = detect_eda_cli()
+    if install is None or install.executable is None:
+        return OfficialDrcStamp(
+            checked=False,
+            status="SKIPPED",
+            source="嘉立创EDA官方 CLI (lceda-pro)",
+            summary_zh="本机未检测到嘉立创EDA专业版 CLI (lceda-pro)，已跳过官方原生 DRC 复验。",
+        )
+
+    client = EdaCliClient(install.executable)
+    try:
+        doc = client.doctor()
+        if isinstance(doc, dict) and doc.get("connected"):
+            with client.session_context(project_path=after_path, headless=True) as sid:
+                raw_drc = client.run_sch_drc(sid)
+            err_n, warn_n = _count_drc_violations(raw_drc)
+            status: Literal["PASS", "WARN", "FAIL"] = (
+                "FAIL" if err_n > 0 else ("WARN" if warn_n > 0 else "PASS")
+            )
+            verdict = "通过" if err_n == 0 else f"检出 {err_n} 项错误"
+            return OfficialDrcStamp(
+                checked=True,
+                status=status,
+                source="嘉立创EDA官方 CLI (eda.sch_Drc.check)",
+                error_count=err_n,
+                warn_count=warn_n,
+                summary_zh=f"嘉立创EDA官方 CLI 原生原理图 DRC 复验{verdict}（错误 {err_n} 项，告警 {warn_n} 项）。",
+            )
+    except (EdaCliError, OSError, RuntimeError):
+        pass
+
+    validate_target: Path | None = None
+    if after_path.is_file() and after_path.suffix.lower() in {".esch2", ".epcb2"}:
+        validate_target = after_path
+    elif after_path.is_file() and after_path.suffix.lower() == ".eprj3":
+        sheets = sorted(after_path.parent.rglob("*.esch2"))
+        validate_target = sheets[0] if sheets else after_path
+    elif after_path.is_dir():
+        sheets = sorted(after_path.rglob("*.esch2"))
+        validate_target = sheets[0] if sheets else None
+
+    if validate_target is not None:
+        try:
+            val_res = client.format_validate(validate_target)
+            valid_ok = bool(val_res.get("valid", True)) and val_res.get("ok") is not False
+            return OfficialDrcStamp(
+                checked=True,
+                status="PASS" if valid_ok else "FAIL",
+                source="嘉立创EDA官方 CLI (lceda-pro format validate)",
+                error_count=0 if valid_ok else 1,
+                warn_count=0,
+                summary_zh=(
+                    f"嘉立创EDA官方 CLI 原生文件格式校验通过（{validate_target.name}）。"
+                    if valid_ok
+                    else f"嘉立创EDA官方 CLI 原生文件格式校验未通过（{validate_target.name}）。"
+                ),
+            )
+        except (EdaCliError, OSError, RuntimeError) as exc:
+            return OfficialDrcStamp(
+                checked=False,
+                status="SKIPPED",
+                source="嘉立创EDA官方 CLI (lceda-pro)",
+                summary_zh=f"嘉立创EDA官方 CLI 未处于连接状态，已跳过在线 DRC（{exc}）。",
+            )
+
+    return OfficialDrcStamp(
+        checked=False,
+        status="SKIPPED",
+        source="嘉立创EDA官方 CLI (lceda-pro)",
+        summary_zh="嘉立创EDA桌面端桥接未启动，单文件 .epro2 在线 DRC 已跳过（可通过插件画布一键改参自动触发原生 DRC）。",
+    )
+
+
 def _render_diff_topology_svg(
     after_sch: SchematicModel,
     modified_components: list[ComponentDiffItem],
@@ -988,6 +1115,28 @@ def render_project_diff_html(report: ProjectDiffReport) -> str:
         items_li = "".join(f"<li>{esc(_sanitize_snapshot_command(n))}</li>" for n in report.notes)
         notes_html = f'<div class="note-box"><strong>分析附注：</strong><ul>{items_li}</ul></div>'
 
+    drc_banner_html = ""
+    if report.official_drc is not None:
+        drc = report.official_drc
+        drc_palette = {
+            "PASS": ("#064e3b", "#10b981", "#a7f3d0", "官方 DRC 校验通过 PASS"),
+            "WARN": ("#064e3b", "#34d399", "#d1fae5", "官方 DRC 零错误通过（含非致命告警）"),
+            "FAIL": ("#7f1d1d", "#ef4444", "#fecaca", "官方 DRC 检出错误 FAIL"),
+            "SKIPPED": ("#1e293b", "#64748b", "#cbd5e1", "官方 CLI 未连接（离线跳过）"),
+        }
+        d_bg, d_bdr, d_fg, d_tag = drc_palette.get(
+            drc.status, ("#1e293b", "#64748b", "#cbd5e1", drc.status)
+        )
+        drc_banner_html = (
+            f'<div style="background:{d_bg};border:1px solid {d_bdr};border-radius:10px;'
+            f'padding:11px 16px;margin-bottom:18px;display:flex;align-items:center;'
+            f'justify-content:space-between;flex-wrap:wrap;gap:10px;color:{d_fg};font-size:13px;">'
+            f'<div><strong>🏅 {esc(drc.source or "嘉立创EDA官方原生校验")}：</strong>{esc(drc.summary_zh)}</div>'
+            f'<span style="padding:3px 10px;border-radius:999px;border:1px solid {d_bdr};'
+            f'font-weight:700;font-size:12px;white-space:nowrap;">{esc(d_tag)}</span>'
+            f"</div>"
+        )
+
     b_is_snap, _b_title, b_friendly = _format_snapshot_display(
         report.before_project_name, report.before_path, diff_slot="before"
     )
@@ -1056,6 +1205,7 @@ def render_project_diff_html(report: ProjectDiffReport) -> str:
   </header>
 
   <div class="summary-bar">{esc(report.summary_zh)}</div>
+  {drc_banner_html}
 
   <section class="kpis">
     <div class="kpi">
@@ -1147,6 +1297,8 @@ def diff_projects(
     after_path: Path,
     *,
     run_sim: bool = True,
+    verify_official_cli: bool = False,
+    official_drc_override: OfficialDrcStamp | dict[str, Any] | None = None,
     html_out: Path | None = None,
     json_out: Path | None = None,
 ) -> ProjectDiffReport:
@@ -1271,6 +1423,14 @@ def diff_projects(
 
     svg_topology = _render_diff_topology_svg(after_sch, modified_comps, added_comps, changed_nets)
 
+    official_drc: OfficialDrcStamp | None = None
+    if isinstance(official_drc_override, OfficialDrcStamp):
+        official_drc = official_drc_override
+    elif isinstance(official_drc_override, dict):
+        official_drc = OfficialDrcStamp.model_validate(official_drc_override)
+    elif verify_official_cli:
+        official_drc = verify_project_with_official_cli(a_target)
+
     # Concise Chinese executive summary
     summary_parts = [
         f"器件变更：新增 {len(added_comps)} 个、删除 {len(removed_comps)} 个、修改 {len(modified_comps)} 个；",
@@ -1282,6 +1442,10 @@ def diff_projects(
         )
     if pcb_diff is not None:
         summary_parts.append(f"；PCB：{pcb_diff.summary_zh}")
+    if official_drc is not None and official_drc.checked:
+        summary_parts.append(
+            f"；官方 DRC：{official_drc.status}（错误 {official_drc.error_count} / 告警 {official_drc.warn_count}）"
+        )
     summary_zh = "".join(summary_parts) + "。"
 
     report = ProjectDiffReport(
@@ -1308,6 +1472,7 @@ def diff_projects(
         risk_delta=risk_delta,
         sim_deltas=sim_deltas,
         svg_topology=svg_topology,
+        official_drc=official_drc,
         summary_zh=summary_zh,
         notes=notes,
     )
@@ -1332,10 +1497,12 @@ __all__ = [
     "DeltaDirection",
     "DiffChangeType",
     "NetDiffItem",
+    "OfficialDrcStamp",
     "PcbDiffSummary",
     "ProjectDiffReport",
     "SimMetricDelta",
     "decode_mpn_value",
     "diff_projects",
     "render_project_diff_html",
+    "verify_project_with_official_cli",
 ]

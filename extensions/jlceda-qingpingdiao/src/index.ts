@@ -44,9 +44,24 @@ interface EdaSchematicPageInfo {
   name?: string;
 }
 
+interface EdaDrcViolation {
+  type?: "fatalError" | "error" | "warn" | string;
+  rule?: string;
+  net?: string;
+}
+
+interface EdaEditorDocInfo {
+  documentType?: number;
+  uuid?: string;
+  tabId?: string;
+}
+
 interface EdaApi {
   dmt_Project?: {
     getCurrentProjectInfo?: () => Promise<EdaProjectInfo | undefined>;
+  };
+  dmt_SelectControl?: {
+    getCurrentDocumentInfo?: () => Promise<EdaEditorDocInfo | undefined>;
   };
   dmt_Schematic?: {
     getCurrentSchematicPageInfo?: () => Promise<EdaSchematicPageInfo | undefined>;
@@ -67,8 +82,44 @@ interface EdaApi {
       property: Record<string, unknown>,
     ) => Promise<EdaSchComponent | boolean | undefined>;
   };
+  sch_SelectControl?: {
+    clearSelected?: () => boolean;
+    doCrossProbeSelect?: (
+      components?: string[],
+      pins?: string[],
+      nets?: string[],
+      highlight?: boolean,
+      select?: boolean,
+    ) => boolean;
+    doSelectPrimitives?: (primitiveIds: string | string[]) => Promise<boolean>;
+  };
+  pcb_SelectControl?: {
+    clearSelected?: () => Promise<boolean>;
+    doCrossProbeSelect?: (
+      components?: string[],
+      pins?: string[],
+      nets?: string[],
+      highlight?: boolean,
+      select?: boolean,
+    ) => Promise<boolean>;
+  };
+  sch_Drc?: {
+    check?: (
+      strict: boolean,
+      userInterface: boolean,
+      includeVerboseError: boolean,
+    ) => Promise<boolean | EdaDrcViolation[]>;
+  };
   sch_Document?: {
     waitForAllDocsConsistent?: () => Promise<void>;
+  };
+  sys_Timer?: {
+    setIntervalTimer?: (
+      id: string,
+      timeout: number,
+      callFn: () => void,
+    ) => boolean;
+    clearIntervalTimer?: (id: string) => boolean;
   };
   sys_FileManager?: {
     getProjectFile?: () => Promise<File | undefined>;
@@ -125,8 +176,11 @@ declare const eda: EdaApi | undefined;
 const BRIDGE_BASE_URL = "http://127.0.0.1:49630";
 const MIN_BACKEND_VERSION = "1.1.0";
 const REPO_GUIDE_URL = "https://github.com/2160763843a-cpu/qingpingdiao-eda";
+const CROSS_PROBE_TIMER_ID = "qpd_cross_probe_poll";
 
 let cachedAuthToken: string | null = null;
+let crossProbeTimerActive = false;
+let crossProbeBusy = false;
 
 interface EcoChangeItem {
   designator: string;
@@ -354,6 +408,7 @@ async function ensureBridgeReady(): Promise<boolean> {
       }
       cachedAuthToken = token;
     }
+    ensureCrossProbeListener();
     return true;
   } catch {
     showToast(
@@ -510,6 +565,95 @@ async function openReportView(reportUrl: string, title: string): Promise<void> {
   showToast(`${title}已生成并在浏览器打开：${fullUrl}`, "success", 5);
 }
 
+async function applyCanvasCrossProbe(item: {
+  designators?: string[];
+  nets?: string[];
+  pins?: string[];
+}): Promise<void> {
+  if (typeof eda === "undefined") return;
+  const desList = Array.isArray(item.designators) && item.designators.length > 0 ? item.designators : undefined;
+  const netList = Array.isArray(item.nets) && item.nets.length > 0 ? item.nets : undefined;
+  const pinList = Array.isArray(item.pins) && item.pins.length > 0 ? item.pins : undefined;
+  if (!desList && !netList && !pinList) return;
+
+  let hit = false;
+  try {
+    if (eda.sch_SelectControl?.doCrossProbeSelect) {
+      hit = Boolean(eda.sch_SelectControl.doCrossProbeSelect(desList, pinList, netList, true, true)) || hit;
+    }
+  } catch {
+    // 当前可能不在原理图标签页
+  }
+
+  if (desList && eda.sch_PrimitiveComponent?.getAll && eda.sch_SelectControl?.doSelectPrimitives) {
+    try {
+      const wanted = new Set(desList.map((d) => d.trim().toUpperCase()));
+      const allComps = (await eda.sch_PrimitiveComponent.getAll()) || [];
+      const pids: string[] = [];
+      for (const comp of allComps) {
+        const rawDes = typeof comp.getState_Designator === "function" ? comp.getState_Designator() : comp.designator;
+        if (rawDes && wanted.has(String(rawDes).trim().toUpperCase())) {
+          const pid = typeof comp.getState_PrimitiveId === "function" ? comp.getState_PrimitiveId() : comp.primitiveId;
+          if (pid) pids.push(pid);
+        }
+      }
+      if (pids.length > 0) {
+        eda.sch_SelectControl.clearSelected?.();
+        await eda.sch_SelectControl.doSelectPrimitives(pids);
+        hit = true;
+      }
+    } catch {
+      // 忽略非原理图上下文异常
+    }
+  }
+
+  try {
+    if (eda.pcb_SelectControl?.doCrossProbeSelect) {
+      const pcbHit = await eda.pcb_SelectControl.doCrossProbeSelect(desList, pinList, netList, true, true);
+      hit = Boolean(pcbHit) || hit;
+    }
+  } catch {
+    // 当前可能不在 PCB 标签页
+  }
+
+  const targetText = (desList || netList || pinList || []).join(", ");
+  showToast(
+    hit
+      ? `🎯 清平调画布联动定位：已高亮选中 ${targetText}`
+      : `收到定位请求 ${targetText}（请切换至对应原理图或 PCB 页查看）`,
+    "info",
+    3,
+  );
+}
+
+function ensureCrossProbeListener(): void {
+  if (crossProbeTimerActive || typeof eda === "undefined" || !eda?.sys_Timer?.setIntervalTimer) {
+    return;
+  }
+  const ok = eda.sys_Timer.setIntervalTimer(CROSS_PROBE_TIMER_ID, 1200, () => {
+    if (crossProbeBusy) return;
+    crossProbeBusy = true;
+    void (async () => {
+      try {
+        const res = await requestBridge("/api/cross-probe/pop", "GET");
+        if (res.ok && res.item && typeof res.item === "object") {
+          await applyCanvasCrossProbe(
+            res.item as { designators?: string[]; nets?: string[]; pins?: string[] },
+          );
+        }
+      } catch {
+        eda?.sys_Timer?.clearIntervalTimer?.(CROSS_PROBE_TIMER_ID);
+        crossProbeTimerActive = false;
+      } finally {
+        crossProbeBusy = false;
+      }
+    })();
+  });
+  if (ok) {
+    crossProbeTimerActive = true;
+  }
+}
+
 export function activate(): void {
   showToast("清平调 AI 电路仿真插件已就绪", "info", 2);
 }
@@ -530,6 +674,7 @@ export async function runBoardAudit(): Promise<void> {
       project_path: projectPath,
       max_modules: 6,
       run_eva: true,
+      open_in_browser: true,
     });
     if (!res.ok || !res.report_url) {
       showToast(`全板体检失败：${res.error || "未知错误"}`, "error", 6);
@@ -557,6 +702,7 @@ export async function runMultidomainAnalysis(): Promise<void> {
       project_path: projectPath,
       ambient_temp_c: 85.0,
       target_z_ohm: 0.5,
+      open_in_browser: true,
     });
     if (!res.ok || !res.report_url) {
       showToast(`多域分析失败：${res.error || "未知错误"}`, "error", 6);
@@ -583,6 +729,7 @@ export async function runStabilityAnalysis(): Promise<void> {
     const res = await requestBridge("/api/stability", "POST", {
       project_path: projectPath,
       target_ic: null,
+      open_in_browser: true,
     });
     if (!res.report_url) {
       showToast(`环路稳定性分析失败：${res.error || "未检测到闭环运放/LDO"}`, "error", 6);
@@ -619,6 +766,7 @@ export async function runProjectDiff(): Promise<void> {
       before_path: beforePath,
       after_path: afterPath,
       run_sim: true,
+      open_in_browser: true,
     });
     if (!res.ok || !res.report_url) {
       showToast(`工程改版对比失败：${res.error || "未知错误"}`, "error", 6);
@@ -627,6 +775,93 @@ export async function runProjectDiff(): Promise<void> {
     await openReportView(res.report_url, "工程改版对比中文报告");
   } catch (err) {
     showToast(`工程改版对比请求异常：${String(err)}`, "error", 6);
+  }
+}
+
+export async function runMcuControlTune(): Promise<void> {
+  if (!(await ensureBridgeReady())) {
+    return;
+  }
+  const projectPath = await resolveCurrentProjectPath("清平调 · MCU 数字控制整定与 C99 导出");
+  if (!projectPath) {
+    showToast("已取消 MCU 数字控制整定", "info", 2);
+    return;
+  }
+
+  showToast("正在提取功率级并运行真实 ngspice-47 数字 PID/FOC + Bode 整定...", "info", 4);
+  try {
+    const res = await requestBridge("/api/mcu-control", "POST", {
+      project_path: projectPath,
+      mode: "auto",
+      f_ctrl_hz: 20000,
+      open_in_browser: true,
+    });
+    if (!res.ok || !res.report_url) {
+      showToast(`MCU 数字控制整定失败：${res.error || "未知错误"}`, "error", 6);
+      return;
+    }
+    await openReportView(res.report_url, "MCU 数字控制整定与 C99 固件报告");
+  } catch (err) {
+    showToast(`MCU 数字控制整定请求异常：${String(err)}`, "error", 6);
+  }
+}
+
+export async function runAiGoalTune(): Promise<void> {
+  if (!(await ensureBridgeReady())) {
+    return;
+  }
+  const projectPath = await resolveCurrentProjectPath("清平调 · AI 目标自动调优");
+  if (!projectPath) {
+    showToast("已取消 AI 目标自动调优", "info", 2);
+    return;
+  }
+
+  const goal = await promptInput(
+    "清平调 · AI 目标自动调优（无需切回终端）",
+    "请输入中文调优目标（例如：将 VOUT 截止频率调优至 1000Hz / 将输出电压调至 3.3V / 自动整定 MCU 数字 PID）：",
+    "将 VOUT 截止频率调优至 1000Hz",
+  );
+  if (!goal) {
+    showToast("已取消 AI 目标自动调优", "info", 2);
+    return;
+  }
+
+  let activeProjectName = "";
+  try {
+    const curInfo = await eda?.dmt_Project?.getCurrentProjectInfo?.();
+    activeProjectName = String(curInfo?.friendlyName || curInfo?.name || "")
+      .replace(/^\/+/, "")
+      .trim();
+  } catch {
+    activeProjectName = "";
+  }
+
+  showToast("AI 正在调用真实 ngspice-47 进行目标寻优与安全验证，请稍候...", "info", 5);
+  try {
+    const res = await requestBridge("/api/ai-tune", "POST", {
+      project_path: projectPath,
+      goal,
+      active_project_name: activeProjectName,
+      open_in_browser: true,
+    });
+    if (!res.ok || !res.report_url) {
+      showToast(`AI 目标调优失败：${res.error || "未知错误"}`, "error", 6);
+      return;
+    }
+    await openReportView(res.report_url, "AI 目标自动调优报告");
+
+    const changes = Array.isArray(res.changes) ? res.changes : [];
+    if (
+      res.verified_pass === true &&
+      changes.length > 0 &&
+      typeof eda !== "undefined" &&
+      eda?.sch_PrimitiveComponent?.getAll &&
+      eda?.sch_PrimitiveComponent?.modify
+    ) {
+      await applyVerifiedEco();
+    }
+  } catch (err) {
+    showToast(`AI 目标调优请求异常：${String(err)}`, "error", 6);
   }
 }
 
@@ -859,12 +1094,53 @@ export async function applyVerifiedEco(): Promise<void> {
       );
       try {
         await eda.sch_Document?.waitForAllDocsConsistent?.();
+        let officialDrcPayload: Record<string, unknown> | undefined;
+        if (eda.sch_Drc?.check) {
+          try {
+            const drcRes = await eda.sch_Drc.check(true, false, true);
+            if (Array.isArray(drcRes)) {
+              let errCount = 0;
+              let warnCount = 0;
+              for (const item of drcRes) {
+                const sev = String(item?.type || "").toLowerCase();
+                if (sev === "fatalerror" || sev === "error") errCount += 1;
+                else warnCount += 1;
+              }
+              const status = errCount > 0 ? "FAIL" : warnCount > 0 ? "WARN" : "PASS";
+              officialDrcPayload = {
+                checked: true,
+                status,
+                source: "嘉立创EDA画布原生 DRC (eda.sch_Drc.check)",
+                error_count: errCount,
+                warn_count: warnCount,
+                summary_zh:
+                  errCount === 0
+                    ? `改参写回后经嘉立创EDA原生画布 DRC 实时复验通过（0 错误，${warnCount} 项非致命告警）。`
+                    : `改参写回后嘉立创EDA原生画布 DRC 检出 ${errCount} 项错误（${warnCount} 项告警）。`,
+              };
+            } else if (typeof drcRes === "boolean") {
+              officialDrcPayload = {
+                checked: true,
+                status: drcRes ? "PASS" : "FAIL",
+                source: "嘉立创EDA画布原生 DRC (eda.sch_Drc.check)",
+                error_count: drcRes ? 0 : 1,
+                warn_count: 0,
+                summary_zh: drcRes
+                  ? "改参写回后经嘉立创EDA原生画布 DRC 实时复验通过。"
+                  : "改参写回后嘉立创EDA原生画布 DRC 检出违规项。",
+              };
+            }
+          } catch {
+            // 原生 DRC 接口不可用时不影响对比报告生成
+          }
+        }
         const afterSnapshotPath = await uploadActiveProjectSnapshot("after");
         if (afterSnapshotPath) {
           const diffRes = await requestBridge("/api/diff", "POST", {
             before_path: beforeSnapshotPath,
             after_path: afterSnapshotPath,
             run_sim: true,
+            official_drc: officialDrcPayload,
             open_in_browser: true,
           });
           if (diffRes.ok && diffRes.report_url) {

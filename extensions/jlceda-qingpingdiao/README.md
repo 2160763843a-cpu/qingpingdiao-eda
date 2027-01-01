@@ -10,9 +10,9 @@
 
 ![清平调嘉立创EDA真机功能演示GIF](./images/demo.gif)
 
-- **完整高清实操演示视频（4 分 18 秒 · 中文配音 + 字幕）**：
-  - B 站（Bilibili）：https://bili2233.cn/c3elrwy
-  - 抖音（Douyin）：https://v.douyin.com/qCpf5ML0fcs/
+- **完整高清实操演示视频（3 分 48 秒 · 中文配音 + 字幕）**：
+  - B 站（Bilibili）：https://b23.tv/tFArPND
+  - 抖音（Douyin）：https://v.douyin.com/NoD0SKisdw4/
 
 ---
 
@@ -49,17 +49,19 @@
 
 | 菜单项 | 说明 | 对应本地桥接接口 |
 | --- | --- | --- |
-| **一键全板体检** | 自动读取当前打开工程，扫描模拟/电源子模块执行真实 DC/AC/SOA/EVA 仿真并在浏览器打开中文体检报告 | `POST /api/upload-project` + `POST /api/audit` |
+| **一键全板体检** | 自动读取当前打开工程，扫描模拟/电源/MCU 最小系统执行真实 DC/AC/SOA/EVA 仿真并在浏览器打开中文体检报告（支持报告点击位号/网络直接联动高亮嘉立创画布） | `POST /api/upload-project` + `POST /api/audit` + `POST /api/cross-probe` |
 | **多域热/PDN/EMI分析** | 自动读取当前打开工程，按电源域分区计算结温 Tj、全轨 PDN 阻抗 Z(f) 与开关节点 EMI 频谱 | `POST /api/upload-project` + `POST /api/multidomain` |
 | **环路稳定性波特图** | 自动识别运放/LDO 反馈环路并计算开环波特图、相位裕度（PM）与增益裕度（GM） | `POST /api/upload-project` + `POST /api/stability` |
-| **一键应用改参并对比**（原理图专属） | 读取经真实 `ngspice` 验证 PASS 的改参提案，确认后先采集改前快照、通过 `eda.sch_PrimitiveComponent.modify` 无损回写原理图（支持 `Ctrl+Z` 撤销），再自动采集改后快照并弹出改版前后真实仿真对比报告 | `GET /api/latest-eco` + `POST /api/diff` |
+| **MCU数字控制整定(C99)** | 自动提取工程 Buck / FOC 采样功率级，运行真实 `ngspice-47` 瞬态 + Bode 联合自动整定并一键复制 C99 `pid_cfg.h` / `foc_pi_cfg.h` | `POST /api/upload-project` + `POST /api/mcu-control` |
+| **AI目标自动调优** | 编辑器内直接输入中文调优目标（零终端切换），调用 AI Agent 或本地物理寻优引擎生成已验证 E24 改参提案并直接联动写回画布 | `POST /api/upload-project` + `POST /api/ai-tune` |
+| **一键应用改参并对比**（原理图专属） | 读取经真实 `ngspice` 验证 PASS 的改参提案，确认后先采集改前快照、无损回写原理图（支持 `Ctrl+Z` 撤销）、自动运行嘉立创原生 `eda.sch_Drc.check` 校验，并弹出改版前后真实仿真对比报告 | `GET /api/latest-eco` + `POST /api/diff` |
 
 ---
 
 ## 四、安装与使用步骤
 
 ### 1. 在嘉立创EDA专业版中启用插件
-1. 在嘉立创EDA专业版（v2.2.0 及以上，已实测 v4.1.126）**扩展广场**直接搜索 **「清平调」** 安装并启用（官方扩展页：https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao ），或在「扩展管理器 → 导入」中选择 `jlceda-qingpingdiao-1.2.3.eext`。
+1. 在嘉立创EDA专业版（v2.2.0 及以上，已实测 v4.1.126）**扩展广场**直接搜索 **「清平调」** 安装并启用（官方扩展页：https://jlc-ext.com/item/mxhyc/jlceda-qingpingdiao ），或在「扩展管理器 → 导入」中选择最新 `jlceda-qingpingdiao-*.eext`。
 2. 在插件配置中确保勾选 **「允许外部交互」** 与 **「显示在顶部菜单」**。
 
 ### 2. 安装并启动清平调本地安全桥接服务

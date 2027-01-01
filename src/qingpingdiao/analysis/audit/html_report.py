@@ -180,10 +180,15 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
         for r in report.risks:
             display_cmd = _sanitize_snapshot_command(r.action_command)
             cmd_html = f'<code class="cmd">{esc(display_cmd)}</code>' if display_cmd else "—"
+            loc_chips = "".join(
+                f'<code data-qpd-des="{esc(d)}" style="margin-right:4px;">{esc(d)}</code>'
+                for d in r.affected_designators[:5]
+            )
+            loc_div = f"<div class='sub' style='margin-top:4px;'>涉及器件：{loc_chips}</div>" if loc_chips else ""
             risk_rows.append(
                 f"<tr>"
                 f"<td>{_badge(r.severity)}</td>"
-                f"<td><strong>{esc(r.title)}</strong><div class='sub'>{esc(r.module_name)} · {esc(r.code)}</div></td>"
+                f"<td><strong>{esc(r.title)}</strong><div class='sub'>{esc(r.module_name)} · {esc(r.code)}</div>{loc_div}</td>"
                 f"<td>{esc(r.measured_detail)}</td>"
                 f"<td>{esc(r.root_cause)}</td>"
                 f"<td>{cmd_html}</td>"

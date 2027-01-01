@@ -218,6 +218,8 @@ def test_build_eext_creates_valid_package(tmp_path: Path) -> None:
             "一键全板体检",
             "多域热/PDN/EMI分析",
             "环路稳定性波特图",
+            "MCU数字控制整定(C99)",
+            "AI目标自动调优",
             "一键应用改参并对比",
         ]
         assert items[-1]["id"] == "qpd_sch_apply_eco"

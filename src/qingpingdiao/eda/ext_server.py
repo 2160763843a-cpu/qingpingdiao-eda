@@ -270,7 +270,35 @@ class ExtBridgeServer(ThreadingHTTPServer):
         self.auth_token: str | None = cleaned_token or None
         self._state_lock = threading.Lock()
         self._latest_report: Path | None = None
+        self._cross_probe_queue: list[dict[str, Any]] = []
+        self._cross_probe_seq = 0
         super().__init__(server_address, _ExtBridgeRequestHandler)
+
+    def enqueue_cross_probe(
+        self,
+        *,
+        designators: list[str],
+        nets: list[str],
+        pins: list[str],
+    ) -> dict[str, Any]:
+        with self._state_lock:
+            self._cross_probe_seq += 1
+            item: dict[str, Any] = {
+                "id": self._cross_probe_seq,
+                "designators": designators,
+                "nets": nets,
+                "pins": pins,
+            }
+            self._cross_probe_queue.append(item)
+            if len(self._cross_probe_queue) > 16:
+                self._cross_probe_queue = self._cross_probe_queue[-16:]
+            return item
+
+    def pop_cross_probe(self) -> dict[str, Any] | None:
+        with self._state_lock:
+            if not self._cross_probe_queue:
+                return None
+            return self._cross_probe_queue.pop(0)
 
     def record_latest_report(self, path: Path) -> None:
         with self._state_lock:
@@ -463,6 +491,13 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
             self._handle_latest_eco()
             return
 
+        if raw_path == "/api/cross-probe/pop":
+            self._send_json(
+                HTTPStatus.OK,
+                {"ok": True, "item": self.server.pop_cross_probe()},
+            )
+            return
+
         if raw_path == "/api/latest-report":
             latest = self.server.get_latest_report()
             if latest is None:
@@ -487,6 +522,8 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
             return
 
         if raw_path.startswith("/reports/"):
+            from qingpingdiao.analysis.ext_workflows import inject_local_cross_probe_script
+
             rel_part = raw_path[len("/reports/") :]
             target, status = _resolve_safe_report_path(self.server.report_dir, rel_part)
             if target is None:
@@ -497,7 +534,10 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
                 )
                 self._send_json(status, {"ok": False, "error": msg})
                 return
-            self._send_html(HTTPStatus.OK, target.read_bytes())
+            raw_html = target.read_bytes()
+            if target.suffix.lower() in {".html", ".htm"}:
+                raw_html = inject_local_cross_probe_script(raw_html)
+            self._send_html(HTTPStatus.OK, raw_html)
             return
 
         self._send_json(HTTPStatus.NOT_FOUND, {"ok": False, "error": f"未知接口路径: {raw_path}"})
@@ -546,6 +586,12 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
                 self._handle_diff(body)
             elif raw_path == "/api/propose-eco":
                 self._handle_propose_eco(body)
+            elif raw_path == "/api/mcu-control":
+                self._handle_mcu_control(body)
+            elif raw_path == "/api/ai-tune":
+                self._handle_ai_tune(body)
+            elif raw_path == "/api/cross-probe":
+                self._handle_cross_probe(body)
             else:
                 self._send_json(
                     HTTPStatus.NOT_FOUND,
@@ -877,6 +923,8 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
         before_path = self._require_project_path(body, "before_path")
         after_path = self._require_project_path(body, "after_path")
         run_sim = bool(body.get("run_sim", True))
+        verify_official_cli = bool(body.get("verify_official_cli", False))
+        official_drc = body.get("official_drc")
 
         filename = _make_report_filename("diff", after_path)
         html_path = self.server.report_dir / filename
@@ -885,6 +933,8 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
             before_path,
             after_path,
             run_sim=run_sim,
+            verify_official_cli=verify_official_cli,
+            official_drc_override=official_drc if isinstance(official_drc, dict) else None,
             html_out=html_path,
         )
         self.server.record_latest_report(html_path)
@@ -992,6 +1042,107 @@ class _ExtBridgeRequestHandler(BaseHTTPRequestHandler):
                 "eco_file": saved_path.as_posix(),
             },
         )
+
+    def _handle_mcu_control(self, body: dict[str, Any]) -> None:
+        from qingpingdiao.analysis.ext_workflows import run_mcu_control_report
+
+        project_path = self._require_project_path(body, "project_path")
+        mode = str(body.get("mode") or "auto").strip()
+        f_ctrl_hz = float(body.get("f_ctrl_hz", 20_000.0))
+        i_target_a = float(body.get("i_target_a", 20.0))
+        raw_vref = body.get("v_ref_v")
+        v_ref_v = float(raw_vref) if raw_vref is not None else None
+
+        payload, html_text = run_mcu_control_report(
+            project_path,
+            mode=mode,
+            f_ctrl_hz=f_ctrl_hz,
+            i_target_a=i_target_a,
+            v_ref_v=v_ref_v,
+        )
+        filename = _make_report_filename("mcu_control", project_path)
+        html_path = self.server.report_dir / filename
+        html_path.write_text(html_text, encoding="utf-8")
+        self.server.record_latest_report(html_path)
+        self._maybe_open_report_in_browser(body, filename)
+
+        payload.update(
+            {
+                "html_path": html_path.as_posix(),
+                "report_url": f"/reports/{filename}",
+            }
+        )
+        self._send_json(HTTPStatus.OK, payload)
+
+    def _handle_ai_tune(self, body: dict[str, Any]) -> None:
+        from qingpingdiao.analysis.ext_workflows import run_ai_goal_tune
+
+        project_path = self._require_project_path(body, "project_path")
+        goal = str(body.get("goal") or "").strip()
+        if not goal:
+            raise ValueError("缺少必填参数: goal（请输入中文或英文调优目标）")
+        active_project_name = str(body.get("active_project_name") or "").strip()
+        provider = str(body.get("provider") or "").strip() or None
+        raw_models = str(body.get("models_path") or "").strip()
+        models_path = Path(raw_models) if raw_models else None
+
+        filename = _make_report_filename("ai_tune", project_path)
+        html_path = self.server.report_dir / filename
+
+        payload = run_ai_goal_tune(
+            project_path,
+            goal,
+            html_out=html_path,
+            active_project_name=active_project_name,
+            provider=provider,
+            models_path=models_path,
+        )
+        changes = payload.get("changes") or []
+        if payload.get("verified_pass") and changes:
+            with self.server._state_lock:
+                eco_file = save_verified_eco_proposal(
+                    self.server.report_dir,
+                    {
+                        "project_name": payload.get("project_name") or project_path.stem,
+                        "project_path": project_path.as_posix(),
+                        "verified_pass": True,
+                        "summary": payload.get("summary") or f"AI 目标调优验证通过: {goal}",
+                        "changes": changes,
+                    },
+                )
+            payload["eco_file"] = eco_file.as_posix()
+
+        self.server.record_latest_report(html_path)
+        self._maybe_open_report_in_browser(body, filename)
+
+        payload.update(
+            {
+                "html_path": html_path.as_posix(),
+                "report_url": f"/reports/{filename}",
+            }
+        )
+        self._send_json(HTTPStatus.OK, payload)
+
+    def _handle_cross_probe(self, body: dict[str, Any]) -> None:
+        def _clean_list(raw_val: Any) -> list[str]:
+            if isinstance(raw_val, str):
+                return [s.strip() for s in raw_val.split(",") if s.strip()]
+            if isinstance(raw_val, list):
+                return [str(s).strip() for s in raw_val if str(s).strip()]
+            return []
+
+        designators = _clean_list(body.get("designators"))[:16]
+        nets = _clean_list(body.get("nets"))[:16]
+        pins = _clean_list(body.get("pins"))[:16]
+        if not (designators or nets or pins):
+            raise ValueError("cross-probe 至少需要提供 designators、nets 或 pins 之一")
+
+        item = self.server.enqueue_cross_probe(
+            designators=designators,
+            nets=nets,
+            pins=pins,
+        )
+        self._send_json(HTTPStatus.OK, {"ok": True, "queued": item})
 
 
 def create_ext_server(
