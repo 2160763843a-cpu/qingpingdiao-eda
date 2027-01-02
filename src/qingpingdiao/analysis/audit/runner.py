@@ -42,7 +42,7 @@ from qingpingdiao.eda.epcb2_parser import PcbParasiticModel, find_project_pcb, p
 from qingpingdiao.eda.eprj3_parser import parse_eprj3_project, parse_esch2_sheet
 from qingpingdiao.eda.models import SchematicModel
 from qingpingdiao.spice.models import resolve_models
-from qingpingdiao.spice.runner import NgspiceRunner
+from qingpingdiao.spice.runner import NgspiceRunner, export_subcircuit_cir
 from qingpingdiao.spice.schemas import ModelResolutionReport, SimulationRequest, SimulationResult
 from qingpingdiao.spice.subcircuit import extract_analog_subcircuit
 
@@ -154,6 +154,45 @@ def _translate_ngspice_error_zh(raw_error: str | None) -> str:
 def _append_degradation_note(degradation_notes: list[str] | None, note: str) -> None:
     if degradation_notes is not None and note and note not in degradation_notes:
         degradation_notes.append(note)
+
+
+def _export_module_cir_safe(
+    sub_sch: SchematicModel,
+    resolved: ModelResolutionReport,
+    module_name: str,
+    runner: NgspiceRunner,
+    *,
+    op_req: SimulationRequest,
+    ac_req: SimulationRequest | None = None,
+    ac_ok: bool = False,
+) -> str:
+    """Build a clean standalone `.cir` netlist for an audited module without raising."""
+    try:
+        if ac_req is not None and ac_ok:
+            return export_subcircuit_cir(
+                sub_sch,
+                analysis_type="ac",
+                resolved=resolved,
+                stimuli=ac_req.stimuli,
+                target_nodes=ac_req.probe_nodes,
+                module_name=module_name,
+                ac_points_per_dec=ac_req.ac_points_per_dec,
+                ac_fstart=ac_req.ac_fstart,
+                ac_fstop=ac_req.ac_fstop,
+                runner=runner,
+            )
+        return export_subcircuit_cir(
+            sub_sch,
+            analysis_type="op",
+            resolved=resolved,
+            stimuli=op_req.stimuli,
+            target_nodes=op_req.probe_nodes,
+            module_name=module_name,
+            runner=runner,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("子电路 %r 独立 .cir 网表导出失败，已跳过: %s", module_name, exc)
+        return ""
 
 
 def _render_module_svg_safe(
@@ -307,6 +346,17 @@ def _audit_single_module(
                 project_path, module, kind="sim", node=out_net, sim_type="op"
             ),
         )
+        failed_cir = (
+            _export_module_cir_safe(
+                sub_sch,
+                resolved,
+                module.name,
+                runner,
+                op_req=op_req,
+            )
+            if op_res.netlist.strip()
+            else ""
+        )
         return ModuleAuditResult(
             module=module,
             status="SIM_SKIPPED",
@@ -320,6 +370,7 @@ def _audit_single_module(
                 if render_svg
                 else ""
             ),
+            netlist_cir=failed_cir,
         )
 
     risks: list[AuditRisk] = []
@@ -417,6 +468,20 @@ def _audit_single_module(
         else "PASS"
     )
 
+    netlist_cir = (
+        _export_module_cir_safe(
+            sub_sch,
+            resolved,
+            module.name,
+            runner,
+            op_req=op_req,
+            ac_req=ac_req,
+            ac_ok=bool(ac_res is not None and ac_res.ok),
+        )
+        if op_res.netlist.strip() or (ac_res is not None and ac_res.netlist.strip())
+        else ""
+    )
+
     return ModuleAuditResult(
         module=module,
         status=status,
@@ -428,6 +493,7 @@ def _audit_single_module(
         eva_max_drift_pct=eva_max_drift_pct,
         risks=risks,
         svg_topology=svg_str,
+        netlist_cir=netlist_cir,
     )
 
 

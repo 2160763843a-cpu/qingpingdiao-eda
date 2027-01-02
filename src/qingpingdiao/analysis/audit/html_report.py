@@ -199,9 +199,14 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
             f"<tr><td>{_badge('PASS')}</td><td colspan='4'>已仿真子模块与整板静态检查均未发现电气风险或 ERC 缺陷。</td></tr>"
         )
 
+    is_snap, display_name, friendly_source = _format_snapshot_display(
+        report.project_name, report.project_path
+    )
+    cir_stem = re.sub(r"[^A-Za-z0-9_.-]+", "_", (display_name or "subcircuit").strip()).strip("_") or "subcircuit"
+
     # Module cards
     module_cards: list[str] = []
-    for m_res in report.modules:
+    for mod_idx, m_res in enumerate(report.modules, start=1):
         mod = m_res.module
         status_badge = _badge(
             "PASS" if m_res.status == "PASS" else ("INFO" if m_res.status == "SIM_SKIPPED" else "HIGH")
@@ -229,6 +234,25 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
             if m_res.svg_topology
             else ""
         )
+        cir_text = m_res.netlist_cir.strip()
+        if cir_text:
+            cir_dom_id = f"qpd-cir-{mod_idx}"
+            mod_slug = re.sub(r"[^A-Za-z0-9_.-]+", "_", mod.module_id.strip()).strip("_") or f"M{mod_idx}"
+            cir_filename = f"{cir_stem}_{mod_slug}.cir"
+            cir_block = (
+                f'<details class="cir-box">'
+                f'<summary>子电路 SPICE 网表（可直接导入嘉立创EDA官方「NGspice 仿真」插件）</summary>'
+                f'<div class="cir-actions">'
+                f'<button type="button" class="cir-btn" data-cir-copy="{cir_dom_id}">复制子电路 .cir</button>'
+                f'<button type="button" class="cir-btn cir-btn-dl" data-cir-download="{cir_dom_id}" '
+                f'data-cir-filename="{esc(cir_filename)}">下载 .cir</button>'
+                f'<span class="cir-status" id="{cir_dom_id}-status" aria-live="polite"></span>'
+                f"</div>"
+                f'<pre class="cir-code" id="{cir_dom_id}">{esc(m_res.netlist_cir)}</pre>'
+                f"</details>"
+            )
+        else:
+            cir_block = ""
         skip_block = (
             f'<p class="warn-note">跳过仿真 (SIM_SKIPPED)：{esc(m_res.sim_skip_reason)}</p>'
             if m_res.status == "SIM_SKIPPED"
@@ -261,6 +285,7 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
                 </div>
               </div>
               {svg_block}
+              {cir_block}
             </div>
             """
         )
@@ -328,9 +353,6 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
 
     modules_sec_num = "3" if report.topology_guidance else "2"
 
-    is_snap, display_name, friendly_source = _format_snapshot_display(
-        report.project_name, report.project_path
-    )
     if is_snap:
         header_meta_html = (
             f"工程名称：<strong>{esc(display_name)}</strong> · 工程来源：{esc(friendly_source)}"
@@ -381,6 +403,15 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
   .grid-2 {{ display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:16px; }}
   ul.kv {{ margin:0; padding-left:18px; font-size:13px; }}
   .svg-box {{ margin-top:14px; background:#0b1220; border:1px solid var(--border); border-radius:8px; padding:10px; overflow-x:auto; }}
+  .cir-box {{ margin-top:12px; background:#0b1220; border:1px solid var(--border); border-radius:8px; padding:10px 12px; }}
+  .cir-box summary {{ cursor:pointer; font-size:13px; font-weight:600; color:var(--accent); user-select:none; }}
+  .cir-actions {{ display:flex; align-items:center; flex-wrap:wrap; gap:8px; margin:10px 0 8px 0; }}
+  .cir-btn {{ background:#1e3a5f; color:#e0f2fe; border:1px solid #0284c7; border-radius:6px; padding:5px 11px; font-size:12px; font-weight:600; cursor:pointer; }}
+  .cir-btn:hover {{ background:#0369a1; }}
+  .cir-btn-dl {{ background:#14532d; color:#dcfce7; border-color:#16a34a; }}
+  .cir-btn-dl:hover {{ background:#15803d; }}
+  .cir-status {{ font-size:12px; color:#86efac; }}
+  .cir-code {{ margin:0; padding:10px; background:#020617; border:1px solid #1e293b; border-radius:6px; font-family:ui-monospace,SFMono-Regular,Consolas,monospace; font-size:12px; line-height:1.45; color:#cbd5e1; max-height:280px; overflow:auto; white-space:pre; }}
   .warn-note {{ background:#1e3a8a; color:#bfdbfe; padding:8px 12px; border-radius:8px; font-size:13px; }}
   footer {{ margin-top:32px; padding-top:14px; border-top:1px solid var(--border); font-size:12px; color:var(--muted); }}
 </style>
@@ -432,6 +463,66 @@ def render_board_audit_html(report: BoardAuditReport) -> str:
     由 清平调 (QingPingDiao) 离线生成 · 100% 真实嘉立创EDA工程解析 + ngspice-47 物理仿真（零预设/模拟结果）。
   </footer>
 </div>
+<script>
+(function () {{
+  function setStatus(id, msg) {{
+    var el = document.getElementById(id + "-status");
+    if (!el) return;
+    el.textContent = msg;
+    window.clearTimeout(el._qpdTimer);
+    el._qpdTimer = window.setTimeout(function () {{ el.textContent = ""; }}, 2600);
+  }}
+  function fallbackCopy(text) {{
+    var ta = document.createElement("textarea");
+    ta.value = text;
+    ta.setAttribute("readonly", "");
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    var ok = false;
+    try {{ ok = document.execCommand("copy"); }} catch (e) {{ ok = false; }}
+    document.body.removeChild(ta);
+    return ok;
+  }}
+  document.addEventListener("click", function (ev) {{
+    var copyBtn = ev.target.closest("[data-cir-copy]");
+    if (copyBtn) {{
+      var cid = copyBtn.getAttribute("data-cir-copy");
+      var pre = document.getElementById(cid);
+      if (!pre) return;
+      var text = pre.textContent || "";
+      if (navigator.clipboard && navigator.clipboard.writeText) {{
+        navigator.clipboard.writeText(text).then(function () {{
+          setStatus(cid, "已复制 .cir 网表");
+        }}).catch(function () {{
+          setStatus(cid, fallbackCopy(text) ? "已复制 .cir 网表" : "复制失败，请手动全选复制");
+        }});
+      }} else {{
+        setStatus(cid, fallbackCopy(text) ? "已复制 .cir 网表" : "复制失败，请手动全选复制");
+      }}
+      return;
+    }}
+    var dlBtn = ev.target.closest("[data-cir-download]");
+    if (dlBtn) {{
+      var did = dlBtn.getAttribute("data-cir-download");
+      var preDl = document.getElementById(did);
+      if (!preDl) return;
+      var fname = dlBtn.getAttribute("data-cir-filename") || "subcircuit.cir";
+      var blob = new Blob([preDl.textContent || ""], {{ type: "text/plain;charset=utf-8" }});
+      var url = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = url;
+      a.download = fname;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      window.setTimeout(function () {{ URL.revokeObjectURL(url); }}, 1000);
+      setStatus(did, "已下载 " + fname);
+    }}
+  }});
+}})();
+</script>
 </body>
 </html>
 """

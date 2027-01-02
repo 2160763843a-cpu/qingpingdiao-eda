@@ -1,6 +1,7 @@
-"""Core CLI commands: version, doctor, inspect, setup-ngspice, sim."""
+"""Core CLI commands: version, doctor, inspect, setup-ngspice, sim, export-cir."""
 from __future__ import annotations
 
+import re
 from pathlib import Path
 from typing import Annotated
 
@@ -11,6 +12,7 @@ from qingpingdiao import __version__
 from qingpingdiao.cli.common import (
     _build_default_ac_stimuli,
     _load_schematic_with_subcircuit,
+    _parse_csv_options,
     _probe_version,
     console,
 )
@@ -25,6 +27,10 @@ from qingpingdiao.spice import (
     provision_ngspice,
     resolve_models,
 )
+from qingpingdiao.spice.runner import _SKIPPED_UNPARSED_RE, export_subcircuit_cir
+from qingpingdiao.spice.subcircuit import extract_analog_subcircuit
+
+_ANALYSIS_LINE_RE = re.compile(r"^\s*\.(?:ac|tran|op|dc)\b.*$", re.IGNORECASE | re.MULTILINE)
 
 
 def version() -> None:
@@ -308,3 +314,138 @@ def sim(
 
     if not result.ok:
         raise typer.Exit(code=1)
+
+
+def export_cir(
+    path: Annotated[Path, typer.Argument(help="工程目录、.epro2、.epru、.eprj3 或 .esch2 文件路径")],
+    out: Annotated[
+        Path | None,
+        typer.Option("--out", "-o", help="导出 .cir 文件路径（默认 <project_stem>_subcircuit.cir）"),
+    ] = None,
+    stdout: Annotated[
+        bool,
+        typer.Option("--stdout", help="直接将标准 .cir 网表输出到标准输出（不写文件，不打印附加摘要）"),
+    ] = False,
+    seed: Annotated[
+        list[str] | None,
+        typer.Option("--seed", help="子电路提取种子器件位号（可多次指定或逗号分隔，例如 --seed U1,R1）"),
+    ] = None,
+    seed_net: Annotated[
+        list[str] | None,
+        typer.Option("--seed-net", help="子电路提取种子网络名（可多次指定或逗号分隔）"),
+    ] = None,
+    hops: Annotated[
+        int,
+        typer.Option("--hops", "--max-hops", min=0, help="子电路 BFS 最大跳数（默认 2，仅在指定种子时生效）"),
+    ] = 2,
+    analysis: Annotated[
+        str,
+        typer.Option("--analysis", "-a", help="分析类型: ac / tran / op / dc"),
+    ] = "ac",
+    target: Annotated[
+        list[str] | None,
+        typer.Option("--target", "-p", help="目标观测节点（写入 .save），可多次指定或逗号分隔"),
+    ] = None,
+    bom: Annotated[
+        Path | None,
+        typer.Option("--bom", help="可选离线 BOM CSV/TSV 文件路径，用于补全缺失器件参数与立创料号"),
+    ] = None,
+    vin_node: Annotated[
+        str,
+        typer.Option("--vin", help="默认激励注入节点（留空则自动推断）"),
+    ] = "",
+    dc_bias: Annotated[
+        float | None,
+        typer.Option("--dc-bias", help="AC 默认激励直流偏置 (V)；留空时单电源运放电路自动设为 1.5V"),
+    ] = None,
+) -> None:
+    """导出标准独立 NGspice 子电路 `.cir` 网表（可直接导入嘉立创EDA专业版官方「NGspice 仿真」插件）。"""
+    import qingpingdiao.cli as cli_pkg
+
+    if not path.exists():
+        console.print(f"[red]路径不存在:[/red] {path.as_posix()}")
+        raise typer.Exit(code=1)
+
+    analysis_norm = analysis.strip().lower()
+    valid_analyses = {"ac", "tran", "op", "dc"}
+    if analysis_norm not in valid_analyses:
+        console.print(
+            f"[red]不支持的分析类型:[/red] {analysis} (支持: {', '.join(sorted(valid_analyses))})"
+        )
+        raise typer.Exit(code=1)
+
+    if stdout:
+        try:
+            model = (
+                cli_pkg.parse_esch2_sheet(path)
+                if path.is_file() and path.suffix.lower() == ".esch2"
+                else cli_pkg.parse_eprj3_project(path)
+            )
+        except (OSError, ValueError) as exc:
+            console.print(f"[red]解析失败:[/red] {exc}")
+            raise typer.Exit(code=1) from exc
+
+        if bom is not None:
+            if not bom.is_file():
+                console.print(f"[red]BOM 文件不存在:[/red] {bom.as_posix()}")
+                raise typer.Exit(code=1)
+            from qingpingdiao.eda.bom_enrichment import enrich_schematic_from_bom_csv
+
+            try:
+                model, _ = enrich_schematic_from_bom_csv(model, bom)
+            except (OSError, ValueError) as exc:
+                console.print(f"[red]BOM 补全失败:[/red] {exc}")
+                raise typer.Exit(code=1) from exc
+
+        seed_des = _parse_csv_options(seed)
+        seed_nets = _parse_csv_options(seed_net)
+        if seed_des or seed_nets:
+            model = extract_analog_subcircuit(
+                model,
+                seed_designators=seed_des or None,
+                seed_nets=seed_nets or None,
+                max_hops=hops,
+            )
+    else:
+        model = _load_schematic_with_subcircuit(
+            path, seed=seed, seed_net=seed_net, max_hops=hops, bom=bom
+        )
+
+    target_nodes = _parse_csv_options(target)
+    typed_analysis: SimulationType = analysis_norm  # type: ignore[assignment]
+    cir_text = export_subcircuit_cir(
+        model,
+        analysis_type=typed_analysis,
+        target_nodes=target_nodes or None,
+        vin_node=vin_node,
+        dc_bias=dc_bias,
+    )
+
+    if stdout:
+        typer.echo(cir_text, nl=False)
+        return
+
+    out_path = out if out is not None else Path(f"{path.stem}_subcircuit.cir")
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(cir_text, encoding="utf-8")
+
+    analysis_match = _ANALYSIS_LINE_RE.search(cir_text)
+    analysis_line = analysis_match.group(0).strip() if analysis_match else f".{analysis_norm}"
+    skipped_unparsed = _SKIPPED_UNPARSED_RE.findall(cir_text)
+
+    summary = Table(title="子电路 SPICE (.cir) 网表导出完成")
+    summary.add_column("项目", style="cyan", no_wrap=True)
+    summary.add_column("值")
+    summary.add_row("输出文件", out_path.as_posix())
+    summary.add_row("器件 / 网络数", f"{len(model.components)} 个器件 / {len(model.nets)} 条网络")
+    summary.add_row("分析指令", f"[green]{analysis_line}[/green]")
+    if skipped_unparsed:
+        summary.add_row(
+            "跳过未解析器件",
+            f"[yellow]{len(skipped_unparsed)} 颗[/yellow] ({', '.join(skipped_unparsed[:6])})",
+        )
+    summary.add_row(
+        "协同提示",
+        "可直接导入嘉立创EDA专业版官方「NGspice 仿真」插件或独立 ngspice 运行。",
+    )
+    console.print(summary)

@@ -45,6 +45,41 @@ _VSOURCE_LINE_RE = re.compile(
     re.IGNORECASE | re.MULTILINE,
 )
 _END_LINE_RE = re.compile(r"^\s*\.end\b", re.IGNORECASE)
+_AC_FREQ_TOKEN_RE = re.compile(
+    r"^([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)([A-Za-z]+)$"
+)
+_SPICE_FREQ_PARSE_RE = re.compile(
+    r"^([+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)([A-Za-z]*)$"
+)
+_AC_DOT_LINE_RE = re.compile(
+    r"^(\s*)(\.ac)\s+(dec|oct|lin)\s+(\S+)\s+(\S+)\s+(\S+)(.*)$",
+    re.IGNORECASE,
+)
+_AC_CTRL_LINE_RE = re.compile(
+    r"^(\s*)(\.?ac)\s+(dec|oct|lin)\s+(\S+)\s+(\S+)\s+(\S+)(.*)$",
+    re.IGNORECASE,
+)
+_DEFAULT_RAIL_VOLTAGES: dict[str, float] = {
+    "VCC": 5.0,
+    "+5V": 5.0,
+    "5V": 5.0,
+    "5V0": 5.0,
+    "VBUS": 5.0,
+    "AVCC": 5.0,
+    "VDD": 3.3,
+    "+3V3": 3.3,
+    "3V3": 3.3,
+    "AVDD": 3.3,
+    "VCC_3V3": 3.3,
+    "+12V": 12.0,
+    "12V": 12.0,
+    "+24V": 24.0,
+    "24V": 24.0,
+    "VEE": -5.0,
+    "-5V": -5.0,
+    "-12V": -12.0,
+    "-15V": -15.0,
+}
 _OP_PRINT_LINE_RE = re.compile(
     r"^\s*([a-zA-Z0-9_@#().\[\]\-]+)\s*=\s*([+-]?\d+(?:\.\d*)?(?:[eE][+-]?\d+)?)\s*$"
 )
@@ -1097,11 +1132,182 @@ def _resolve_dc_sweep_params(
     return None
 
 
+def _spice_freq_to_hz(token: str) -> float | None:
+    """Parse a SPICE frequency token into Hz using strict SPICE scale rules."""
+    cleaned = token.strip()
+    m = _SPICE_FREQ_PARSE_RE.fullmatch(cleaned)
+    if not m:
+        return None
+    try:
+        base = float(m.group(1))
+    except ValueError:
+        return None
+    suf = m.group(2).lower()
+    if not suf or suf == "hz":
+        return base
+    if suf.startswith("meg"):
+        return base * 1e6
+    if suf.startswith("mil"):
+        return base * 25.4e-6
+    scale_map = {
+        "t": 1e12,
+        "g": 1e9,
+        "k": 1e3,
+        "m": 1e-3,
+        "u": 1e-6,
+        "n": 1e-9,
+        "p": 1e-12,
+        "f": 1e-15,
+    }
+    mult = scale_map.get(suf[0])
+    return (base * mult) if mult is not None else base
+
+
+def normalize_ac_frequency_token(token: str) -> str:
+    """Normalize a SPICE `.ac` frequency token to avoid the classic `1M` vs `1Meg` trap.
+
+    In SPICE3/ngspice, scale suffixes are case-insensitive and `M`/`m` means milli (`1e-3`),
+    whereas Mega (`1e6`) MUST be written `Meg`. Engineers frequently write `1M`, `10M`,
+    `1MHz`, or `100mHz` intending MHz, which SPICE silently parses as milli-Hz!
+
+    Deterministic normalization rules:
+    - Case-insensitive `MHz` (e.g. `1MHz`, `10mhz`, `100mHz`) -> `<num>Meg`
+    - Case-insensitive `MegHz` (e.g. `1MegHz`) -> `<num>Meg`
+    - Exact uppercase `M` with numeric value >= 1 (e.g. `1M`, `10M`, `2.5M`) -> `<num>Meg`
+    - Lowercase `m` without `Hz` (e.g. `10m`) is preserved as genuine sub-Hz milli-Hz.
+    - All other valid tokens (`1Meg`, `10k`, `100`, `1e6`, `1G`, etc.) are preserved unchanged.
+    """
+    raw = token.strip()
+    if not raw:
+        return token
+    m = _AC_FREQ_TOKEN_RE.fullmatch(raw)
+    if not m:
+        return raw
+    num_str, suffix = m.group(1), m.group(2)
+    suf_low = suffix.lower()
+    if suf_low in ("mhz", "meghz"):
+        return f"{num_str}Meg"
+    if suffix == "M":
+        try:
+            if float(num_str) >= 1.0:
+                return f"{num_str}Meg"
+        except ValueError:
+            return raw
+    return raw
+
+
+def normalize_netlist_ac_units(netlist: str) -> tuple[str, list[str]]:
+    """Detect and fix `1M` / `MHz` unit traps in `.ac` (and `.control` `ac`) sweep lines.
+
+    In addition to token-level normalization via :func:`normalize_ac_frequency_token`, this
+    line-level guard compares ``fstart`` and ``fstop`` in Hz:
+    - If ``fstop`` uses lowercase ``m`` (e.g. ``.ac dec 100 10 10m``) such that milli-Hz would
+      be <= ``fstart`` while ``Meg`` is > ``fstart``, ``fstop`` is repaired to ``<num>Meg``.
+    - If ``fstart`` uses lowercase ``mHz`` (e.g. ``.ac dec 20 100mHz 100``) where ``Meg``
+      would exceed ``fstop``, ``fstart`` is kept sub-Hz as ``<num>m`` instead of inverting
+      the sweep range.
+    - Genuine sub-Hz start frequencies like ``.ac dec 100 10m 100k`` are preserved unchanged.
+
+    Returns ``(normalized_netlist, warnings)``.
+    """
+    lines = netlist.splitlines()
+    out_lines: list[str] = []
+    warnings: list[str] = []
+    in_control = False
+
+    for line_no, line in enumerate(lines, start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith(("*", ";")):
+            out_lines.append(line)
+            continue
+
+        low = stripped.lower()
+        if low.startswith(".control"):
+            in_control = True
+            out_lines.append(line)
+            continue
+        if low.startswith(".endc"):
+            in_control = False
+            out_lines.append(line)
+            continue
+
+        pattern = _AC_CTRL_LINE_RE if in_control else _AC_DOT_LINE_RE
+        match = pattern.match(line)
+        if not match:
+            out_lines.append(line)
+            continue
+
+        indent, cmd, sweep_type, pts, orig_start, orig_stop, tail = match.groups()
+
+        # Normalize fstop first so fstart can be range-checked against resolved fstop
+        new_stop = normalize_ac_frequency_token(orig_stop)
+        if new_stop != orig_stop:
+            warnings.append(
+                f"Line {line_no}: normalized AC fstop '{orig_stop}' -> '{new_stop}' "
+                "(SPICE treats 'M'/'MHz' as milli 1e-3 Hz, not Mega 1e6 Hz)"
+            )
+        else:
+            # Catch lowercase 'm' fstop inverted below fstart (e.g. `.ac dec 100 10 10m`)
+            m_stop = _AC_FREQ_TOKEN_RE.fullmatch(orig_stop)
+            if m_stop and m_stop.group(2) == "m":
+                start_hz_est = _spice_freq_to_hz(normalize_ac_frequency_token(orig_start))
+                stop_milli_hz = _spice_freq_to_hz(orig_stop)
+                stop_meg_hz = _spice_freq_to_hz(f"{m_stop.group(1)}Meg")
+                if (
+                    start_hz_est is not None
+                    and stop_milli_hz is not None
+                    and stop_meg_hz is not None
+                    and stop_milli_hz <= start_hz_est < stop_meg_hz
+                ):
+                    new_stop = f"{m_stop.group(1)}Meg"
+                    warnings.append(
+                        f"Line {line_no}: normalized AC fstop '{orig_stop}' -> '{new_stop}' "
+                        "(lowercase 'm' would place fstop <= fstart in SPICE)"
+                    )
+
+        fstop_hz = _spice_freq_to_hz(new_stop)
+        cand_start = normalize_ac_frequency_token(orig_start)
+        new_start = cand_start
+
+        # Guard sub-Hz lowercase `mHz` start frequency (e.g. `.ac dec 20 100mHz 100`)
+        m_start = _AC_FREQ_TOKEN_RE.fullmatch(orig_start)
+        if (
+            m_start
+            and m_start.group(2).startswith("m")
+            and m_start.group(2).lower() == "mhz"
+            and fstop_hz is not None
+        ):
+            cand_hz = _spice_freq_to_hz(cand_start)
+            milli_hz = _spice_freq_to_hz(f"{m_start.group(1)}m")
+            if (
+                cand_hz is not None
+                and milli_hz is not None
+                and cand_hz > fstop_hz
+                and milli_hz <= fstop_hz
+            ):
+                new_start = f"{m_start.group(1)}m"
+                warnings.append(
+                    f"Line {line_no}: normalized sub-Hz AC fstart '{orig_start}' -> '{new_start}' "
+                    f"(kept milli-Hz to stay <= fstop '{new_stop}')"
+                )
+        if new_start != orig_start and new_start == cand_start:
+            warnings.append(
+                f"Line {line_no}: normalized AC fstart '{orig_start}' -> '{new_start}' "
+                "(SPICE treats 'M'/'MHz' as milli 1e-3 Hz, not Mega 1e6 Hz)"
+            )
+
+        out_lines.append(f"{indent}{cmd} {sweep_type} {pts} {new_start} {new_stop}{tail}")
+
+    trailing_newline = "\n" if netlist.endswith("\n") else ""
+    return "\n".join(out_lines) + trailing_newline, warnings
+
+
 def _ensure_control_block(netlist: str, request: SimulationRequest) -> tuple[str, str | None]:
     """Ensure a netlist has a ``.control`` block so ngspice writes parseable output.
 
     Returns ``(prepared_netlist, expected_wrdata_filename_or_None)``.
     """
+    netlist, _ = normalize_netlist_ac_units(netlist)
     if _CONTROL_BLOCK_RE.search(netlist):
         wr_match = _WRDATA_FILE_RE.search(netlist)
         return netlist, (wr_match.group(1) if wr_match else None)
@@ -1859,3 +2065,301 @@ class NgspiceRunner:
             raw_stdout=nominal_res.raw_stdout,
             error=first_error,
         )
+
+
+def _infer_export_stimuli(
+    schematic: SchematicModel,
+    resolved: ModelResolutionReport,
+    analysis_type: SimulationType,
+    *,
+    vin_node: str = "",
+    target_nodes: list[str] | None = None,
+    dc_bias: float | None = None,
+) -> list[StimulusSpec]:
+    """Infer clean standalone stimuli when none are provided to :func:`export_subcircuit_cir`."""
+    target_set = {_sanitize_node(n).upper() for n in (target_nodes or []) if _sanitize_node(n) != "0"}
+
+    in_node = _sanitize_node(vin_node) if vin_node.strip() else ""
+    in_net_upper = vin_node.strip().upper()
+    if in_node == "0":
+        in_node = ""
+
+    if not in_node:
+        for net_name, net_obj in schematic.nets.items():
+            if net_obj.is_ground:
+                continue
+            cand = _sanitize_node(net_obj.spice_node)
+            if cand != "0" and cand.upper() not in target_set and net_name.strip().upper() in {
+                "VIN",
+                "IN",
+                "V_IN",
+                "SIG_IN",
+                "AUDIO_IN",
+            }:
+                in_node = cand
+                in_net_upper = net_name.strip().upper()
+                break
+
+    if not in_node:
+        for net_name, net_obj in schematic.nets.items():
+            if net_obj.is_ground:
+                continue
+            cand = _sanitize_node(net_obj.spice_node)
+            up = net_name.strip().upper()
+            if cand != "0" and cand.upper() not in target_set and up in _DEFAULT_RAIL_VOLTAGES:
+                in_node = cand
+                in_net_upper = up
+                break
+
+    if not in_node:
+        for net_name, net_obj in schematic.nets.items():
+            if net_obj.is_ground:
+                continue
+            cand = _sanitize_node(net_obj.spice_node)
+            if cand != "0" and cand.upper() not in target_set:
+                in_node = cand
+                in_net_upper = net_name.strip().upper()
+                break
+
+    if not in_node:
+        for net_name, net_obj in schematic.nets.items():
+            if net_obj.is_ground:
+                continue
+            cand = _sanitize_node(net_obj.spice_node)
+            if cand != "0":
+                in_node = cand
+                in_net_upper = net_name.strip().upper()
+                break
+
+    stimuli: list[StimulusSpec] = []
+    if not in_node:
+        return stimuli
+
+    has_opamp = any(m.part_type == "opamp" for m in resolved.models)
+    has_active_ic = any(
+        m.part_type in {"opamp", "regulator", "ic", "bjt", "mosfet"} for m in resolved.models
+    )
+
+    if analysis_type == "ac":
+        if dc_bias is not None:
+            inferred_dc = float(dc_bias)
+        elif has_opamp and in_net_upper not in {"VCC", "VDD", "VBUS", "AVCC", "AVDD"}:
+            neg_rail_names = {"VEE", "VSS", "AVEE", "AVSS", "VN", "VNEG"}
+            has_neg_rail = any(
+                not net.is_ground
+                and (name.strip().upper() in neg_rail_names or name.strip().startswith("-"))
+                for name, net in schematic.nets.items()
+            )
+            inferred_dc = 0.0 if has_neg_rail else 1.5
+        else:
+            inferred_dc = 0.0
+        ac_params: dict[str, float | str] = {"mag": 1.0}
+        if inferred_dc != 0.0:
+            ac_params["dc"] = inferred_dc
+        stimuli.append(
+            StimulusSpec(name="V1", node_pos=in_node, node_neg="0", kind="ac", params=ac_params)
+        )
+    elif analysis_type == "tran":
+        stimuli.append(
+            StimulusSpec(
+                name="V1",
+                node_pos=in_node,
+                node_neg="0",
+                kind="pulse",
+                params={
+                    "v1": 0,
+                    "v2": 3.3,
+                    "td": 0,
+                    "tr": "1n",
+                    "tf": "1n",
+                    "pw": "5m",
+                    "per": "10m",
+                },
+            )
+        )
+    else:
+        dc_default = _DEFAULT_RAIL_VOLTAGES.get(in_net_upper, 3.3)
+        stimuli.append(
+            StimulusSpec(
+                name="V1", node_pos=in_node, node_neg="0", kind="dc", params={"dc": dc_default}
+            )
+        )
+
+    if has_active_ic:
+        used_nodes = {in_node.upper()}
+        rail_idx = 0
+        for net_name, net_obj in schematic.nets.items():
+            if net_obj.is_ground:
+                continue
+            upper = net_name.strip().upper()
+            spice_node = _sanitize_node(net_obj.spice_node)
+            if spice_node == "0" or spice_node.upper() in used_nodes:
+                continue
+            if upper in _DEFAULT_RAIL_VOLTAGES:
+                rail_idx += 1
+                used_nodes.add(spice_node.upper())
+                stimuli.append(
+                    StimulusSpec(
+                        name=f"VSUP{rail_idx}",
+                        node_pos=spice_node,
+                        node_neg="0",
+                        kind="dc",
+                        params={"dc": _DEFAULT_RAIL_VOLTAGES[upper]},
+                    )
+                )
+
+    return stimuli
+
+
+def _format_ac_bound_token(val: float | str) -> str:
+    """Format an AC start/stop frequency value as a SPICE-safe token (e.g. `1Meg`, `10`)."""
+    if isinstance(val, str):
+        return normalize_ac_frequency_token(val)
+    return format_spice_value(float(val))
+
+
+def _strip_runner_control_for_standalone(raw_netlist: str) -> list[str]:
+    """Strip runner-internal `.control` / `wrdata` / `.end` lines from a built netlist."""
+    body: list[str] = []
+    in_control = False
+    for idx, line in enumerate(raw_netlist.splitlines()):
+        stripped = line.strip()
+        low = stripped.lower()
+        if idx == 0 and stripped.startswith("* QingPingDiao SPICE netlist"):
+            continue
+        if low.startswith(".control"):
+            in_control = True
+            continue
+        if low.startswith(".endc"):
+            in_control = False
+            continue
+        if in_control:
+            continue
+        if _END_LINE_RE.match(line) or _WRDATA_FILE_RE.match(line):
+            continue
+        body.append(line)
+    return body
+
+
+def export_subcircuit_cir(
+    schematic: SchematicModel,
+    analysis_type: SimulationType = "ac",
+    *,
+    resolved: ModelResolutionReport | None = None,
+    stimuli: list[StimulusSpec] | None = None,
+    target_nodes: list[str] | None = None,
+    module_name: str | None = None,
+    param_overrides: dict[str, str] | None = None,
+    include_parasitics: bool = True,
+    ac_points_per_dec: int = 100,
+    ac_fstart: float | str = 10.0,
+    ac_fstop: float | str = 1e6,
+    tran_step: str = "1u",
+    tran_stop: str = "5m",
+    vin_node: str = "",
+    dc_bias: float | None = None,
+    runner: NgspiceRunner | None = None,
+) -> str:
+    """Export a clean, self-contained standard NGspice `.cir` netlist for a schematic/subcircuit.
+
+    Reuses :meth:`NgspiceRunner.build_netlist` without duplicating netlist generation, strips
+    runner-only `.control` / `wrdata` file-path directives, emits standard `.ac`/`.tran`/`.op`/`.dc`
+    + `.save` cards, and applies :func:`normalize_netlist_ac_units` to prevent `1M` vs `1Meg` bugs.
+    The resulting `.cir` can be imported directly into JLCEDA Pro's official ``NGspice 仿真`` plugin
+    or executed in standalone ``ngspice``.
+    """
+    from qingpingdiao.spice.models import resolve_models
+
+    norm_analysis = analysis_type.strip().lower()
+    if norm_analysis not in ("ac", "tran", "op", "dc", "temp_sweep", "monte_carlo"):
+        raise ValueError(
+            f"Unsupported analysis_type: {analysis_type!r} (expected one of: ac, tran, op, dc)"
+        )
+
+    eff_resolved = resolved if resolved is not None else resolve_models(schematic)
+    typed_analysis: SimulationType = norm_analysis  # type: ignore[assignment]
+
+    clean_targets: list[str] = []
+    if target_nodes:
+        for node in target_nodes:
+            san = _sanitize_node(node)
+            if san != "0" and san not in clean_targets:
+                clean_targets.append(san)
+
+    eff_stimuli = (
+        list(stimuli)
+        if stimuli is not None
+        else _infer_export_stimuli(
+            schematic,
+            eff_resolved,
+            typed_analysis,
+            vin_node=vin_node,
+            target_nodes=clean_targets,
+            dc_bias=dc_bias,
+        )
+    )
+
+    fstart_float = float(ac_fstart) if isinstance(ac_fstart, (int, float)) else 10.0
+    fstop_float = float(ac_fstop) if isinstance(ac_fstop, (int, float)) else 1e6
+    req = SimulationRequest(
+        sim_type=typed_analysis,
+        stimuli=eff_stimuli,
+        probe_nodes=clean_targets,
+        tran_step=tran_step,
+        tran_stop=tran_stop,
+        ac_points_per_dec=ac_points_per_dec,
+        ac_fstart=fstart_float,
+        ac_fstop=fstop_float,
+        include_parasitics=include_parasitics,
+    )
+
+    eff_runner = runner if runner is not None else NgspiceRunner()
+    raw_netlist = eff_runner.build_netlist(
+        schematic,
+        eff_resolved,
+        req,
+        param_overrides=param_overrides,
+    )
+    body_lines = _strip_runner_control_for_standalone(raw_netlist)
+
+    save_nodes = list(clean_targets)
+    if not save_nodes:
+        for net in schematic.nets.values():
+            if not net.is_ground:
+                san = _sanitize_node(net.spice_node)
+                if san != "0" and san not in save_nodes:
+                    save_nodes.append(san)
+
+    base_type = _infer_base_sim_type(req)
+    analysis_lines: list[str] = ["* --- Analysis & Probes ---"]
+    if save_nodes:
+        save_expr = " ".join(f"v({n})" for n in save_nodes)
+        analysis_lines.append(f".save {save_expr}")
+
+    if base_type == "ac":
+        fstart_tok = _format_ac_bound_token(ac_fstart)
+        fstop_tok = _format_ac_bound_token(ac_fstop)
+        analysis_lines.append(f".ac dec {ac_points_per_dec} {fstart_tok} {fstop_tok}")
+    elif base_type == "tran":
+        analysis_lines.append(f".tran {tran_step} {tran_stop}")
+    elif base_type == "dc":
+        dc_params = _resolve_dc_sweep_params(req, netlist=raw_netlist)
+        if dc_params is not None:
+            dc_src, dc_start, dc_stop, dc_step = dc_params
+            analysis_lines.append(f".dc {dc_src} {dc_start:g} {dc_stop:g} {dc_step:g}")
+        else:
+            analysis_lines.append(".op")
+    else:
+        analysis_lines.append(".op")
+
+    label = module_name or schematic.project_name or "QingPingDiao_Subcircuit"
+    header_lines = [
+        f"* QingPingDiao Standalone Subcircuit Netlist - {label}",
+        f"* Analysis: {base_type.upper()} | Components: {len(schematic.components)} | Nets: {len(schematic.nets)}",
+        '* Usage: Import directly into JLCEDA Pro official "NGspice 仿真" plugin or standalone ngspice.',
+        "* Note: SPICE AC frequency units normalized (1Meg = 1e6 Hz; avoids classic 1M = 1mHz trap).",
+    ]
+
+    assembled = "\n".join([*header_lines, *body_lines, *analysis_lines, ".end"]) + "\n"
+    normalized, _ = normalize_netlist_ac_units(assembled)
+    return normalized

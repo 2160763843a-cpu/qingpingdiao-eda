@@ -23,6 +23,7 @@ from qingpingdiao.cli.common import (
 )
 from qingpingdiao.cli.core_cmds import (
     doctor,
+    export_cir,
     inspect,
     setup_ngspice,
     sim,
@@ -66,6 +67,7 @@ app.command()(doctor)
 app.command()(inspect)
 app.command(name="setup-ngspice")(setup_ngspice)
 app.command()(sim)
+app.command(name="export-cir")(export_cir)
 app.command()(tune)
 app.command()(run)
 app.command()(bench)
@@ -109,6 +111,7 @@ __all__ = [
     "detect_eda_cli",
     "diff_cmd",
     "doctor",
+    "export_cir",
     "fw_cal_cmd",
     "inspect",
     "main",

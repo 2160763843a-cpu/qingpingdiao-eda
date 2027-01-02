@@ -65,6 +65,7 @@ class ModuleAuditResult(BaseModel):
     eva_max_drift_pct: float | None = None
     risks: list[AuditRisk] = Field(default_factory=list)
     svg_topology: str = ""
+    netlist_cir: str = ""
 
 
 class TopologyGuidanceItem(BaseModel):
