@@ -27,10 +27,12 @@ const BRIDGE_BASE_URL = 'http://127.0.0.1:49630';
 const MIN_BACKEND_VERSION = '1.2.9';
 const REPO_GUIDE_URL = 'https://github.com/2160763843a-cpu/qingpingdiao-eda';
 const CROSS_PROBE_TIMER_ID = 'qpd_cross_probe_poll';
+const STARTUP_PREFLIGHT_TIMEOUT_MS = 4000;
 
 let cachedAuthToken = null;
 let crossProbeTimerActive = false;
 let crossProbeBusy = false;
+let hasWarnedVersion = false;
 
 function appendAuthToken(url) {
   if (!cachedAuthToken || /[?&]token=/.test(url)) {
@@ -55,6 +57,38 @@ function showToast(message, level = 'info', durationSec = 4) {
   if (typeof eda !== 'undefined' && eda && eda.sys_Message && eda.sys_Message.showToastMessage) {
     eda.sys_Message.showToastMessage(message, level, durationSec);
   }
+}
+
+function warnIfVersionOlder(version) {
+  if (!hasWarnedVersion && version && isVersionOlder(version, MIN_BACKEND_VERSION)) {
+    hasWarnedVersion = true;
+    showToast(
+      `检测到本地后端版本 v${version} 低于推荐版本 v${MIN_BACKEND_VERSION}，请运行 pip install -U qingpingdiao（或 git pull && uv sync）并重启 qpd serve-ext。`,
+      'warn',
+      7
+    );
+  }
+}
+
+function withTimeout(promise, timeoutMs) {
+  if (typeof timeoutMs !== 'number' || timeoutMs <= 0 || typeof setTimeout !== 'function') {
+    return promise;
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      reject(new Error(`本地桥接请求超时 (${timeoutMs}ms)`));
+    }, timeoutMs);
+    promise.then(
+      (val) => {
+        clearTimeout(timer);
+        resolve(val);
+      },
+      (err) => {
+        clearTimeout(timer);
+        reject(err);
+      }
+    );
+  });
 }
 
 async function promptInput(title, promptText, defaultValue = '') {
@@ -242,7 +276,7 @@ async function uploadActiveProjectSnapshot(tag = '') {
   return '';
 }
 
-async function requestBridge(endpoint, method = 'GET', payload) {
+async function requestBridge(endpoint, method = 'GET', payload, timeoutMs) {
   let url = `${BRIDGE_BASE_URL}${endpoint}`;
   if (payload && typeof payload === 'object') {
     const qs = Object.entries(payload)
@@ -262,11 +296,18 @@ async function requestBridge(endpoint, method = 'GET', payload) {
 
   // 优先走嘉立创EDA官方请求接口（扩展沙箱内原生 fetch 被禁用）
   if (typeof eda !== 'undefined' && eda && eda.sys_ClientUrl && eda.sys_ClientUrl.request) {
-    const resp = await eda.sys_ClientUrl.request(
-      url,
-      method,
-      method === 'POST' ? bodyStr : undefined,
-      { headers }
+    const reqOptions = { headers };
+    if (typeof timeoutMs === 'number' && timeoutMs > 0) {
+      reqOptions.timeout = timeoutMs;
+    }
+    const resp = await withTimeout(
+      eda.sys_ClientUrl.request(
+        url,
+        method,
+        method === 'POST' ? bodyStr : undefined,
+        reqOptions
+      ),
+      timeoutMs
     );
     if (resp && resp.status === 401) {
       cachedAuthToken = null;
@@ -287,20 +328,43 @@ async function requestBridge(endpoint, method = 'GET', payload) {
   }
 
   if (typeof fetch === 'function') {
-    const resp = await fetch(url, {
-      method,
-      headers,
-      body: method === 'POST' ? bodyStr : undefined,
-    });
-    if (resp.status === 401) {
-      cachedAuthToken = null;
+    let controller;
+    let abortTimer;
+    if (
+      typeof timeoutMs === 'number' &&
+      timeoutMs > 0 &&
+      typeof AbortController === 'function' &&
+      typeof setTimeout === 'function'
+    ) {
+      controller = new AbortController();
+      abortTimer = setTimeout(() => {
+        if (controller) controller.abort();
+      }, timeoutMs);
     }
-    const data = await resp.json();
-    if (!resp.ok && data.ok !== false) {
-      data.ok = false;
-      data.error = data.error || `本地桥接服务返回 HTTP ${resp.status}`;
+    try {
+      const resp = await withTimeout(
+        fetch(url, {
+          method,
+          headers,
+          body: method === 'POST' ? bodyStr : undefined,
+          signal: controller ? controller.signal : undefined,
+        }),
+        timeoutMs
+      );
+      if (resp.status === 401) {
+        cachedAuthToken = null;
+      }
+      const data = await resp.json();
+      if (!resp.ok && data.ok !== false) {
+        data.ok = false;
+        data.error = data.error || `本地桥接服务返回 HTTP ${resp.status}`;
+      }
+      return data;
+    } finally {
+      if (abortTimer !== undefined) {
+        clearTimeout(abortTimer);
+      }
     }
-    return data;
   }
 
   throw new Error('当前环境不支持 HTTP 请求接口');
@@ -313,13 +377,7 @@ async function ensureBridgeReady() {
       showToast('清平调本地桥接状态异常，请检查 qpd serve-ext 终端日志。', 'error', 5);
       return false;
     }
-    if (health.version && isVersionOlder(health.version, MIN_BACKEND_VERSION)) {
-      showToast(
-        `检测到本地后端版本 v${health.version} 低于推荐版本 v${MIN_BACKEND_VERSION}，请运行 pip install -U qingpingdiao（或 git pull && uv sync）并重启 qpd serve-ext。`,
-        'warn',
-        7
-      );
-    }
+    warnIfVersionOlder(health.version);
     if (health.ngspice_ready === false) {
       showToast('已连接清平调服务，但未检测到 ngspice，请运行 qpd setup-ngspice 或重启 qpd serve-ext。', 'warn', 6);
     }
@@ -335,7 +393,7 @@ async function ensureBridgeReady() {
       }
       cachedAuthToken = token;
     }
-    ensureCrossProbeListener();
+    startCrossProbeListener();
     return true;
   } catch {
     showToast(
@@ -441,7 +499,7 @@ async function applyCanvasCrossProbe(item) {
   );
 }
 
-function ensureCrossProbeListener() {
+function startCrossProbeListener() {
   if (
     crossProbeTimerActive ||
     typeof eda === 'undefined' ||
@@ -475,8 +533,27 @@ function ensureCrossProbeListener() {
   }
 }
 
+async function silentStartupPreflight() {
+  try {
+    const health = await requestBridge('/health', 'GET', undefined, STARTUP_PREFLIGHT_TIMEOUT_MS);
+    if (!health || !health.ok) {
+      return;
+    }
+    if (!health.auth_required || cachedAuthToken) {
+      startCrossProbeListener();
+    }
+    warnIfVersionOlder(health.version);
+  } catch {
+    // 本地桥接未启动或不可达时保持完全静默（零弹窗、零报错）
+  }
+}
+
 function activate() {
-  showToast('清平调 AI 电路仿真插件已就绪', 'info', 2);
+  try {
+    void silentStartupPreflight();
+  } catch {
+    // 绝不抛出或阻塞嘉立创EDA启动流程
+  }
 }
 
 async function runBoardAudit() {

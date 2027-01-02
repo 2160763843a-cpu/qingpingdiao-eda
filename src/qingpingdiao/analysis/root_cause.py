@@ -1,12 +1,15 @@
 """Root-cause diagnosis: passive parameter sensitivity ranking and worst-corner hunting."""
 from __future__ import annotations
 
+import logging
 import math
 import random
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
-from qingpingdiao.analysis.metrics import evaluate_targets
+import numpy as np
+
+from qingpingdiao.analysis.metrics import _node_variants, evaluate_targets
 from qingpingdiao.analysis.schemas import (
     CornerResult,
     MetricTarget,
@@ -27,6 +30,8 @@ _PASSIVE_PREFIXES = frozenset({"R", "C", "L"})
 _GROUND_NET_NAMES = frozenset({"0", "gnd", "agnd", "dgnd", "pgnd", "vss", "earth"})
 _LOAD_DESIGNATOR_EXACT = frozenset({"R_LOAD", "RLOAD", "RL"})
 _OUTPUT_NET_PREFIXES = ("vout", "vreg", "vfilt", "v_out", "vload")
+
+logger = logging.getLogger(__name__)
 
 
 def _detect_load_resistors(
@@ -262,18 +267,12 @@ def _corner_sort_key(corner: CornerResult) -> tuple[int, float]:
     return (0 if not corner.passed else 1, -worst_err)
 
 
-def hunt_worst_corners(
+def _collect_passive_nominals(
     schematic: SchematicModel,
     resolved: ModelResolutionReport,
-    base_request: SimulationRequest,
-    targets: list[MetricTarget],
-    runner: NgspiceRunner,
-    *,
     param_overrides: dict[str, str] | None = None,
-    sensitivity: list[SensitivityItem] | None = None,
-) -> list[CornerResult]:
-    """Evaluate temperature, tolerance/EVA, and load corners; sort failing corners first."""
-    results: list[CornerResult] = []
+) -> tuple[list[tuple[str, float]], dict[str, str]]:
+    """Collect perturbable passive ``(designator, nominal_value)`` pairs and resolved prefixes."""
     base_ov = {k.upper(): v for k, v in (param_overrides or {}).items()}
     resolved_prefix = {
         m.designator.upper(): m.spice_prefix
@@ -288,22 +287,94 @@ def hunt_worst_corners(
     passives: list[tuple[str, float]] = []
     for comp in schematic.components:
         pkind = _passive_prefix(comp, resolved_prefix)
-        if pkind is not None:
-            ov_raw = base_ov.get(comp.designator.upper())
-            nom: float | None = None
-            if ov_raw:
-                try:
-                    nom = parse_engineering_value(ov_raw)
-                except ValueError:
-                    nom = None
-            if nom is None:
-                nom = _component_nominal_value(
-                    comp,
-                    resolved_model_names.get(comp.designator.upper()),
-                    passive_kind=pkind,
-                )
-            if nom is not None:
-                passives.append((comp.designator, nom))
+        if pkind is None:
+            continue
+        ov_raw = base_ov.get(comp.designator.upper())
+        nom: float | None = None
+        if ov_raw:
+            try:
+                nom = parse_engineering_value(ov_raw)
+            except ValueError:
+                nom = None
+        if nom is None:
+            nom = _component_nominal_value(
+                comp,
+                resolved_model_names.get(comp.designator.upper()),
+                passive_kind=pkind,
+            )
+        if nom is not None:
+            passives.append((comp.designator, nom))
+    return passives, resolved_prefix
+
+
+def _build_eva_corner_overrides(
+    passives: list[tuple[str, float]],
+    *,
+    sensitivity: list[SensitivityItem] | None = None,
+    tol: float = 0.05,
+    max_top: int = 6,
+    fallback_uniform: bool = False,
+) -> dict[str, dict[str, str]]:
+    """Build ``EVA_Worst_Low`` and ``EVA_Worst_High`` parameter override dicts.
+
+    When non-zero ``sensitivity`` items are provided, opposite-sign sensitivities are pushed
+    in opposing directions so resistor ratios (e.g. Rf/Rin) do not cancel out. Resistors use
+    ``min(tol, 0.01)`` to reflect realistic 1% precision SMD tolerance.
+    """
+    eff_tol = tol if tol > 0 else 0.05
+    passive_map_up = {des.upper(): (des, nom) for des, nom in passives}
+    sens_nonzero = [s for s in (sensitivity or []) if abs(s.impact_delta) > 1e-9]
+
+    eva_corners: dict[str, dict[str, str]] = {}
+    if sens_nonzero:
+        top_sens = sens_nonzero[: max(1, int(max_top))]
+        for label, direction in (("EVA_Worst_Low", -1.0), ("EVA_Worst_High", 1.0)):
+            eva_ov: dict[str, str] = {}
+            for s in top_sens:
+                entry = passive_map_up.get(s.designator.strip().upper())
+                if entry is None:
+                    continue
+                des, nom = entry
+                sign = 1.0 if s.impact_delta >= 0 else -1.0
+                # Use 1% resistor tolerance for realistic precision SMD EVA
+                step = min(eff_tol, 0.01) if des.upper().startswith("R") else eff_tol
+                scale = 1.0 + direction * sign * step
+                eva_ov[des] = format_spice_value(max(nom * scale, 1e-18))
+            if eva_ov:
+                eva_corners[label] = eva_ov
+        if eva_corners:
+            return eva_corners
+
+    if fallback_uniform and passives:
+        for label, direction in (("EVA_Worst_Low", -1.0), ("EVA_Worst_High", 1.0)):
+            eva_ov = {}
+            for des, nom in passives:
+                step = min(eff_tol, 0.01) if des.upper().startswith("R") else eff_tol
+                scale = 1.0 + direction * step
+                eva_ov[des] = format_spice_value(max(nom * scale, 1e-18))
+            if eva_ov:
+                eva_corners[label] = eva_ov
+
+    return eva_corners
+
+
+def hunt_worst_corners(
+    schematic: SchematicModel,
+    resolved: ModelResolutionReport,
+    base_request: SimulationRequest,
+    targets: list[MetricTarget],
+    runner: NgspiceRunner,
+    *,
+    param_overrides: dict[str, str] | None = None,
+    sensitivity: list[SensitivityItem] | None = None,
+) -> list[CornerResult]:
+    """Evaluate temperature, tolerance/EVA, and load corners; sort failing corners first."""
+    results: list[CornerResult] = []
+    passives, resolved_prefix = _collect_passive_nominals(
+        schematic,
+        resolved,
+        param_overrides=param_overrides,
+    )
 
     def _run_corner(
         corner_name: str,
@@ -389,23 +460,15 @@ def hunt_worst_corners(
         tol = base_request.mc_tolerance if base_request.mc_tolerance > 0 else 0.05
         # Sensitivity-guided Extreme Value Analysis (EVA): oppose +sens and -sens directions
         # so resistor ratios (Rf/Rin) do not artificially cancel out.
-        sens_nonzero = [s for s in (sensitivity or []) if abs(s.impact_delta) > 1e-9]
-        passive_map = {des: nom for des, nom in passives}
-        if sens_nonzero:
-            top_sens = sens_nonzero[:6]
-            for label, direction in (("EVA_Worst_Low", -1.0), ("EVA_Worst_High", 1.0)):
-                eva_ov: dict[str, str] = {}
-                for s in top_sens:
-                    nom = passive_map.get(s.designator)
-                    if nom is None:
-                        continue
-                    sign = 1.0 if s.impact_delta >= 0 else -1.0
-                    # Use 1% resistor tolerance for realistic precision SMD EVA
-                    step = min(tol, 0.01) if s.designator.upper().startswith("R") else tol
-                    scale = 1.0 + direction * sign * step
-                    eva_ov[s.designator] = format_spice_value(max(nom * scale, 1e-18))
-                if eva_ov:
-                    results.append(_run_corner(label, dict(eva_ov), overrides=eva_ov))
+        eva_corners = _build_eva_corner_overrides(
+            passives,
+            sensitivity=sensitivity,
+            tol=tol,
+            fallback_uniform=False,
+        )
+        if eva_corners:
+            for label, eva_ov in eva_corners.items():
+                results.append(_run_corner(label, dict(eva_ov), overrides=eva_ov))
         elif passives:
             for label, scale in (("tol_min", 1.0 - tol), ("tol_max", 1.0 + tol)):
                 overrides = {
@@ -430,6 +493,303 @@ def hunt_worst_corners(
 
     results.sort(key=_corner_sort_key)
     return results
+
+
+def _select_eva_waveform_keys(
+    nominal_sim: SimulationResult,
+    base_request: SimulationRequest,
+    *,
+    target_nodes: list[str] | None = None,
+    include_phase: bool = False,
+) -> list[str]:
+    """Select canonical waveform keys from ``nominal_sim`` matching ``DiagnosticReportData`` format."""
+    if not nominal_sim.waveforms:
+        return []
+
+    low_to_orig = {k.lower(): k for k in nominal_sim.waveforms}
+    is_ac = base_request.sim_type == "ac"
+
+    def _match_node(node: str) -> list[str]:
+        matched: list[str] = []
+        variants = _node_variants(node)
+        if is_ac:
+            for v in variants:
+                for cand in (f"v({v})_mag_db", f"{v}_mag_db"):
+                    if cand in low_to_orig:
+                        matched.append(low_to_orig[cand])
+                        break
+                if matched:
+                    break
+            if include_phase:
+                for v in variants:
+                    for cand in (f"v({v})_phase_deg", f"{v}_phase_deg"):
+                        if cand in low_to_orig:
+                            matched.append(low_to_orig[cand])
+                            break
+                    if len(matched) >= 2:
+                        break
+            if matched:
+                return matched
+        for v in variants:
+            for cand in (f"v({v})", v):
+                if cand in low_to_orig:
+                    matched.append(low_to_orig[cand])
+                    return matched
+        raw_low = node.strip().lower()
+        if raw_low in low_to_orig:
+            matched.append(low_to_orig[raw_low])
+        return matched
+
+    selected: list[str] = []
+    seen: set[str] = set()
+
+    def _add(keys: list[str]) -> None:
+        for k in keys:
+            if k not in seen:
+                seen.add(k)
+                selected.append(k)
+
+    if target_nodes:
+        for node in target_nodes:
+            if node and node.strip():
+                _add(_match_node(node))
+        return selected
+
+    stim_variants = {
+        v
+        for stim in base_request.stimuli
+        for v in _node_variants(stim.node_pos)
+    }
+
+    if base_request.probe_nodes:
+        non_stim = [
+            n for n in base_request.probe_nodes
+            if not (set(_node_variants(n)) & stim_variants)
+        ]
+        probe_candidates = non_stim if non_stim else list(base_request.probe_nodes)
+        for node in probe_candidates:
+            _add(_match_node(node))
+        if selected:
+            return selected
+
+    def _is_stim_key(key_low: str) -> bool:
+        for v in stim_variants:
+            if key_low in (f"v({v})", v, f"v({v})_mag_db", f"{v}_mag_db", f"v({v})_phase_deg", f"{v}_phase_deg"):
+                return True
+        return False
+
+    if is_ac:
+        mag_keys = [k for k in nominal_sim.waveforms if k.lower().endswith("_mag_db")]
+        non_stim_mag = [k for k in mag_keys if not _is_stim_key(k.lower())]
+        chosen_mag = non_stim_mag if non_stim_mag else mag_keys
+        for mk in chosen_mag:
+            _add([mk])
+            if include_phase:
+                pk = low_to_orig.get(mk.lower()[: -len("_mag_db")] + "_phase_deg")
+                if pk:
+                    _add([pk])
+        if selected:
+            return selected
+
+    v_keys = [k for k in nominal_sim.waveforms if k.lower().startswith("v(")]
+    non_stim_v = [k for k in v_keys if not _is_stim_key(k.lower())]
+    fallback = non_stim_v or v_keys or list(nominal_sim.waveforms.keys())
+    _add(fallback)
+    return selected
+
+
+def _align_eva_corner_waveforms(
+    corner_sims: dict[str, SimulationResult],
+    selected_keys: list[str],
+) -> tuple[list[float], dict[str, dict[str, list[float]]]]:
+    """Align x-axis and curve lengths across converged EVA corners without distorting AC grids."""
+    if not corner_sims or not selected_keys or "Nominal" not in corner_sims:
+        return [], {}
+
+    raw_vecs: dict[str, dict[str, list[float]]] = {}
+    for label, sim in corner_sims.items():
+        low_map = {k.lower(): v for k, v in sim.waveforms.items()}
+        corner_map: dict[str, list[float]] = {}
+        for canon_key in selected_keys:
+            vals = low_map.get(canon_key.lower())
+            if vals:
+                corner_map[canon_key] = vals
+        if not corner_map:
+            return [], {}
+        raw_vecs[label] = corner_map
+
+    common_keys = [
+        k for k in selected_keys
+        if all(k in raw_vecs[label] for label in corner_sims)
+    ]
+    if not common_keys:
+        return [], {}
+
+    x_arrays: dict[str, list[float]] = {}
+    y_arrays: dict[str, dict[str, list[float]]] = {}
+    for label, sim in corner_sims.items():
+        n_eff = min(len(sim.x_values), *(len(raw_vecs[label][k]) for k in common_keys))
+        if n_eff < 2:
+            return [], {}
+        x_arrays[label] = [float(x) for x in sim.x_values[:n_eff]]
+        y_arrays[label] = {
+            k: [float(v) for v in raw_vecs[label][k][:n_eff]]
+            for k in common_keys
+        }
+
+    nom_x = x_arrays["Nominal"]
+    min_len = min(len(xs) for xs in x_arrays.values())
+
+    def _same_grid(xa: list[float], xb: list[float], length: int) -> bool:
+        for i in range(length):
+            a = xa[i]
+            b = xb[i]
+            if abs(a - b) > 1e-6 * max(1.0, abs(a), abs(b)):
+                return False
+        return True
+
+    grids_match = all(
+        _same_grid(nom_x, xs, min_len)
+        for label, xs in x_arrays.items()
+        if label != "Nominal"
+    )
+    if grids_match:
+        aligned_x = nom_x[:min_len]
+        aligned_waves = {
+            label: {k: y_arrays[label][k][:min_len] for k in common_keys}
+            for label in corner_sims
+        }
+        return aligned_x, aligned_waves
+
+    # Variable-timestep transient runs: resample onto overlapping Nominal timestamps when monotonic.
+    all_monotonic = all(
+        all(xs[i] <= xs[i + 1] for i in range(len(xs) - 1))
+        for xs in x_arrays.values()
+    )
+    if all_monotonic:
+        x_lo = max(xs[0] for xs in x_arrays.values())
+        x_hi = min(xs[-1] for xs in x_arrays.values())
+        ref_x = [x for x in nom_x if (x_lo - 1e-15) <= x <= (x_hi + 1e-15)]
+        if len(ref_x) >= 2:
+            ref_arr = np.asarray(ref_x, dtype=float)
+            aligned_waves = {}
+            for label in corner_sims:
+                if label == "Nominal" and len(ref_x) == len(nom_x):
+                    aligned_waves[label] = {k: list(y_arrays[label][k]) for k in common_keys}
+                else:
+                    cx = np.asarray(x_arrays[label], dtype=float)
+                    aligned_waves[label] = {
+                        k: [float(v) for v in np.interp(ref_arr, cx, np.asarray(y_arrays[label][k], dtype=float))]
+                        for k in common_keys
+                    }
+            return ref_x, aligned_waves
+
+    aligned_x = nom_x[:min_len]
+    aligned_waves = {
+        label: {k: y_arrays[label][k][:min_len] for k in common_keys}
+        for label in corner_sims
+    }
+    return aligned_x, aligned_waves
+
+
+def capture_eva_waveforms(
+    schematic: SchematicModel,
+    resolved: ModelResolutionReport,
+    base_request: SimulationRequest,
+    runner: NgspiceRunner,
+    *,
+    sensitivity: list[SensitivityItem] | None = None,
+    target_nodes: list[str] | None = None,
+    param_overrides: dict[str, str] | None = None,
+    base_sim: SimulationResult | None = None,
+    tol: float | None = None,
+    include_phase: bool = False,
+) -> tuple[list[float], dict[str, dict[str, list[float]]]]:
+    """Capture aligned real-ngspice ``Nominal``, ``EVA_Worst_Low``, and ``EVA_Worst_High`` waveforms.
+
+    Reuses ``_build_eva_corner_overrides`` (the exact tolerance construction used by
+    :func:`hunt_worst_corners`) and optionally reuses a precomputed ``base_sim`` for ``Nominal``.
+    Only AC and TRAN analyses produce waveform envelopes; ``.op`` or unconverged runs degrade
+    gracefully to ``([], {})`` without raising.
+    """
+    if base_request.sim_type not in ("ac", "tran"):
+        return [], {}
+
+    passives, _ = _collect_passive_nominals(
+        schematic,
+        resolved,
+        param_overrides=param_overrides,
+    )
+    eff_tol = (
+        float(tol)
+        if (tol is not None and tol > 0)
+        else (base_request.mc_tolerance if base_request.mc_tolerance > 0 else 0.05)
+    )
+    eva_overrides = _build_eva_corner_overrides(
+        passives,
+        sensitivity=sensitivity,
+        tol=eff_tol,
+        fallback_uniform=True,
+    )
+    if not eva_overrides:
+        return [], {}
+
+    base_ov = dict(param_overrides or {})
+
+    if base_sim is not None:
+        nominal_sim = base_sim
+    else:
+        if not runner.ready:
+            return [], {}
+        try:
+            nominal_sim = runner.run_schematic(
+                schematic,
+                resolved,
+                base_request,
+                param_overrides=base_ov or None,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("EVA nominal simulation failed cleanly: %s", exc)
+            return [], {}
+
+    if not nominal_sim.ok or not nominal_sim.x_values or not nominal_sim.waveforms:
+        return [], {}
+
+    selected_keys = _select_eva_waveform_keys(
+        nominal_sim,
+        base_request,
+        target_nodes=target_nodes,
+        include_phase=include_phase,
+    )
+    if not selected_keys:
+        return [], {}
+
+    corner_sims: dict[str, SimulationResult] = {"Nominal": nominal_sim}
+    if not runner.ready:
+        return [], {}
+
+    for label in ("EVA_Worst_Low", "EVA_Worst_High"):
+        eva_ov = eva_overrides.get(label)
+        if not eva_ov:
+            continue
+        merged_ov = {**base_ov, **eva_ov}
+        try:
+            sim_res = runner.run_schematic(
+                schematic,
+                resolved,
+                base_request,
+                param_overrides=merged_ov,
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("EVA corner %s simulation failed cleanly: %s", label, exc)
+            continue
+        if sim_res.ok and sim_res.x_values and sim_res.waveforms:
+            corner_sims[label] = sim_res
+
+    if len(corner_sims) < 2:
+        return [], {}
+
+    return _align_eva_corner_waveforms(corner_sims, selected_keys)
 
 
 def _target_spec_limits(target: MetricTarget) -> tuple[float | None, float | None]:
