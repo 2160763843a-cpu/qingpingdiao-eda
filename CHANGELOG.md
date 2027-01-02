@@ -1,5 +1,20 @@
 # 更新日志（CHANGELOG）
 
+## 1.2.10 (2027-01-02)
+
+### 净室原创三项升级：示波器级离线波形交互、子电路 `.cir` 生态导出、EVA 三曲线包络与 `.eext` 静默预检
+- **零 CDN 示波器级 Canvas2D 波形交互（`analysis/reporting/{scripts,charts,renderer,sections_extended}.py`、`analysis/schemas.py`）**：
+  - 新增鼠标位置锚定滚轮 X 轴缩放（线性/对数坐标自适应）、左键拖拽平移、一键重置视图；
+  - 新增双固定游标 `A / B` 点击锁点与差值读数条（自动输出 `A`、`B`、`ΔX`、时域 `1/|Δt|` 频率与各可见曲线 `Y_A / Y_B / ΔY`）；
+  - 新增一键前端 `Blob` 导出 `.csv`（含优化前/后及 EVA 包络全部可见曲线）。
+- **独立子电路 `.cir` 导出与 SPICE `.ac` 单位防呆（`spice/runner.py`、`cli/core_cmds.py`、`analysis/audit/{runner,html_report,schemas}.py`）**：
+  - 新增 `normalize_ac_frequency_token` / `normalize_netlist_ac_units`，自动防范 `.ac` 中 `1M` / `10M` / `1MHz` 被 SPICE 误判为毫赫兹的经典陷阱，同时保留合法超低频起始值（如 `10m`）；
+  - 新增 `export_subcircuit_cir` 与 CLI `qpd export-cir <project> [--seed ...] [--hops 2] [--analysis ac|tran|op|dc] [--out/--stdout]`，并在 `qpd audit` 模块卡片与诊断报告中内嵌一键复制/下载 `.cir` 卡片，可直接对接嘉立创官方「NGspice 仿真」插件实现上下游生态协同。
+- **真实 `ngspice` EVA 三曲线包络叠加与 `.eext` 静默启动预检（`analysis/root_cause.py`、`pipelines.py`、`mcp_server.py`、`cli/workflow_cmds.py`、`extensions/jlceda-qingpingdiao/`）**：
+  - 新增 `capture_eva_waveforms` 并端到端串接至 `qpd tune --report`、MCP `generate_diagnostic_report` 与插件本地调优报告，将真实 `ngspice` 实测的 `Nominal`、`EVA_Worst_Low`、`EVA_Worst_High` 三曲线及半透明包络带叠加展示在同一画布；
+  - `.eext` 启用 `onStartupFinished: true` 与 `silentStartupPreflight()`：桥接在线时静默启动 Cross-Probe 轮询，桥接离线时零弹窗打扰。
+- **工程质量与发布（917 项测试 · MIT 协议零抄袭）**：新增 `test_waveform_viewer_upgrades.py`、`test_eva_envelope_and_eext.py`、`test_cir_export_and_units.py` 共 45 项实测回归测试，全量 `ruff`、9 文件 CI `mypy` 与 `pytest` 全绿，同步发布 GitHub Release、PyPI `1.2.10` 与 `jlceda-qingpingdiao-1.2.10.eext`。
+
 ## 1.2.9 (2027-01-02)
 
 ### 插件内 AI/MCU 零终端闭环、报告↔画布交叉探针、官方 DRC 认证章与 19 工具 Agent 编排升级

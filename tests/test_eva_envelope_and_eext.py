@@ -571,6 +571,8 @@ async function waitUntil(pred, timeoutMs = 4000) {
             ["node", str(driver_path), str(bundle_path), str(port)],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=30,
             check=False,
         )

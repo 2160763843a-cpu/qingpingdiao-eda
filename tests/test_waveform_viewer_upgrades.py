@@ -218,7 +218,12 @@ def test_embedded_js_passes_node_syntax_and_interactive_runtime_harness(tmp_path
 
     # 1. Strict JS syntax check
     chk = subprocess.run(
-        [node_bin, "--check", str(js_file)], check=False, capture_output=True, text=True
+        [node_bin, "--check", str(js_file)],
+        check=False,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     )
     assert chk.returncode == 0, f"JS syntax error: {chk.stderr}"
 
@@ -610,6 +615,7 @@ console.log(JSON.stringify({
         ],
         capture_output=True,
         text=True,
+        encoding="utf-8",
         check=True,
     )
     res = json.loads(proc.stdout)
@@ -857,6 +863,8 @@ def test_e2e_tune_case2_populates_eva_waveforms_and_clean_cir(tmp_path: Path) ->
         cwd=str(tmp_path),
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
         timeout=20,
         check=False,
     )
