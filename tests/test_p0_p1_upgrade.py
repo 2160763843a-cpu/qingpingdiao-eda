@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import http.client
+import importlib.util
 import json
 import threading
 import zipfile
@@ -324,7 +325,7 @@ def test_ext_bridge_mcu_control_ai_tune_and_cross_probe_closed_loop(
         server.server_close()
 
 
-def test_eext_manifest_and_compiled_bundle_expose_p0_features() -> None:
+def test_eext_manifest_and_compiled_bundle_expose_p0_features(tmp_path: Path) -> None:
     manifest = json.loads((EXT_DIR / "extension.json").read_text(encoding="utf-8"))
     sch_fns = {item["registerFn"] for item in manifest["headerMenus"]["sch"][0]["menuItems"]}
     assert {
@@ -336,9 +337,15 @@ def test_eext_manifest_and_compiled_bundle_expose_p0_features() -> None:
         "applyVerifiedEco",
     } <= sch_fns
 
-    eext_files = sorted((EXT_DIR / "dist").glob("jlceda-qingpingdiao-*.eext"))
-    assert eext_files, "Expected built .eext package in extensions/jlceda-qingpingdiao/dist/"
-    with zipfile.ZipFile(eext_files[-1], "r") as zf:
+    build_py = EXT_DIR / "build_eext.py"
+    spec = importlib.util.spec_from_file_location("build_eext_p0", build_py)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    out_eext = tmp_path / "jlceda-qingpingdiao-p0-check.eext"
+    module.build_eext(ext_dir=EXT_DIR, output_path=out_eext)
+    with zipfile.ZipFile(out_eext, "r") as zf:
         js_code = zf.read("dist/index.js").decode("utf-8")
     for sym in (
         "runMcuControlTune",

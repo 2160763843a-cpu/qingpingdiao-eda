@@ -1,5 +1,14 @@
 # 更新日志（CHANGELOG）
 
+## 1.2.9 (2027-01-02)
+
+### 画布内 AI/MCU 零终端闭环、报告↔画布双向交叉探针与原生 DRC 实机认证
+- **新增 2 项画布内一键闭环菜单（`home` / `sch` / `pcb`）**：
+  - **「MCU数字控制整定(C99)」**（`runMcuControlTune` → `/api/mcu-control`）：一键提取当前工程 Buck LC / FOC 功率级，完成真实 `ngspice-47` 瞬态 + Bode 自动整定，弹出离线 HTML+SVG 报告并提供可编译 C99 `pid_cfg.h` / `foc_pi_cfg.h` 一键复制；
+  - **「AI目标自动调优」**（`runAiGoalTune` → `/api/ai-tune`）：在弹窗输入自然语言工程目标，有 API Key 时调用 19 工具 AI Agent 在沙箱工程内自主仿真寻优，无 API Key 时自动回退本地确定性 `ngspice` E24 物理求解器，验证通过后可直接一键衔接「一键应用改参并对比」写回当前画布。
+- **报告 ↔ 嘉立创EDA 画布交叉探针（Cross-Probe）**：在由 `qpd serve-ext` 打开的离线 HTML 报告中点击器件位号或 SVG 拓扑图中的器件/网络节点，插件自动调用 `eda.sch_SelectControl.doCrossProbeSelect` / `eda.pcb_SelectControl.doCrossProbeSelect` 在画布中实时高亮并选中对应元件或网络。
+- **画布改参后原生 `eda.sch_Drc.check` 实时复验盖章**：点击「一键应用改参并对比」（`applyVerifiedEco`）写回参数并等待文档一致后，实时调用 `eda.sch_Drc.check(true, false, true)` 区分致命错误与非致命告警，并将官方 DRC 复验徽章写入改版对比报告（同步要求主后端版本 `>= v1.2.9`）。
+
 ## 1.2.8 (2026-12-29)
 
 ### 版本同步

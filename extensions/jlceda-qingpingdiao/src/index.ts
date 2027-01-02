@@ -174,7 +174,7 @@ interface EdaApi {
 declare const eda: EdaApi | undefined;
 
 const BRIDGE_BASE_URL = "http://127.0.0.1:49630";
-const MIN_BACKEND_VERSION = "1.1.0";
+const MIN_BACKEND_VERSION = "1.2.9";
 const REPO_GUIDE_URL = "https://github.com/2160763843a-cpu/qingpingdiao-eda";
 const CROSS_PROBE_TIMER_ID = "qpd_cross_probe_poll";
 

@@ -1,5 +1,18 @@
 # 更新日志（CHANGELOG）
 
+## 1.2.9 (2027-01-02)
+
+### 插件内 AI/MCU 零终端闭环、报告↔画布交叉探针、官方 DRC 认证章与 19 工具 Agent 编排升级
+- **嘉立创EDA `.eext` 插件内一键闭环（`analysis/ext_workflows.py`、`eda/ext_server.py`、`extensions/jlceda-qingpingdiao/`）**：
+  - 新增 `/api/mcu-control` 与菜单 **「MCU数字控制整定(C99)」**：直接对当前打开工程执行 Buck PID + Bode 或 FOC 电流环自动整定，打开离线中文报告并一键复制 C99 `pid_cfg.h` / `foc_pi_cfg.h`；
+  - 新增 `/api/ai-tune` 与菜单 **「AI目标自动调优」**：沙箱副本内执行 19 工具 AI Agent 自主调优（无 API Key 时自动回退本地确定性 `ngspice` E24 物理目标求解器，绝不伪造结果），寻优验证通过后直接写入 `latest_eco.json` 并一键衔接画布无损写回；
+  - 新增 `/api/cross-probe` 与 `/api/cross-probe/pop` 队列及本地脚本注入：在 `qpd serve-ext` 打开的离线 HTML 报告中点击器件位号或 SVG 拓扑元素，嘉立创EDA 画布通过 `eda.sch_SelectControl` / `eda.pcb_SelectControl` 实时高亮选中对应器件与网络。
+- **改版对比官方 DRC 复验盖章（`analysis/project_diff.py`、`cli/analysis_cmds.py`）**：
+  - `applyVerifiedEco` 在画布写回并等待文档一致后实时调用 `eda.sch_Drc.check(true, false, true)`（精准区分 `fatalError`/`error` 与 `warn`），将原生画布 DRC 复验状态渲染为改版对比报告顶部徽章；
+  - 新增 `qpd diff --official-drc` 命令行选项，在具备 `lceda-pro` CLI 环境时调用官方 DRC 校验，无客户端或离线环境诚实标注 `SKIPPED`（绝不伪造 `PASS`）。
+- **19 工具全栈 AI Agent 编排升级（`agent/orchestrator.py`）**：更新 `DEFAULT_SYSTEM_PROMPT`、工具输出摘要与闭环通过判定，全面覆盖 `.epro2` 全板体检、多域热/PDN/EMI、环路稳定性与 4 层 MCU 闭环；DeepSeek 官方直连实测 172 器件 `OpenUPS` `.epro2` 自主隔离 `L2/C21` 并在 10 轮内完成数字 PID 整定（`PM=70.8°, GM=12.0 dB, 误差 0.002% PASS`）与 C99 头文件导出。
+- **工程质量与发布（872 项测试 · 88% 覆盖率）**：新增 `tests/test_p0_p1_upgrade.py` 回归覆盖全部 P0/P1 新增能力，全量 `pytest` 达 **872 passed**（干净克隆覆盖率 **88%**），`ruff` 与核心模块 `mypy` 零告警，同步发布 GitHub Release、PyPI `1.2.9` 与 `jlceda-qingpingdiao-1.2.9.eext`。
+
 ## 1.2.8 (2026-12-29)
 
 ### 全仓代码审查加固、90% 语句覆盖率里程碑（868 项测试）与 4 块全新开源板卡盲测验证
