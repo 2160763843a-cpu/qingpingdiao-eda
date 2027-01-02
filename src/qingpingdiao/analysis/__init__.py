@@ -54,6 +54,7 @@ from qingpingdiao.analysis.report import (
     write_html_report,
 )
 from qingpingdiao.analysis.root_cause import (
+    capture_eva_waveforms,
     hunt_worst_corners,
     rank_sensitivity,
 )
@@ -104,6 +105,7 @@ __all__ = [
     "build_load_step_stimulus",
     "build_mcu_gpio_stimulus",
     "build_pwm_stimulus",
+    "capture_eva_waveforms",
     "check_soa_derating",
     "derive_firmware_recommendations",
     "diagnose_topology",

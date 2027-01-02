@@ -33,6 +33,10 @@ from qingpingdiao.cli.common import (
     console,
 )
 from qingpingdiao.eda import apply_parameter_updates
+from qingpingdiao.pipelines import (
+    build_report_netlist_cir,
+    capture_report_eva_waveforms,
+)
 from qingpingdiao.spice import (
     NgspiceRunner,
     SimulationRequest,
@@ -244,8 +248,35 @@ def tune(
         )
 
     if report is not None:
-        corners = hunt_worst_corners(model, resolved, req, [target], sim_runner)
+        corners = hunt_worst_corners(
+            model,
+            resolved,
+            req,
+            [target],
+            sim_runner,
+            param_overrides=opt_res.tuned_values or None,
+            sensitivity=sensitivity,
+        )
         topo_findings = diagnose_topology(model, sim_result=after_sim)
+        report_x, eva_waveforms = capture_report_eva_waveforms(
+            model,
+            resolved,
+            req,
+            sim_runner,
+            sensitivity=sensitivity,
+            target_nodes=[out_node],
+            param_overrides=opt_res.tuned_values or None,
+            base_sim=after_sim,
+            reference_x=after_sim.x_values,
+        )
+        netlist_cir = build_report_netlist_cir(
+            model,
+            req,
+            resolved=resolved,
+            module_name=model.project_name or path.stem,
+            param_overrides=opt_res.tuned_values or None,
+            runner=sim_runner,
+        )
         report_data = DiagnosticReportData(
             project_name=model.project_name or path.name,
             goal_summary=f"Optimize {out_node} cutoff_hz to {target_fc:g} Hz (±{tolerance:g}%, {series_upper})",
@@ -254,8 +285,10 @@ def tune(
             after_metrics=opt_res.after_metrics,
             before_waveform=before_sim.waveforms,
             after_waveform=after_sim.waveforms,
+            eva_waveforms=eva_waveforms,
             x_name=after_sim.x_name or "freq",
-            x_values=after_sim.x_values,
+            x_values=report_x,
+            netlist_cir=netlist_cir,
             sensitivity=sensitivity,
             corners=corners,
             soa_checks=opt_res.soa_checks,

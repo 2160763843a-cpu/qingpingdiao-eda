@@ -27,6 +27,10 @@ from qingpingdiao.analysis.root_cause import rank_sensitivity
 from qingpingdiao.analysis.schemas import DiagnosticReportData, MetricTarget
 from qingpingdiao.eda.eprj3_parser import parse_eprj3_project, parse_esch2_sheet
 from qingpingdiao.eda.lcsc_catalog import build_bom_eco_items
+from qingpingdiao.pipelines import (
+    build_report_netlist_cir,
+    capture_report_eva_waveforms,
+)
 from qingpingdiao.spice.models import resolve_models
 from qingpingdiao.spice.runner import NgspiceRunner
 from qingpingdiao.spice.schemas import SimulationRequest, StimulusSpec
@@ -639,6 +643,25 @@ def run_ai_goal_tune(
     bom_items = build_bom_eco_items(raw_eco_list) if raw_eco_list else []
     lcsc_by_des = {b.designator.upper(): b.lcsc_part for b in bom_items if b.lcsc_part}
 
+    report_x, eva_waveforms = capture_report_eva_waveforms(
+        model,
+        resolved,
+        req,
+        ng,
+        sensitivity=sens,
+        target_nodes=[out_node],
+        param_overrides=opt.tuned_values or None,
+        base_sim=after_sim,
+        reference_x=after_sim.x_values,
+    )
+    netlist_cir = build_report_netlist_cir(
+        model,
+        req,
+        resolved=resolved,
+        module_name=proj_title,
+        param_overrides=opt.tuned_values or None,
+        runner=ng,
+    )
     rep_data = DiagnosticReportData(
         project_name=proj_title,
         goal_summary=clean_goal,
@@ -647,8 +670,10 @@ def run_ai_goal_tune(
         after_metrics=opt.after_metrics,
         before_waveform=before_sim.waveforms,
         after_waveform=after_sim.waveforms,
+        eva_waveforms=eva_waveforms,
         x_name=after_sim.x_name or ("freq" if req.sim_type == "ac" else "time"),
-        x_values=after_sim.x_values,
+        x_values=report_x,
+        netlist_cir=netlist_cir,
         sensitivity=sens,
         soa_checks=opt.soa_checks,
         eco_changes=raw_eco_list,

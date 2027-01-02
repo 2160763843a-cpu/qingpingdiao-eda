@@ -53,6 +53,7 @@ def post_layout_cmd(
     from qingpingdiao.analysis.root_cause import run_monte_carlo_yield
     from qingpingdiao.eda.epcb2_parser import find_project_pcb, parse_epcb2
     from qingpingdiao.eda.lcsc_catalog import build_bom_eco_items
+    from qingpingdiao.pipelines import build_report_netlist_cir
 
     if not project_path.exists():
         console.print(f"[red]路径不存在:[/red] {project_path.as_posix()}")
@@ -132,6 +133,14 @@ def post_layout_cmd(
 
     pre_ac = runner.run_schematic(model, resolved, req_ac)
     post_ac = runner.run_schematic(model, resolved, req_ac, param_overrides=overrides)
+    netlist_cir = build_report_netlist_cir(
+        model,
+        req_ac,
+        resolved=resolved,
+        module_name=model.project_name or project_path.stem,
+        param_overrides=overrides or None,
+        runner=runner,
+    )
     rep_data = DiagnosticReportData(
         project_name=model.project_name or project_path.stem,
         goal_summary=f"v{__version__} 全链路闭环：多级子系统耦合寻优 + PCB .epcb2 后仿真 + 蒙特卡洛量产良率 + 12-bit ADC/C99 联合波形 + 立创基础库 BOM 选型",
@@ -142,6 +151,7 @@ def post_layout_cmd(
         after_waveform=post_ac.waveforms,
         x_name=post_ac.x_name or "freq",
         x_values=post_ac.x_values,
+        netlist_cir=netlist_cir,
         soa_checks=opt_res.soa_checks,
         eco_changes=eco_changes,
         model_confidences={m.designator: m.confidence for m in resolved.models},
@@ -152,7 +162,7 @@ def post_layout_cmd(
         adc_cosim=adc_cosim,
         bom_eco=bom_eco,
     )
-    written = write_html_report(rep_data, out, netlist_text=post_ac.netlist)
+    written = write_html_report(rep_data, out, netlist_text=netlist_cir or post_ac.netlist)
 
     tbl = Table(title=f"Post-Layout & Yield 验收总览 (v{__version__}) — {model.project_name}")
     tbl.add_column("模块", style="cyan")

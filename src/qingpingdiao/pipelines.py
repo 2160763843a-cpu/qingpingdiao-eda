@@ -1,12 +1,24 @@
 """Shared high-level analysis pipeline helpers used by CLI, MCP server, and .eext bridge."""
 from __future__ import annotations
 
+import logging
 import re
+from collections.abc import Sequence
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+import numpy as np
 
 from qingpingdiao.eda.epcb2_parser import PcbParasiticModel, find_project_pcb, parse_epcb2
 from qingpingdiao.eda.models import SchematicModel
 from qingpingdiao.spice.schemas import SimulationRequest, StimulusSpec
+
+if TYPE_CHECKING:
+    from qingpingdiao.analysis.schemas import SensitivityItem
+    from qingpingdiao.spice.runner import NgspiceRunner
+    from qingpingdiao.spice.schemas import ModelResolutionReport, SimulationResult
+
+logger = logging.getLogger(__name__)
 
 _NEG_RAIL_SIGN_RE = re.compile(
     r"(?:^|(?<![A-Z0-9]))-\s*\d|"
@@ -177,3 +189,127 @@ def build_multidomain_op_request(model: SchematicModel) -> SimulationRequest:
                 probe_nodes=[],
             )
     return SimulationRequest(sim_type="op", stimuli=[], probe_nodes=[])
+
+
+def build_report_netlist_cir(
+    schematic: SchematicModel,
+    request: SimulationRequest,
+    *,
+    resolved: ModelResolutionReport | None = None,
+    module_name: str | None = None,
+    param_overrides: dict[str, str] | None = None,
+    runner: NgspiceRunner | None = None,
+) -> str:
+    """Build a clean standalone SPICE ``.cir`` string for diagnostic reports without raising."""
+    from qingpingdiao.spice.runner import export_subcircuit_cir
+
+    try:
+        return export_subcircuit_cir(
+            schematic,
+            analysis_type=request.sim_type,
+            resolved=resolved,
+            stimuli=list(request.stimuli) if request.stimuli else None,
+            target_nodes=list(request.probe_nodes) if request.probe_nodes else None,
+            module_name=module_name or schematic.project_name or None,
+            param_overrides=param_overrides or None,
+            include_parasitics=request.include_parasitics,
+            ac_points_per_dec=request.ac_points_per_dec,
+            ac_fstart=request.ac_fstart,
+            ac_fstop=request.ac_fstop,
+            tran_step=request.tran_step,
+            tran_stop=request.tran_stop,
+            runner=runner,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("Standalone .cir export skipped for report: %s", exc)
+        return ""
+
+
+def _grids_close(xa: Sequence[float], xb: Sequence[float]) -> bool:
+    if len(xa) != len(xb):
+        return False
+    return all(
+        abs(a - b) <= 1e-6 * max(1.0, abs(a), abs(b))
+        for a, b in zip(xa, xb, strict=True)
+    )
+
+
+def _is_monotonic_non_decreasing(xs: Sequence[float]) -> bool:
+    return all(xs[i] <= xs[i + 1] for i in range(len(xs) - 1))
+
+
+def align_eva_waveforms_to_x(
+    eva_x: Sequence[float],
+    eva_waveforms: dict[str, dict[str, list[float]]],
+    reference_x: Sequence[float] | None,
+) -> tuple[list[float], dict[str, dict[str, list[float]]]]:
+    """Align captured EVA waveforms onto ``reference_x`` so Canvas2D x-axis stays consistent."""
+    ref_list = [float(x) for x in (reference_x or ())]
+    eva_x_list = [float(x) for x in eva_x]
+    if not eva_x_list or not eva_waveforms:
+        return ref_list, {}
+    if not ref_list:
+        return eva_x_list, eva_waveforms
+    if _grids_close(eva_x_list, ref_list):
+        return ref_list, eva_waveforms
+    if (
+        len(eva_x_list) >= 2
+        and len(ref_list) >= 2
+        and _is_monotonic_non_decreasing(eva_x_list)
+        and _is_monotonic_non_decreasing(ref_list)
+    ):
+        src_x = np.asarray(eva_x_list, dtype=float)
+        dst_x = np.asarray(ref_list, dtype=float)
+        resampled: dict[str, dict[str, list[float]]] = {}
+        for corner, curves in eva_waveforms.items():
+            aligned_curves: dict[str, list[float]] = {}
+            for key, vals in curves.items():
+                n = min(len(eva_x_list), len(vals))
+                if n < 2:
+                    continue
+                interp_vals = np.interp(dst_x, src_x[:n], np.asarray(vals[:n], dtype=float))
+                aligned_curves[key] = [float(v) for v in interp_vals]
+            if aligned_curves:
+                resampled[corner] = aligned_curves
+        if len(resampled) >= 2:
+            return ref_list, resampled
+    if len(eva_x_list) == len(ref_list):
+        return ref_list, eva_waveforms
+    return ref_list, {}
+
+
+def capture_report_eva_waveforms(
+    schematic: SchematicModel,
+    resolved: ModelResolutionReport,
+    request: SimulationRequest,
+    runner: NgspiceRunner,
+    *,
+    sensitivity: Sequence[SensitivityItem] | None,
+    target_nodes: list[str] | None = None,
+    param_overrides: dict[str, str] | None = None,
+    base_sim: SimulationResult | None = None,
+    reference_x: Sequence[float] | None = None,
+) -> tuple[list[float], dict[str, dict[str, list[float]]]]:
+    """Capture aligned EVA envelope waveforms for AC/TRAN reports with safe fallback."""
+    ref_list = [float(x) for x in (reference_x or ())]
+    if not sensitivity or request.sim_type not in ("ac", "tran"):
+        return ref_list, {}
+
+    from qingpingdiao.analysis.root_cause import capture_eva_waveforms
+
+    try:
+        eva_x, eva_waves = capture_eva_waveforms(
+            schematic,
+            resolved,
+            request,
+            runner,
+            sensitivity=list(sensitivity),
+            target_nodes=target_nodes,
+            param_overrides=param_overrides or None,
+            base_sim=base_sim,
+        )
+    except Exception as exc:  # noqa: BLE001
+        logger.debug("EVA waveform capture skipped for report: %s", exc)
+        return ref_list, {}
+
+    return align_eva_waveforms_to_x(eva_x, eva_waves, ref_list)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import inspect
+import logging
 from pathlib import Path
 from typing import Any, Literal
 
@@ -14,6 +15,7 @@ from qingpingdiao import __version__
 from qingpingdiao.analysis import (
     DiagnosticReportData,
     MetricTarget,
+    SensitivityItem,
     check_soa_derating,
     derive_firmware_recommendations,
     diagnose_topology,
@@ -41,6 +43,10 @@ from qingpingdiao.eda import (
 )
 from qingpingdiao.eda.epcb2_parser import find_project_pcb, parse_epcb2
 from qingpingdiao.eda.lcsc_catalog import build_bom_eco_items, export_lcsc_bom_eco_csv
+from qingpingdiao.pipelines import (
+    build_report_netlist_cir,
+    capture_report_eva_waveforms,
+)
 from qingpingdiao.spice import (
     NgspiceRunner,
     SimulationRequest,
@@ -56,6 +62,8 @@ mcp = (
     if "version" in _mcp_init_params
     else MCPServer("qingpingdiao")
 )
+
+logger = logging.getLogger(__name__)
 
 # Per-project session cache keyed by resolved project path so consecutive or multi-project
 # runs never cross-contaminate waveforms, corners, SOA checks, netlists, or ECO diffs.
@@ -96,6 +104,17 @@ def _sync_legacy_cache(cache: dict[str, Any]) -> None:
     if cache is not _SESSION_CACHE:
         _SESSION_CACHE.clear()
         _SESSION_CACHE.update(cache)
+
+
+def _load_cached_sensitivity(cache: dict[str, Any]) -> list[SensitivityItem]:
+    """Rehydrate cached sensitivity rows safely without failing on stale payloads."""
+    items: list[SensitivityItem] = []
+    for raw_item in cache.get("sensitivity") or []:
+        try:
+            items.append(SensitivityItem.model_validate(raw_item))
+        except Exception as exc:  # noqa: BLE001
+            logger.debug("Skipping unparseable cached sensitivity item: %s", exc)
+    return items
 
 
 def _format_convergence_summary(attempts: list[Any]) -> str:
@@ -433,10 +452,21 @@ def run_circuit_simulation(
     )
     resolved = resolve_models(model, custom_specs=custom_specs)
     req = _build_simulation_request(model, sim_type=sim_type, stimuli=stimuli, probe_nodes=probe_nodes)
-    result = NgspiceRunner().run_schematic(model, resolved, req, param_overrides=param_overrides)
+    sim_runner = NgspiceRunner()
+    result = sim_runner.run_schematic(model, resolved, req, param_overrides=param_overrides)
     if result.netlist:
         cache = _get_project_cache(path)
         cache["netlist_text"] = result.netlist
+        netlist_cir = build_report_netlist_cir(
+            model,
+            req,
+            resolved=resolved,
+            module_name=model.project_name or Path(path).stem,
+            param_overrides=param_overrides,
+            runner=sim_runner,
+        )
+        if netlist_cir:
+            cache["netlist_cir"] = netlist_cir
         _sync_legacy_cache(cache)
     return result.model_dump(mode="json")
 
@@ -491,9 +521,31 @@ def diagnose_root_cause(
             req.model_copy(update={"temperatures": [-40.0, 25.0, 85.0]}),
             parsed_targets,
             sim_runner,
+            sensitivity=sensitivity,
         )
         if parsed_targets and sim_res.ok
         else []
+    )
+    report_x, eva_waveforms = (
+        capture_report_eva_waveforms(
+            model,
+            resolved,
+            req,
+            sim_runner,
+            sensitivity=sensitivity,
+            target_nodes=probe_nodes or None,
+            base_sim=sim_res,
+            reference_x=sim_res.x_values,
+        )
+        if sim_res.ok
+        else (list(sim_res.x_values), {})
+    )
+    netlist_cir = build_report_netlist_cir(
+        model,
+        req,
+        resolved=resolved,
+        module_name=model.project_name or Path(path).stem,
+        runner=sim_runner,
     )
     topology_findings = diagnose_topology(model, sim_result=sim_res, supply_v=supply_v)
 
@@ -505,8 +557,10 @@ def diagnose_root_cause(
         {
             "before_metrics": [m.model_dump(mode="json") for m in metrics],
             "before_waveform": dict(sim_res.waveforms),
+            "eva_waveforms": eva_waveforms,
             "x_name": sim_res.x_name or ("freq" if sim_type == "ac" else "time"),
-            "x_values": list(sim_res.x_values),
+            "x_values": report_x,
+            "netlist_cir": netlist_cir,
             "sensitivity": [s.model_dump(mode="json") for s in sensitivity],
             "corners": [c.model_dump(mode="json") for c in corners],
             "soa_checks": [s.model_dump(mode="json") for s in soa_checks],
@@ -644,6 +698,8 @@ def apply_eco_and_verify(
     metrics = evaluate_targets(sim_res, parsed_targets) if parsed_targets else []
 
     cache = _get_project_cache(target_path)
+    cached_sens = _load_cached_sensitivity(cache)
+
     if parsed_targets and sim_res.ok:
         after_corners = hunt_worst_corners(
             reloaded,
@@ -651,6 +707,7 @@ def apply_eco_and_verify(
             req.model_copy(update={"temperatures": [-40.0, 25.0, 85.0]}),
             parsed_targets,
             sim_runner,
+            sensitivity=cached_sens or None,
         )
         cache["corners"] = [c.model_dump(mode="json") for c in after_corners]
         soa_sim = sim_res
@@ -682,12 +739,34 @@ def apply_eco_and_verify(
     if sim_res.x_values and not cache.get("x_values"):
         cache["x_values"] = list(sim_res.x_values)
         cache["x_name"] = sim_res.x_name or ("freq" if sim_type == "ac" else "time")
+    if sim_res.ok and cached_sens and req.sim_type in ("ac", "tran"):
+        _, eva_waveforms = capture_report_eva_waveforms(
+            reloaded,
+            resolved,
+            req,
+            sim_runner,
+            sensitivity=cached_sens,
+            target_nodes=probe_nodes or None,
+            base_sim=sim_res,
+            reference_x=cache.get("x_values") or sim_res.x_values,
+        )
+        if eva_waveforms:
+            cache["eva_waveforms"] = eva_waveforms
     if eco_report.changes:
         cache["eco_changes"] = [c.model_dump(mode="json") for c in eco_report.changes]
     if sim_res.convergence_attempts:
         cache["convergence_summary"] = _format_convergence_summary(sim_res.convergence_attempts)
     if sim_res.netlist:
         cache["netlist_text"] = sim_res.netlist
+    netlist_cir = build_report_netlist_cir(
+        reloaded,
+        req,
+        resolved=resolved,
+        module_name=reloaded.project_name or target_path.stem,
+        runner=sim_runner,
+    )
+    if netlist_cir:
+        cache["netlist_cir"] = netlist_cir
     _sync_legacy_cache(cache)
 
     return {
@@ -781,6 +860,21 @@ def apply_topology_patch_and_verify(
     if sim_res.x_values and not cache.get("x_values"):
         cache["x_values"] = list(sim_res.x_values)
         cache["x_name"] = sim_res.x_name or ("freq" if sim_type == "ac" else "time")
+    if sim_res.ok and req.sim_type in ("ac", "tran") and cache.get("sensitivity"):
+        topo_sens = _load_cached_sensitivity(cache)
+        if topo_sens:
+            _, eva_waveforms = capture_report_eva_waveforms(
+                reloaded,
+                resolved,
+                req,
+                sim_runner,
+                sensitivity=topo_sens,
+                target_nodes=probe_nodes or None,
+                base_sim=sim_res,
+                reference_x=cache.get("x_values") or sim_res.x_values,
+            )
+            if eva_waveforms:
+                cache["eva_waveforms"] = eva_waveforms
     cache["topology_findings"] = [f.model_dump(mode="json") for f in post_findings]
 
     existing_eco = list(cache.get("eco_changes") or [])
@@ -802,6 +896,15 @@ def apply_topology_patch_and_verify(
         cache["convergence_summary"] = _format_convergence_summary(sim_res.convergence_attempts)
     if sim_res.netlist:
         cache["netlist_text"] = sim_res.netlist
+    netlist_cir = build_report_netlist_cir(
+        reloaded,
+        req,
+        resolved=resolved,
+        module_name=reloaded.project_name or target_path.stem,
+        runner=sim_runner,
+    )
+    if netlist_cir:
+        cache["netlist_cir"] = netlist_cir
     _sync_legacy_cache(cache)
 
     return {
@@ -968,6 +1071,7 @@ def generate_diagnostic_report(
     merged = dict(report_data)
     resolved_proj = project_path or merged.pop("project_path", None)
     cache = _get_project_cache(resolved_proj)
+    had_custom_x = bool(merged.get("x_values"))
 
     for key in (
         "before_metrics",
@@ -975,6 +1079,7 @@ def generate_diagnostic_report(
         "before_waveform",
         "after_waveform",
         "x_values",
+        "netlist_cir",
         "sensitivity",
         "corners",
         "soa_checks",
@@ -991,6 +1096,14 @@ def generate_diagnostic_report(
     ):
         if not merged.get(key) and cache.get(key):
             merged[key] = cache[key]
+    if not merged.get("eva_waveforms") and cache.get("eva_waveforms"):
+        cached_eva = cache["eva_waveforms"]
+        x_vals = merged.get("x_values") or []
+        if not had_custom_x or all(
+            isinstance(curves, dict) and all(len(v) == len(x_vals) for v in curves.values())
+            for curves in cached_eva.values()
+        ):
+            merged["eva_waveforms"] = cached_eva
     if not merged.get("bom_eco") and merged.get("eco_changes"):
         bom_items = build_bom_eco_items(merged["eco_changes"])
         if bom_items:
@@ -998,8 +1111,13 @@ def generate_diagnostic_report(
     if not merged.get("x_name") and cache.get("x_name"):
         merged["x_name"] = cache["x_name"]
 
-    netlist_text = merged.pop("netlist_text", None) or cache.get("netlist_text")
+    explicit_netlist = merged.pop("netlist_text", None)
     data = DiagnosticReportData.model_validate(merged)
+    netlist_text = (
+        explicit_netlist
+        if explicit_netlist is not None
+        else (data.netlist_cir if data.netlist_cir.strip() else cache.get("netlist_text"))
+    )
 
     out_path = Path(output_path)
     sig = inspect.signature(write_html_report)

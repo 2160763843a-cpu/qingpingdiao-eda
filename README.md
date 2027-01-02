@@ -159,7 +159,10 @@ uv run qpd diff before_board.epro2 after_board.epro2 --html diff_report.html
 uv run qpd tune benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3 \
   --target-fc 1000 --tunable R1 --series E24 --report report_case2.html
 
-# 6) MCU 引脚级电气仿真 (ADC/GPIO/反灌) 与数字闭环控制自动整定 + Bode + C99 导出
+# 6) 导出纯净独立 SPICE .cir 子电路网表（自动归一化 1Meg 频标，可直接导入嘉立创官方 NGspice 仿真）
+uv run qpd export-cir benchmarks/case2_opamp_filter/case2_opamp_filter.eprj3 --analysis ac -o case2_subcircuit.cir
+
+# 7) MCU 引脚级电气仿真 (ADC/GPIO/反灌) 与数字闭环控制自动整定 + Bode + C99 导出
 uv run qpd mcu-pin --mode adc --mcu STM32 --v-src 5.0 --r-src 100
 uv run qpd mcu-control --project benchmarks/case6_buck_pdn_4layer --auto-tune --bode --export-header pid_cfg.h
 ```
@@ -223,7 +226,7 @@ uv run mypy src/qingpingdiao/pipelines.py src/qingpingdiao/eda/bom_enrichment.py
    - 内置确定性磁盘仿真缓存（`SimulationCache`），重复分析提速 `4×–5×`。
 3. **零配置全板主动审计与纯内联交互式 SVG 根因图**：
    - 自动发现运放/滤波器、LDO/DC-DC 电源轨、分压采样与 RC 滤波模块，执行真实 DC/AC + SOA + EVA 极值扫描，输出按 `CRITICAL`/`HIGH`/`MEDIUM`/`WARN`/`PASS` 排序的风险榜与一键修复命令；
-   - 报告为单文件离线中文 HTML+SVG（零 CDN 外链），支持悬停器件详情卡、点击网络高亮连线与 ECO 前后值对比。
+   - 报告为单文件离线中文 HTML+SVG（零 CDN 外链），支持悬停器件详情卡、点击网络高亮连线、ECO 前后值对比、**Canvas2D 波形滚轮缩放/拖拽平移/A-B 双游标测差值与 CSV 导出**、**EVA 三曲线极值包络叠加**（`Nominal` / `EVA_Worst_Low` / `EVA_Worst_High`）及**一键复制/下载标准 `.cir` 子电路网表**（`qpd export-cir`，自动规避 `1M` vs `1Meg` 频标陷阱，可直接导入嘉立创官方 NGspice 仿真）。
 4. **多物理域（分区热 / 多轨 PDN / EMI）与 `1GH/1TF` AC 断环稳定性**：
    - **电源域分区并行热-电结温（`Tj = Ta + Pd × RθJA`）**：大板全板 DC OP 未收敛时自动按电源轨并行拆分求解并折叠低功耗长尾行（`XM_POWER_KIT` 8/8 轨、`FOC` 7/7 轨、`HiFi` 8/8 轨全收敛），未收敛绝不伪造 PASS；
    - **多轨 PDN 阻抗 `Z(f)` 与开关节点 EMI FFT**：拓扑语义过滤排除 `VIN`/`PWRKEY` 等非电源信号误判，按容值分层给出合理去耦封装建议，自动提取开关节点瞬态频谱（`dBµV`）；
@@ -235,7 +238,7 @@ uv run mypy src/qingpingdiao/pipelines.py src/qingpingdiao/eda/bom_enrichment.py
 6. **并发写安全、本地桥接加固与防损保护**：
    - 体检默认严格只读（`auto_fix=False`）；离线 ECO 与拓扑回写自动保留首次 `.epro2.bak` / `.esch2.bak` 快照，经 `.tmp` + `fsync` + `os.replace` 原子落盘并往返校验；
    - 检测到 `POWER_GND_SHORT` 或未标注 `NC` 的 `FLOATING_PIN` 等 `fatal` 故障严格拒改（`safe_to_auto_fix=False`）；
-   - `qpd serve-ext` 仅绑定回环地址，内置 `Host`/`Origin`/文件后缀白名单与可选 `--token` 鉴权。
+   - `qpd serve-ext` 仅绑定回环地址，内置 `Host`/`Origin`/文件后缀白名单与可选 `--token` 鉴权；`.eext` 插件内置 `onStartupFinished` 静默启动预检（无弹窗打扰，菜单点击时按需友好引导）。
 
 ### 能力边界对照表（透明说明）
 

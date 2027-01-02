@@ -26,7 +26,11 @@ from qingpingdiao.spice.provisioner import (
     find_ngspice,
     provision_ngspice,
 )
-from qingpingdiao.spice.runner import NgspiceRunner
+from qingpingdiao.spice.runner import (
+    NgspiceRunner,
+    export_subcircuit_cir,
+    normalize_netlist_ac_units,
+)
 from qingpingdiao.spice.schemas import (
     BranchStress,
     ConvergenceAttempt,
@@ -64,12 +68,14 @@ __all__ = [
     "emit_passive_with_parasitics",
     "estimate_cap_esr",
     "estimate_ind_dcr",
+    "export_subcircuit_cir",
     "find_ltspice",
     "find_ngspice",
     "get_builtin_model",
     "inject_convergence_options",
     "list_builtin_models",
     "lookup_builtin_model",
+    "normalize_netlist_ac_units",
     "provision_ngspice",
     "resolve_models",
 ]

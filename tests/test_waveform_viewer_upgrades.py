@@ -683,3 +683,242 @@ console.log(JSON.stringify({
     assert res["opCopiedCirFallback"] == _SAMPLE_CIR
     assert res["opCirFilename"] == "OP_With_Cir_subcircuit.cir"
     assert res["opCirContent"] == _SAMPLE_CIR
+
+
+def _assert_clean_standalone_cir_text(cir_text: str) -> None:
+    low = cir_text.lower()
+    assert cir_text.strip()
+    assert ".control" not in low
+    assert ".endc" not in low
+    assert "wrdata" not in low
+    assert "qpd_out.dat" not in low
+    assert re.search(r"^\.end\s*$", cir_text, flags=re.IGNORECASE | re.MULTILINE)
+
+
+def _extract_cir_code_from_html(html_doc: str) -> str:
+    import html as html_lib
+
+    m = re.search(
+        r'<pre id="subcircuit-cir-code"[^>]*><code>(.*?)</code></pre>',
+        html_doc,
+        re.DOTALL,
+    )
+    assert m is not None, "Expected #subcircuit-cir-code block in rendered HTML"
+    return html_lib.unescape(m.group(1))
+
+
+def test_report_eva_alignment_and_op_safe_fallback() -> None:
+    """Variable-timestep EVA curves resample onto reference_x; .op safely skips EVA while keeping .cir."""
+    from qingpingdiao.analysis.schemas import SensitivityItem
+    from qingpingdiao.eda import parse_eprj3_project
+    from qingpingdiao.pipelines import (
+        align_eva_waveforms_to_x,
+        build_report_netlist_cir,
+        capture_report_eva_waveforms,
+    )
+    from qingpingdiao.spice import NgspiceRunner, SimulationRequest, StimulusSpec, resolve_models
+
+    # 1. Monotonic resampling aligns variable-timestep EVA curves onto reference_x
+    ref_x = [0.0, 1e-3, 2e-3, 3e-3, 4e-3]
+    eva_x = [0.0, 2e-3, 4e-3]
+    eva_raw = {
+        "Nominal": {"v(vout)": [0.0, 2.0, 4.0]},
+        "EVA_Worst_Low": {"v(vout)": [0.0, 1.8, 3.6]},
+        "EVA_Worst_High": {"v(vout)": [0.0, 2.2, 4.4]},
+    }
+    aligned_x, aligned_eva = align_eva_waveforms_to_x(eva_x, eva_raw, ref_x)
+    assert aligned_x == ref_x
+    assert set(aligned_eva.keys()) == {"Nominal", "EVA_Worst_Low", "EVA_Worst_High"}
+    assert aligned_eva["Nominal"]["v(vout)"] == pytest.approx([0.0, 1.0, 2.0, 3.0, 4.0])
+    assert aligned_eva["EVA_Worst_Low"]["v(vout)"] == pytest.approx([0.0, 0.9, 1.8, 2.7, 3.6])
+    assert aligned_eva["EVA_Worst_High"]["v(vout)"] == pytest.approx([0.0, 1.1, 2.2, 3.3, 4.4])
+
+    # 2. .op safely returns empty eva_waveforms without raising while still building clean .cir
+    repo_root = Path(__file__).resolve().parents[1]
+    rc_eprj = repo_root / "samples" / "rc_filter_demo" / "rc_filter_demo.eprj3"
+    schematic = parse_eprj3_project(rc_eprj)
+    resolved = resolve_models(schematic)
+    op_req = SimulationRequest(
+        sim_type="op",
+        stimuli=[StimulusSpec(name="VIN", node_pos="VIN", node_neg="0", kind="dc", params={"dc": 3.3})],
+        probe_nodes=["VIN", "VOUT"],
+    )
+    dummy_sens = [
+        SensitivityItem(
+            designator="R1",
+            nominal_value="10k",
+            metric_name="v_out_dc",
+            sensitivity_pct=1.0,
+            impact_delta=0.1,
+        )
+    ]
+    out_x, out_eva = capture_report_eva_waveforms(
+        schematic,
+        resolved,
+        op_req,
+        NgspiceRunner(),
+        sensitivity=dummy_sens,
+        reference_x=[],
+    )
+    assert out_x == []
+    assert out_eva == {}
+
+    op_cir = build_report_netlist_cir(schematic, op_req, resolved=resolved)
+    _assert_clean_standalone_cir_text(op_cir)
+    assert ".op" in op_cir.lower()
+
+
+def test_e2e_tune_case2_populates_eva_waveforms_and_clean_cir(tmp_path: Path) -> None:
+    """Real `qpd tune --report` on case2_opamp_filter populates EVA 3-curve overlay & standalone .cir."""
+    from typer.testing import CliRunner
+
+    from qingpingdiao.cli import app
+    from qingpingdiao.spice import NgspiceRunner
+
+    runner = NgspiceRunner()
+    if not runner.ready or runner.executable is None:
+        pytest.skip("ngspice not installed")
+
+    repo_root = Path(__file__).resolve().parents[1]
+    case2_eprj = repo_root / "benchmarks" / "case2_opamp_filter" / "case2_opamp_filter.eprj3"
+    out_html = tmp_path / "case2_diag_report.html"
+
+    cli_res = CliRunner().invoke(
+        app,
+        [
+            "tune",
+            str(case2_eprj),
+            "--target-fc",
+            "1000",
+            "--tunable",
+            "R1",
+            "--tunable",
+            "R2",
+            "--series",
+            "E24",
+            "--report",
+            str(out_html),
+        ],
+    )
+    assert cli_res.exit_code == 0, cli_res.output
+    assert out_html.is_file()
+    out_cir = out_html.with_suffix(".cir")
+    assert out_cir.is_file()
+
+    html_doc = out_html.read_text(encoding="utf-8")
+    payload = _extract_embedded_json(html_doc)
+
+    # Interactive controls + EVA 3-curve envelope aligned with x_values & before/after waveforms
+    assert 'id="waveform-canvas"' in html_doc
+    assert 'id="wf-cursor-toggle"' in html_doc
+    assert 'id="wf-export-csv"' in html_doc
+    assert 'id="section-netlist-cir"' in html_doc
+    assert 'id="copy-cir-btn"' in html_doc
+    assert 'id="download-cir-btn"' in html_doc
+
+    x_vals = payload["x_values"]
+    assert isinstance(x_vals, list) and len(x_vals) > 50
+    assert "freq" in str(payload["x_name"]).lower()
+
+    eva = payload["eva_waveforms"]
+    assert isinstance(eva, dict)
+    assert set(eva.keys()) == {"Nominal", "EVA_Worst_Low", "EVA_Worst_High"}
+
+    after_wf = payload["after_waveform"]
+    assert isinstance(after_wf, dict)
+    assert "v(vout)_mag_db" in after_wf
+    for corner_name in ("Nominal", "EVA_Worst_Low", "EVA_Worst_High"):
+        curves = eva[corner_name]
+        assert "v(vout)_mag_db" in curves
+        assert len(curves["v(vout)_mag_db"]) == len(x_vals)
+
+    assert eva["Nominal"]["v(vout)_mag_db"] == pytest.approx(after_wf["v(vout)_mag_db"], rel=1e-6)
+    max_env_spread = max(
+        abs(hi - lo)
+        for lo, hi in zip(
+            eva["EVA_Worst_Low"]["v(vout)_mag_db"],
+            eva["EVA_Worst_High"]["v(vout)_mag_db"],
+            strict=True,
+        )
+    )
+    assert max_env_spread > 0.05
+
+    # Clean standalone .cir rendered in HTML card AND written to sidecar .cir, executable in ngspice
+    html_cir = _extract_cir_code_from_html(html_doc)
+    disk_cir = out_cir.read_text(encoding="utf-8")
+    assert html_cir == disk_cir
+    _assert_clean_standalone_cir_text(disk_cir)
+    assert ".ac dec " in disk_cir.lower()
+    assert "1Meg" in disk_cir
+
+    raw_out = tmp_path / "case2_standalone.raw"
+    proc = subprocess.run(
+        [str(runner.executable), "-b", "-r", str(raw_out), str(out_cir)],
+        cwd=str(tmp_path),
+        capture_output=True,
+        text=True,
+        timeout=20,
+        check=False,
+    )
+    assert proc.returncode == 0, proc.stderr or proc.stdout
+    assert raw_out.is_file() and raw_out.stat().st_size > 0
+
+
+def test_e2e_mcp_rc_filter_hydrates_eva_waveforms_and_clean_cir(tmp_path: Path) -> None:
+    """Real MCP diagnose -> apply_eco -> generate_diagnostic_report hydrates EVA & standalone .cir."""
+    from qingpingdiao import mcp_server
+    from qingpingdiao.spice import NgspiceRunner
+
+    if not NgspiceRunner().ready:
+        pytest.skip("ngspice not installed")
+
+    repo_root = Path(__file__).resolve().parents[1]
+    sandbox = tmp_path / "rc_filter_demo"
+    shutil.copytree(repo_root / "samples" / "rc_filter_demo", sandbox)
+    eprj = sandbox / "rc_filter_demo.eprj3"
+
+    targets = [{"name": "cutoff_hz", "node": "VOUT", "target_value": 1000.0, "unit": "Hz", "tolerance_pct": 5.0}]
+    diag = mcp_server.diagnose_root_cause(str(eprj), targets=targets, sim_type="ac")
+    assert diag["ok"] is True
+
+    eco = mcp_server.apply_eco_and_verify(
+        str(eprj),
+        updates={"R1": "1.6k"},
+        targets=targets,
+        sim_type="ac",
+        backup=True,
+    )
+    assert eco["verified"] is True
+
+    out_html = tmp_path / "mcp_rc_report.html"
+    rep = mcp_server.generate_diagnostic_report(
+        report_data={
+            "project_name": "rc_filter_demo",
+            "goal_summary": "Tune RC filter to 1kHz with EVA envelope and standalone .cir",
+            "passed": True,
+        },
+        output_path=str(out_html),
+        project_path=str(eprj),
+    )
+    assert rep["ok"] is True
+    assert out_html.is_file()
+    cir_path = out_html.with_suffix(".cir")
+    assert cir_path.is_file()
+
+    html_doc = out_html.read_text(encoding="utf-8")
+    payload = _extract_embedded_json(html_doc)
+    x_vals = payload["x_values"]
+    eva = payload["eva_waveforms"]
+    assert isinstance(x_vals, list) and len(x_vals) > 50
+    assert isinstance(eva, dict)
+    assert set(eva.keys()) == {"Nominal", "EVA_Worst_Low", "EVA_Worst_High"}
+    for corner_name in ("Nominal", "EVA_Worst_Low", "EVA_Worst_High"):
+        assert len(eva[corner_name]["v(vout)_mag_db"]) == len(x_vals)
+
+    html_cir = _extract_cir_code_from_html(html_doc)
+    disk_cir = cir_path.read_text(encoding="utf-8")
+    assert html_cir == disk_cir
+    _assert_clean_standalone_cir_text(disk_cir)
+    assert "1.6k" in disk_cir
+    assert ".ac dec " in disk_cir.lower()
+
