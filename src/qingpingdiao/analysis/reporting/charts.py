@@ -137,21 +137,32 @@ def _render_op_bar_chart_svg(
 
 def _render_waveform_or_op_section(data: DiagnosticReportData) -> str:
     """Render interactive AC/TRAN waveform overlay, or a DC OP bar chart when no curve exists."""
-    has_waveform = bool(data.x_values and (data.before_waveform or data.after_waveform))
+    has_eva_waveform = any(
+        isinstance(curves, dict) and any(bool(vals) for vals in curves.values())
+        for curves in (data.eva_waveforms or {}).values()
+    )
+    has_waveform = bool(
+        data.x_values and (data.before_waveform or data.after_waveform or has_eva_waveform)
+    )
     if has_waveform:
         return (
             '<section class="card" id="section-waveforms">'
             '<div class="section-head">'
             "<h2>交互式波形叠加对比 (Before vs After Waveform Overlay)</h2>"
-            "<div>"
+            '<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">'
             '<button type="button" class="btn btn-sm" id="x-scale-linear">Linear X</button>'
             '<button type="button" class="btn btn-sm" id="x-scale-log">Log X</button>'
+            '<button type="button" class="btn btn-sm" id="wf-reset-zoom" title="重置 X 轴缩放视野">重置视图</button>'
+            '<button type="button" class="btn btn-sm" id="wf-cursor-toggle" title="固定双游标 A / B 测量 ΔX 与 ΔY">游标 A/B</button>'
+            '<button type="button" class="btn btn-sm" id="wf-cursor-clear" title="清除已固定的游标 A / B">清除游标</button>'
+            '<button type="button" class="btn btn-sm" id="wf-export-csv" title="导出当前可见波形曲线为 UTF-8 CSV">导出 CSV</button>'
             "</div></div>"
-            '<p class="section-desc">虚线为优化前波形，实线为优化后波形；鼠标移入画布可读取任意频率/时刻的精确数值。</p>'
+            '<p class="section-desc">虚线为优化前 / EVA 极值包络波形，实线为优化后 / Nominal 波形；支持滚轮缩放、左键拖拽平移、点击固定 A/B 双游标测差值及 CSV 导出。</p>'
             '<div class="chart-controls">'
             '<div class="series-toggles" id="series-toggles"></div>'
-            '<span class="muted">悬停查看精确坐标 · 点击图例隐藏/显示曲线</span>'
+            '<span class="muted">滚轮缩放 · 拖拽平移 · 点击固定游标 A/B · 点击图例隐藏/显示曲线</span>'
             "</div>"
+            '<div id="waveform-cursor-bar" class="mono" style="display:none;margin-bottom:10px;padding:8px 12px;border-radius:10px;background:var(--bg-soft);border:1px solid var(--border);font-size:12px;line-height:1.6;"></div>'
             '<div class="chart-stage">'
             '<canvas id="waveform-canvas"></canvas>'
             '<div class="chart-tooltip" id="waveform-tooltip"></div>'

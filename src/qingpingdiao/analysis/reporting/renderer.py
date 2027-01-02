@@ -29,6 +29,7 @@ from qingpingdiao.analysis.reporting.sections_extended import (
     _render_adc_cosim_section,
     _render_bom_eco_section,
     _render_monte_carlo_section,
+    _render_netlist_cir_section,
     _render_plain_summary,
     _render_post_layout_section,
 )
@@ -84,6 +85,7 @@ def render_html_report(
         "x_values": data.x_values,
         "before_waveform": data.before_waveform,
         "after_waveform": data.after_waveform,
+        "eva_waveforms": data.eva_waveforms,
     }
     safe_json = _safe_json_for_script(embedded_payload)
 
@@ -204,6 +206,7 @@ def render_html_report(
   {_render_monte_carlo_section(data.monte_carlo_before, data.monte_carlo_after)}
   {_render_adc_cosim_section(data.adc_cosim)}
   {_render_bom_eco_section(data.bom_eco)}
+  {_render_netlist_cir_section(data)}
 
   <footer class="footer">
     Generated offline by 清平调 (QingPingDiao) · 100% Self-Contained Single-File HTML Report
@@ -235,7 +238,11 @@ def write_html_report(
     path = Path(output_path)
     path.parent.mkdir(parents=True, exist_ok=True)
 
-    effective_netlist = netlist_text if netlist_text is not None else getattr(data, "netlist", None)
+    effective_netlist = (
+        netlist_text
+        if netlist_text is not None
+        else (data.netlist_cir if data.netlist_cir.strip() else getattr(data, "netlist", None))
+    )
     cir_filename: str | None = None
     if isinstance(effective_netlist, str) and effective_netlist.strip():
         cir_path = path.with_suffix(".cir")

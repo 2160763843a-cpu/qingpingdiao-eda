@@ -201,8 +201,10 @@ class DiagnosticReportData(BaseModel):
     after_metrics: list[MetricEvaluation] = Field(default_factory=list)
     before_waveform: dict[str, list[float]] = Field(default_factory=dict)
     after_waveform: dict[str, list[float]] = Field(default_factory=dict)
+    eva_waveforms: dict[str, dict[str, list[float]]] = Field(default_factory=dict)
     x_name: str = "freq"
     x_values: list[float] = Field(default_factory=list)
+    netlist_cir: str = ""
     sensitivity: list[SensitivityItem] = Field(default_factory=list)
     corners: list[CornerResult] = Field(default_factory=list)
     soa_checks: list[SoaCheckItem] = Field(default_factory=list)

@@ -1,6 +1,7 @@
 """Extended diagnostic report sections: plain summary, post-layout, Monte Carlo, ADC cosim, BOM ECO."""
 from __future__ import annotations
 
+import re
 from typing import Any
 
 from qingpingdiao.analysis.reporting.charts import _render_mc_histogram_svg
@@ -233,5 +234,39 @@ def _render_bom_eco_section(bom_items: list[Any]) -> str:
         "<th>位号</th><th>参数变更</th><th>封装</th><th>立创 C 编号</th>"
         "<th>型号 (MPN)</th><th>库类型</th><th>耐压/功率规格</th><th>参考单价</th>"
         f"</tr></thead><tbody>{''.join(rows)}</tbody></table></div>"
+        "</section>"
+    )
+
+
+def _render_netlist_cir_section(data: DiagnosticReportData) -> str:
+    """Render a collapsible SPICE .cir subcircuit export card with one-click copy & download."""
+    netlist_text = data.netlist_cir or ""
+    if not netlist_text.strip():
+        return ""
+    safe_proj = re.sub(
+        r"[^a-zA-Z0-9_\-\u4e00-\u9fff]+", "_", (data.project_name or "").strip()
+    ).strip("_") or "project"
+    download_filename = f"{safe_proj}_subcircuit.cir"
+    line_count = len(netlist_text.strip().splitlines())
+    return (
+        '<section class="card" id="section-netlist-cir">'
+        '<div class="section-head" style="margin-bottom:10px;">'
+        "<h2>子电路 SPICE 网表导出（可直接导入嘉立创官方 NGspice 仿真）</h2>"
+        '<div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">'
+        f'<span class="pill pill-info mono">SPICE .CIR · {line_count} LINES</span>'
+        '<button type="button" class="btn btn-sm" id="copy-cir-btn">复制网表 / Copy .cir</button>'
+        f'<button type="button" class="btn btn-sm" id="download-cir-btn" data-filename="{_esc(download_filename)}">下载 .cir</button>'
+        "</div>"
+        "</div>"
+        "<details>"
+        f'<summary style="cursor:pointer;font-size:13px;color:var(--accent);font-weight:600;padding:4px 0;user-select:none;">展开 / 折叠完整 SPICE 网表源码（{_esc(download_filename)}）</summary>'
+        '<div class="code-box" style="margin-top:10px;">'
+        '<div class="code-toolbar">'
+        f'<span class="mono">{_esc(download_filename)}</span>'
+        '<span class="muted">自包含子电路网表 · 可直接导入嘉立创官方 NGspice 仿真</span>'
+        "</div>"
+        f'<pre id="subcircuit-cir-code" style="max-height:420px;overflow:auto;"><code>{_esc(netlist_text)}</code></pre>'
+        "</div>"
+        "</details>"
         "</section>"
     )
